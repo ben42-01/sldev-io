@@ -3,12 +3,13 @@ import { useState } from 'react'
 import { site } from '../lib/site'
 import { Logo } from './Logo'
 
-export type NavPage = 'app' | 'features' | 'cli' | 'download' | 'docs'
+export type NavPage = 'app' | 'features' | 'cli' | 'skills' | 'download' | 'docs'
 
 // the app's own pages (features, download) light up "App"
 const links: { pages?: NavPage[]; href: string; label: string }[] = [
   { pages: ['app', 'features', 'download'], href: '/app', label: 'App' },
   { pages: ['cli'], href: '/cli', label: 'CLI' },
+  { pages: ['skills'], href: '/skills', label: 'Skills' },
   { pages: ['docs'], href: '/docs', label: 'Docs' },
   { href: site.sourceUrl, label: 'GitHub' },
   { href: site.sponsorUrl, label: 'Sponsor' }

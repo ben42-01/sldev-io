@@ -29,13 +29,15 @@ const docPages = readdirSync(new URL('./docs/', import.meta.url), { withFileType
   .map((e) => `docs/${e.name}`)
 
 // extra HTML pages next to index.html (each has <name>/index.html)
-const pages = ['app', 'features', 'download', 'changelog', 'compare', 'docs', ...docPages, 'cli', 'cli/commands', 'privacy']
+const pages = ['app', 'features', 'download', 'changelog', 'compare', 'docs', ...docPages, 'cli', 'cli/commands', 'skills', 'privacy']
 
 /** /privacy → /privacy/ in dev and preview, like the vercel.json rewrites (Vite would serve the home page). */
 function pageRoutes(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
     const [path, query] = (req.url ?? '').split('?')
     if (pages.includes(path.slice(1))) req.url = `${path}/${query ? `?${query}` : ''}`
+    // every /skills/<...> path is the catalog's one page, which routes itself
+    else if (/^\/skills\/[^.]+$/.test(path)) req.url = `/skills/${query ? `?${query}` : ''}`
     next()
   }
   return {

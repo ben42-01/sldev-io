@@ -16,6 +16,14 @@
       "destination": "/cli/commands/index.html"
     },
     {
+      "source": "/skills",
+      "destination": "/skills/index.html"
+    },
+    {
+      "source": "/skills/:path*",
+      "destination": "/skills/index.html"
+    },
+    {
       "source": "/download",
       "destination": "/download/index.html"
     },

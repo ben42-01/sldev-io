@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { AppLanding } from './AppLanding'
+import { CatalogPages, catalogTitle } from './catalog/CatalogPages'
 import { CliHome } from './cli/CliHome'
 import { CommandsPage } from './cli/CommandsPage'
 import { ChangelogList } from './components/Changelog'
@@ -23,12 +24,15 @@ import { site } from './lib/site'
 import './fonts'
 import './styles.css'
 import './cli/cli.css'
+import './catalog/catalog.css'
 
 /** Every page except the home page: <name>/index.html sets data-page="<name>". */
 const pages: Record<string, { title: string; render: () => React.JSX.Element }> = {
   app: { title: `${site.name}, the desktop app`, render: () => <AppLanding /> },
   cli: { title: 'sldev CLI: every coding agent, side by side in your terminal', render: () => <CliHome /> },
   'cli-commands': { title: 'sldev CLI commands', render: () => <CommandsPage /> },
+  // /skills/* is one page, routed by path (vercel.json rewrites every path under /skills to it)
+  skills: { title: catalogTitle(location.pathname), render: () => <CatalogPages /> },
   features: {
     title: 'Features',
     render: () => (

@@ -6,10 +6,11 @@
   "description": "The sldev site: the sldev-io app, the sldev CLI and their docs, deployed on Vercel.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node --experimental-strip-types --no-warnings scripts/catalog.ts --soft && tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "cli-help": "node --experimental-strip-types --no-warnings scripts/cli-help.ts"
+    "cli-help": "node --experimental-strip-types --no-warnings scripts/cli-help.ts",
+    "catalog": "node --experimental-strip-types --no-warnings scripts/catalog.ts"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.0",

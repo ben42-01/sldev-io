@@ -1,0 +1,457 @@
+{
+  "source": "ben42-01/sldev-skill-catalog",
+  "entries": [
+    {
+      "id": "bug-repro-first",
+      "kind": "skill",
+      "title": "Reproduce the bug first",
+      "summary": "Writes a test that fails for the bug's reason before any fix, then shows it passing after.",
+      "category": "debugging",
+      "tags": [
+        "testing",
+        "bugs",
+        "tdd"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": false,
+      "writes": [
+        "tests",
+        "src"
+      ],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "skills/bug-repro-first",
+      "hash": "697e5b3a8c391d45",
+      "doc": "# Reproduce the bug before fixing it\n\nA fix without a reproduction is a guess. Write the failing test first: it proves you understood the bug,\nand it keeps the bug from coming back.\n\n## 1. Understand the report\n\nWrite down, in one or two sentences: the input or steps, what happens, and what should happen. If the\nreport doesn't say what should happen, ask before going on.\n\n## 2. Write a failing test\n\n- Put it next to the existing tests for that code, in their style and framework.\n- Make it as small as possible: the one input that shows the bug.\n- Name it after the behaviour, not the ticket: `returns the last page when total is a multiple of size`.\n\n## 3. Run it and watch it fail\n\nRun only that test. It must fail, and for the bug's reason: the wrong value, the exception from the\nreport. A test that fails for another reason (a typo, a missing import, a setup error) doesn't reproduce\nanything; fix the test until it fails the right way.\n\nDon't touch the code under test before this step is done.\n\n## 4. If you can't reproduce it\n\nStop and say so: what you tried, what happened instead, and what you'd need (an exact input, logs, the\nversion, an environment). Don't write a fix for a bug you couldn't make happen.\n\n## 5. Fix it\n\nMake the smallest change that makes the test pass. Leave unrelated cleanups for another change.\n\n## 6. Show it passing\n\nRun the same test again and show it passing, then the rest of the suite (or the part around the change)\nto show nothing else broke.\n\n## Example\n\nReport: \"Page 3 is empty when there are exactly 30 users and 10 per page.\"\n\n```ts\nit('returns the last page when total is a multiple of size', () => {\n  expect(paginate(users(30), { page: 3, size: 10 })).toHaveLength(10)\n})\n```\n\nBefore the fix: `expected length 10, got 0`. The bug: `pages = Math.floor(total / size)` counted 2 pages,\nnot 3. After changing it to `Math.ceil`: the test passes, and so does the full suite (214 passed).\n\n## Check\n\nYour final message shows the test failing before the fix (its output) and passing after it, plus the wider\nrun. If either is missing, you're not done."
+    },
+    {
+      "id": "prove-it",
+      "kind": "skill",
+      "title": "Prove it before saying done",
+      "summary": "Makes the agent run the real checks, show their output and reproduce the fix before it claims success.",
+      "category": "quality",
+      "tags": [
+        "testing",
+        "verification"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": false,
+      "writes": [],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "skills/prove-it",
+      "hash": "feae918edce7bf0c",
+      "doc": "# Prove it before you say done\n\n\"Done\" is a claim. Before you make it, collect evidence the user can check without redoing your work.\n\n## 1. Find the real checks\n\nUse the project's own commands, not ones you invent. Look in this order:\n\n- Instructions in the repo: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`\n- `package.json` scripts (`test`, `typecheck`, `lint`), `Makefile` / `justfile` targets\n- `pyproject.toml` or `tox.ini` (pytest), `Cargo.toml` (`cargo test`), `go.mod` (`go test ./...`),\n  `pom.xml` / `build.gradle`, `*.csproj` (`dotnet test`)\n- The CI workflow (`.github/workflows/*.yml`): what CI runs is what has to pass\n\nRun the narrowest check that covers your change first, then the full suite if it's reasonably fast.\n\n## 2. Reproduce the original problem as gone\n\nIf the task was a bug or a failing behaviour, show it no longer happens: run the failing test, the command\nor the request that showed it, and capture what it does now. A passing suite that never ran the broken path\nproves nothing about the fix.\n\n## 3. Report the evidence\n\nIn your final message, for each check:\n\n- the exact command,\n- whether it passed (exit code),\n- the few lines of output that show it (the summary line, the formerly failing case), not the whole log.\n\n## 4. Say what you couldn't verify\n\nIf a check can't run (missing service, no credentials, needs a device, too slow), say so plainly and say\nwhat the user should run. Never turn \"I couldn't run it\" into \"it works\". A partial result reported\nhonestly beats a confident wrong one.\n\nIf a check fails, you are not done: fix it, or report the failure with its output.\n\n## Example\n\n> Fixed the off-by-one in `paginate()`.\n>\n> - `npm test -- paginate` passes (exit 0): `✓ returns the last page when total is a multiple of size`\n>   (this test failed before the fix with `expected 3 items, got 0`).\n> - `npm test` passes: 214 tests, 0 failed.\n> - Not verified: the admin UI's page buttons; check them with `npm run dev` → /admin/users.\n\n## Check\n\nBefore you send your final message, re-read it: each \"works\" or \"fixed\" has a command and its output\nbeside it, or is listed under what you couldn't verify."
+    },
+    {
+      "id": "release-notes",
+      "kind": "skill",
+      "title": "Release notes from git",
+      "summary": "Writes user-facing release notes from the commits and pull requests since the last tag.",
+      "category": "shipping",
+      "tags": [
+        "git",
+        "changelog",
+        "releases"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [
+        "git",
+        "gh"
+      ],
+      "network": false,
+      "writes": [
+        "CHANGELOG.md"
+      ],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "skills/release-notes",
+      "hash": "cdaf749bba98f128",
+      "doc": "# Release notes from git\n\nTurn what changed since the last release into notes a user wants to read: what they can do now, what\nworks better, what's fixed. Not a commit log.\n\n## 1. Find the range\n\n- The last release: `git describe --tags --abbrev=0`. If there is no tag, ask the user which commit or\n  date to start from; don't guess.\n- The new version: ask, or take it from the user's request or the project's version file.\n\n## 2. Collect what changed\n\n- Commits: `git log <tag>..HEAD --no-merges --format='%h %s%n%b'`\n- Merged pull requests, if `gh` is installed and logged in:\n  `gh pr list --state merged --search \"merged:>=<tag date>\" --json number,title,body,labels --limit 200`\n  (the tag date: `git log -1 --format=%cs <tag>`). PR titles and bodies usually explain the change\n  better than the commits. Without `gh`, use the commits alone.\n\n## 3. Sort and rewrite\n\nGroup under **New**, **Improved** and **Fixed**. For each item:\n\n- Say what the user notices, in their words: \"Exports now include archived projects\", not \"add\n  includeArchived flag to exportQuery\".\n- One line each; link the PR (`#123`) when there is one.\n- Merge several commits about one change into one line.\n\nLeave out what users don't notice: CI, refactors, tests, dependency bumps, typo fixes in code. Keep one if\nit changes behaviour (a dependency bump that fixes a crash is a fix). Put breaking changes first, under\n**Breaking**, with what the user has to do.\n\n## 4. Write CHANGELOG.md\n\nAdd the new section at the top, under the file's title, in the style already there. Create the file if\nit's missing:\n\n```markdown\n# Changelog\n\n## 1.4.0 (2026-11-28)\n\n### New\n- Export a board as CSV from its menu (#212)\n\n### Fixed\n- Page 3 was empty when the total was a multiple of the page size (#208)\n```\n\nDon't tag, commit or push: the user does that when they release.\n\n## Example\n\nCommits `a1b2 feat(export): add includeArchived to exportQuery`, `c3d4 chore: bump eslint`,\n`e5f6 fix: Math.ceil in paginate` become:\n\n- New: Exports now include archived projects\n- Fixed: The last page of a list was empty when the total was a multiple of the page size\n\n(The eslint bump is left out.)\n\n## Check\n\nRe-read the new section in CHANGELOG.md: every line traces to a commit or PR in the range, nothing in it\nis a chore, and nothing user-visible from the range is missing. Fix it before you say it's done."
+    },
+    {
+      "id": "debugging",
+      "kind": "pack",
+      "title": "Debugging",
+      "summary": "Reproduce a bug with a failing test, fix it, prove it, and see the errors behind it in Sentry.",
+      "category": "debugging",
+      "tags": [
+        "bugs",
+        "testing"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [
+        "src",
+        "tests"
+      ],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "packs/debugging.yml",
+      "hash": "a612f225949ac44c",
+      "skills": [
+        "bug-repro-first",
+        "prove-it"
+      ],
+      "mcp": [
+        "sentry"
+      ]
+    },
+    {
+      "id": "ship-it",
+      "kind": "pack",
+      "title": "Ship it",
+      "summary": "Prove the change works, write the release notes, and work with pull requests and Actions on GitHub.",
+      "category": "shipping",
+      "tags": [
+        "releases",
+        "github"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [
+        "gh",
+        "git"
+      ],
+      "network": true,
+      "writes": [
+        "CHANGELOG.md"
+      ],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "packs/ship-it.yml",
+      "hash": "54d465dbf8e7fc2c",
+      "skills": [
+        "prove-it",
+        "release-notes"
+      ],
+      "mcp": [
+        "github"
+      ]
+    },
+    {
+      "id": "atlassian",
+      "kind": "mcp",
+      "title": "Atlassian (Jira and Confluence)",
+      "summary": "Jira issues and Confluence pages from Atlassian's hosted server (sign in with OAuth).",
+      "category": "tickets",
+      "tags": [
+        "jira",
+        "confluence",
+        "issues",
+        "docs"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Atlassian",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "mcp/atlassian.yml",
+      "hash": "28efd0c6a0ee5a7e",
+      "server": {
+        "transport": "http",
+        "url": "https://mcp.atlassian.com/v2/mcp",
+        "env": [],
+        "homepage": "https://github.com/atlassian/atlassian-mcp-server",
+        "ours": false
+      }
+    },
+    {
+      "id": "chrome-devtools",
+      "kind": "mcp",
+      "title": "Chrome DevTools",
+      "summary": "Performance traces, console and network requests of a page in Chrome. Listed with Google's usage statistics turned off.",
+      "category": "browser",
+      "tags": [
+        "browser",
+        "performance",
+        "debugging"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Chrome DevTools team",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "mcp/chrome-devtools.yml",
+      "hash": "408bebc9080af08b",
+      "server": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "-y",
+          "chrome-devtools-mcp@latest",
+          "--no-usage-statistics"
+        ],
+        "env": [],
+        "homepage": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+        "ours": false
+      }
+    },
+    {
+      "id": "context7",
+      "kind": "mcp",
+      "title": "Context7",
+      "summary": "Current, version-specific library docs and examples pulled into the agent's context. Queries go to context7.com.",
+      "category": "docs",
+      "tags": [
+        "docs",
+        "libraries"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Upstash",
+      "license": "MIT",
+      "version": "1.0.0",
+      "path": "mcp/context7.yml",
+      "hash": "cf3bfe70ceb85c98",
+      "server": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "-y",
+          "@upstash/context7-mcp"
+        ],
+        "env": [],
+        "homepage": "https://github.com/upstash/context7",
+        "ours": false
+      }
+    },
+    {
+      "id": "github",
+      "kind": "mcp",
+      "title": "GitHub",
+      "summary": "Issues, pull requests, Actions runs and code search from any agent. GitHub's official server; pick read-only or a smaller toolset on its homepage.",
+      "category": "git",
+      "tags": [
+        "github",
+        "pull-requests",
+        "issues",
+        "ci"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "GitHub",
+      "license": "MIT",
+      "version": "1.0.0",
+      "path": "mcp/github.yml",
+      "hash": "47f96275062630b2",
+      "server": {
+        "transport": "stdio",
+        "command": "docker",
+        "args": [
+          "run",
+          "-i",
+          "--rm",
+          "-e",
+          "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "ghcr.io/github/github-mcp-server"
+        ],
+        "env": [
+          "GITHUB_PERSONAL_ACCESS_TOKEN"
+        ],
+        "homepage": "https://github.com/github/github-mcp-server",
+        "ours": false
+      }
+    },
+    {
+      "id": "linear",
+      "kind": "mcp",
+      "title": "Linear",
+      "summary": "Read, create and update Linear issues and projects, from Linear's hosted server (sign in with OAuth).",
+      "category": "tickets",
+      "tags": [
+        "issues",
+        "project-management"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Linear",
+      "license": "proprietary (hosted)",
+      "version": "1.0.0",
+      "path": "mcp/linear.yml",
+      "hash": "6454e164dcabdf47",
+      "server": {
+        "transport": "http",
+        "url": "https://mcp.linear.app/mcp",
+        "env": [],
+        "homepage": "https://linear.app/docs/mcp",
+        "ours": false
+      }
+    },
+    {
+      "id": "market-watch",
+      "kind": "mcp",
+      "title": "Market watch",
+      "summary": "Watches any pair you choose on Binance, Bybit and Kraken for volume breakouts and tightening ranges. Public data only, no keys, no trading; also runs as a scheduled check that alerts you.",
+      "category": "markets",
+      "tags": [
+        "crypto",
+        "alerts",
+        "breakout",
+        "volume",
+        "schedule"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "sldev",
+      "license": "Apache-2.0",
+      "version": "0.1.0",
+      "path": "mcp/market-watch.yml",
+      "hash": "cf0c3540ebe74043",
+      "server": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "-y",
+          "sldev-market-watch",
+          "mcp"
+        ],
+        "env": [],
+        "homepage": "https://github.com/ben42-01/sldev-skill-catalog/tree/main/servers/market-watch",
+        "ours": true
+      },
+      "doc": "Watches trading pairs on Binance, Bybit and Kraken and tells you when one is **coiling** (its range is the\ntightest it's been in a while and volume is starting to rise, so a breakout may be close) or **breaking out**\n(a candle closes beyond its range on at least twice its usual volume).\n\n- **Any pair you choose**: in a config file, with `--pair`, or as an argument from your agent.\n- **Public market data only**: no API keys, no account, no trading.\n- **Two ways to run**: an MCP server your coding agent can ask, and a one-shot `check` your scheduler runs.\n- **Quiet by design**: closed candles only (a candle still forming can spike and fall back), optional\n  agreement across exchanges, and one alert per move with a cooldown.\n\n> Not financial advice. It tells you what the numbers did, not what to do.\n\n## Quick start\n\n```bash\nnpx -y sldev-market-watch scan --pair BTC/USDT --exchange binance,bybit,kraken --timeframe 1h\n```\n\n```\nBTC/USDT 1h\n  binance: nothing. Price 59,405.2, range 58,934.6 to 60,266, volume 0.7× (last 3: 0.9×), bandwidth 2.06% (tighter than 81% of the last 120), candle closed 2026-11-28 18:00 UTC\n  ...\n```\n\n## Watch list\n\n```bash\nnpx -y sldev-market-watch init     # writes ~/.config/market-watch/config.yml\n```\n\n```yaml\nwatch:\n  - pair: BTC/USDT\n    exchanges: [binance, bybit, kraken]\n    timeframe: 1h          # 1m 5m 15m 30m 1h 4h 1d\n    alerts: [coiling, breakout]\n    volume_x: 2.0          # breakout candle's volume vs its 20-candle average\n    confirm: 2             # exchanges that must agree\nnotify:\n  - desktop\n  - ntfy:pick-a-long-random-topic      # push to your phone with the ntfy app\n  - webhook:MARKET_WATCH_WEBHOOK       # POSTs to the URL in this env var (Discord, Slack)\ncooldown: 4h\n```\n\n`market-watch check --dry-run` shows what would alert without sending anything.\n\n## Run it on a schedule\n\n`check` runs once and exits, so any scheduler works. Run it a minute after each candle closes:\n\n**cron (Linux, macOS)**: `crontab -e`, then for a 1h timeframe:\n\n```\n1 * * * * npx -y sldev-market-watch check >> ~/.local/state/market-watch/log.txt 2>&1\n```\n\n(For 15m candles: `1,16,31,46 * * * *`.) Desktop notifications from cron need your session's\n`DISPLAY`/`DBUS_SESSION_BUS_ADDRESS`; ntfy or a webhook avoid that.\n\n**systemd user timer (Linux)**: `~/.config/systemd/user/market-watch.service` with\n`ExecStart=/usr/bin/env npx -y sldev-market-watch check` and a `market-watch.timer` with\n`OnCalendar=*:01`, then `systemctl --user enable --now market-watch.timer`.\n\n**Windows**: Task Scheduler → Create Basic Task → Daily, repeat every 1 hour →\n`npx.cmd -y sldev-market-watch check`.\n\n**GitHub Actions won't work for Binance or Bybit**: both block US addresses, where the runners are.\nKraken works from anywhere it serves.\n\n## As an MCP server\n\n```bash\nclaude mcp add market-watch -- npx -y sldev-market-watch mcp\n```\n\nOther agents: command `npx`, args `[\"-y\", \"sldev-market-watch\", \"mcp\"]`.\n\n| Tool | Does |\n| --- | --- |\n| `scan_pair` | Reads one pair (`pair`, optional `exchanges`, `timeframe`, `volume_x`) and returns the signals and the numbers behind them |\n| `check_watchlist` | Runs your config once and says what would alert. Sends nothing |\n\nThe MCP server never sends notifications and never changes the cooldown state; only `check` does.\n\n## How the signals work\n\nAll on closed candles, over the last 20 unless said otherwise:\n\n- **Breakout up / down**: the last candle closes above the highest high (below the lowest low) of the 20\n  before it, on at least `volume_x` times their average volume.\n- **Coiling**: the Bollinger bandwidth (4 standard deviations over the 20-candle mean) is in the lowest 10%\n  of the last 120 candles, price is still inside the range, and the last 3 candles' volume is at least 1.3×\n  the average before them.\n- **confirm**: with several exchanges, a signal alerts only when that many show it. A spike on one\n  exchange alone is often one big order.\n- **Cooldown**: the same pair, timeframe and signal alerts at most once per cooldown, and never twice for\n  the same candle. State lives in `~/.local/state/market-watch/state.json`.\n\n## Network and privacy\n\nIt calls the exchanges' public candle endpoints (`api.binance.com`, `api.bybit.com`, `api.kraken.com`) and,\nonly if you configure them, ntfy.sh or your webhook. Nothing else, and no telemetry.\n\n## Develop\n\n```bash\nnpm ci && npm run typecheck && npm test && npm run build\n```\n\nTests use recorded response shapes and synthetic candles; none of them call an exchange."
+    },
+    {
+      "id": "playwright",
+      "kind": "mcp",
+      "title": "Playwright",
+      "summary": "Drives a real browser to click through pages, fill forms and take screenshots. Microsoft's official server.",
+      "category": "browser",
+      "tags": [
+        "browser",
+        "testing",
+        "screenshots",
+        "e2e"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Microsoft",
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "path": "mcp/playwright.yml",
+      "hash": "b28b4a62ae162ccf",
+      "server": {
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "@playwright/mcp@latest"
+        ],
+        "env": [],
+        "homepage": "https://github.com/microsoft/playwright-mcp",
+        "ours": false
+      }
+    },
+    {
+      "id": "postgres",
+      "kind": "mcp",
+      "title": "Postgres (restricted)",
+      "summary": "Schema, queries, explain plans and index advice for a Postgres database, in restricted (read-only) mode.",
+      "category": "data",
+      "tags": [
+        "database",
+        "postgres",
+        "sql"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Crystal DBA",
+      "license": "MIT",
+      "version": "1.0.0",
+      "path": "mcp/postgres.yml",
+      "hash": "2013dab06ba917e0",
+      "server": {
+        "transport": "stdio",
+        "command": "uvx",
+        "args": [
+          "postgres-mcp",
+          "--access-mode=restricted"
+        ],
+        "env": [
+          "DATABASE_URI"
+        ],
+        "homepage": "https://github.com/crystaldba/postgres-mcp",
+        "ours": false
+      }
+    },
+    {
+      "id": "sentry",
+      "kind": "mcp",
+      "title": "Sentry",
+      "summary": "The errors, stack traces and issues behind a bug, from Sentry's hosted server (sign in with OAuth).",
+      "category": "errors",
+      "tags": [
+        "errors",
+        "monitoring",
+        "debugging"
+      ],
+      "agents": [
+        "any"
+      ],
+      "needs": [],
+      "network": true,
+      "writes": [],
+      "author": "Sentry",
+      "license": "see homepage",
+      "version": "1.0.0",
+      "path": "mcp/sentry.yml",
+      "hash": "1e230e47a4b70c53",
+      "server": {
+        "transport": "http",
+        "url": "https://mcp.sentry.dev/mcp",
+        "env": [],
+        "homepage": "https://github.com/getsentry/toolkit",
+        "ours": false
+      }
+    }
+  ]
+}

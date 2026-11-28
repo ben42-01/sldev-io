@@ -93,7 +93,10 @@ src/renderer/src/
 website/        the sldev site (Vercel): / is the family's home (src/App.tsx: app, CLI, skills), /app the desktop app
                   (src/AppLanding.tsx), /cli and /cli/commands the CLI (src/cli/, styles scoped under .cli; its TUI mockup follows
                   cli/src/render.ts; src/cli/cliHelp.json is `sldev help`, regenerated with `npm run cli-help` in website/,
-                  test/cliSite.test.ts fails while it is stale). Also: api/download.ts (/download/<os>), api/stats.ts (public download counts from GitHub), /changelog from
+                  test/cliSite.test.ts fails while it is stale), /skills the skill catalog (src/catalog/: one page routed by path,
+                  /skills/<id>, /skills/{packs,workflows,mcp}/<id>; its data src/catalog/catalog.json is fetched from
+                  github.com/ben42-01/sldev-skill-catalog before each build by scripts/catalog.ts, keeping the committed copy when
+                  offline; refresh with `npm run catalog`; an MCP server's card never says read-only). Also: api/download.ts (/download/<os>), api/stats.ts (public download counts from GitHub), /changelog from
                   src/content/changelog.json (also baked into the app as What's new), public/install.sh,
                   pages: /features, /download, /privacy… (src/pages.tsx),
                   /docs guides from src/content/docs.tsx (keep the recipe guide in step with src/shared/factory.ts; a new guide

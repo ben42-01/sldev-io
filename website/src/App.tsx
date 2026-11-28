@@ -95,7 +95,6 @@ export function App() {
                 <div className="product-head">
                   <Puzzle size={20} />
                   <span className="product-kind">Agent skills</span>
-                  <span className="product-soon">Catalog soon</span>
                 </div>
                 <h3>sldev skills</h3>
                 <p>
@@ -109,6 +108,9 @@ export function App() {
                   </a>
                 </div>
                 <p className="product-note">sldev-mission · sldev-stories · sldev-recipe · sldev-eval · sldev-new-project</p>
+                <a className="more-link product-catalog" href="/skills">
+                  Browse the skill catalog: skills, packs and MCP servers for any agent <ArrowRight size={15} />
+                </a>
               </article>
             </div>
           </div>
