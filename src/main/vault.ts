@@ -19,7 +19,8 @@ interface Stored {
   passphrase?: string
 }
 
-let store: JsonStore<{ credentials: Stored[] }>
+/** `secrets`: other named secrets kept the same way (the phone channel's bot token and URLs), each encrypted */
+let store: JsonStore<{ credentials: Stored[]; secrets?: Record<string, string> }>
 
 export function initVault(): void {
   store = new JsonStore(app.getPath('userData'), 'credentials', { credentials: [] })
@@ -107,4 +108,21 @@ export async function ensureKeyFileCredential(keyPath: string, username?: string
   const existing = store.get().credentials.find((c) => c.kind === 'key-file' && c.keyPath === keyPath && c.username === username)
   if (existing) return existing.id
   return (await saveCredential({ name: `key ${keyPath.split(/[\\/]/).pop()}${username ? ` (${username})` : ''}`, kind: 'key-file', keyPath, username })).id
+}
+
+/** Stores (or with null, removes) a named secret, encrypted. Only main reads it back. */
+export async function setSecret(name: string, value: string | null): Promise<void> {
+  const v = value?.trim() ? await enc(value.trim()) : null
+  const secrets = { ...(store.get().secrets ?? {}) }
+  if (v) secrets[name] = v
+  else delete secrets[name]
+  store.set({ ...store.get(), secrets })
+}
+
+export const hasSecret = (name: string): boolean => !!store.get().secrets?.[name]
+
+export async function getSecret(name: string): Promise<string | null> {
+  const v = store.get().secrets?.[name]
+  if (!v) return null
+  return dec(v, (fresh) => store.set({ ...store.get(), secrets: { ...(store.get().secrets ?? {}), [name]: fresh } }))
 }

@@ -12,6 +12,7 @@ import { getRun, readRecipes, startRun } from './factory'
 import { getKind } from './missionKinds'
 import { getMission, isLive, missions, startMission, stopMission } from './missions'
 import { createStore, useStore } from './store'
+import { phoneAlert } from './phone'
 import { workspace } from './workspace'
 
 /**
@@ -167,6 +168,7 @@ export async function fire(id: string, ctx: FireContext | undefined): Promise<vo
   const started = await startAction(a.root, a.action, { intent: ctx?.intent, issue: ctx?.issue, title: ctx?.title ?? a.name, base: a.trigger.type === 'ci-failed' ? a.trigger.branch : undefined })
   if ('error' in started) return patch(id, { lastRunAt: now, lastNote: started.error })
   patch(id, { lastRunAt: now, lastStarted: { type: started.type, id: started.id }, lastNote: `${started.note} at ${time(now)}` })
+  phoneAlert('automation', `Automation: ${a.name}`, get(id)?.lastNote ?? '')
   if (workspace.get().notifications && !document.hasFocus()) new Notification(`Automation: ${a.name}`, { body: get(id)?.lastNote ?? '' })
 }
 
@@ -322,6 +324,7 @@ async function wrapUp(id: string, m: Mission): Promise<void> {
     if (!cur.enabled && next.state === 'waiting') next = { ...next, state: 'paused', nextAt: undefined, reason: `Switched off after pass ${pass.n}` }
     const note = next.state === 'finished' ? next.reason : `Pass ${pass.n}: ${PASS_NOTE[outcome]}`
     patch(id, { repeat: next, lastNote: note })
+    if (next.state === 'finished') phoneAlert('automation', `Repeat: ${a.name}`, next.reason ?? '')
     if (next.state === 'finished' && workspace.get().notifications && !document.hasFocus()) new Notification(`Repeat: ${a.name}`, { body: next.reason ?? '' })
   } finally {
     busyLoops.delete(id)

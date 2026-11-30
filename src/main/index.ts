@@ -25,6 +25,8 @@ import * as boardFile from './boardFile'
 import { createProjectFolder, readNewProjectResult } from './newProject'
 import { missionTokens, type UsageRequest } from './usage'
 import * as vault from './vault'
+import * as phone from './phone'
+import { phoneSettings, type PhoneAlert, type PhoneChannel, type PhoneReply, type PhoneRequest } from '@shared/phone'
 import { createSkill, listClaudeAssets, listMcpServers } from './claudeAssets'
 import { installSkills, listDrafts, settleDraft, skillsState } from './sldevSkills'
 import { hookInfo, knownTranscripts, lastAssistantText, startHookServer } from './hooks'
@@ -55,6 +57,8 @@ function migrateLegacyUserData(): void {
 migrateLegacyUserData()
 
 let win: BrowserWindow | null = null
+/** when the window last lost focus; 0 while it has it */
+let blurredAt = 0
 const ptys = new PtyManager()
 const ssh = new SshManager(() => stores.connections.get().connections)
 const watchers = new DirWatchers(() => win?.webContents ?? null)
@@ -118,6 +122,9 @@ function createWindow(): void {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
+  // the phone channel sends alerts only once the window has been in the background for a while
+  win.on('blur', () => (blurredAt = Date.now()))
+  win.on('focus', () => (blurredAt = 0))
   win.on('closed', () => {
     win = null
     watchers.closeAll()
@@ -436,8 +443,16 @@ function registerIpc(): void {
     const next = settings.set(patch)
     if ('shell' in patch) setShellOverride(next.shell)
     if ('globalHotkey' in patch) registerHotkey(next.globalHotkey)
+    if ('phone' in patch) phone.phoneSettingsChanged()
     return next
   })
+  // Settings → Phone. The window writes channel secrets but never reads them back.
+  ipcMain.handle('phone:status', () => phone.phoneStatus())
+  ipcMain.handle('phone:setSecret', (_e, channel: PhoneChannel, value: string | null) => phone.setPhoneSecret(channel, value))
+  ipcMain.handle('phone:pairCode', () => phone.newPairCode())
+  ipcMain.handle('phone:unpair', async () => (await phone.unpair(), phone.phoneStatus()))
+  ipcMain.handle('phone:test', (_e, channel: PhoneChannel) => phone.testPhone(channel))
+  ipcMain.on('phone:alert', (_e, a: PhoneAlert) => phone.phoneAlert(a))
   // Settings → Appearance changed, or the OS did under "Match system": the renderer sends the theme it now shows
   ipcMain.on('window:appearance', (e, theme: ResolvedTheme, rawZoom: number) => {
     const w = BrowserWindow.fromWebContents(e.sender)
@@ -498,6 +513,30 @@ app.whenReady().then(async () => {
       wc.send('lead:request', { id, mission: r.mission, tool: r.tool, args: r.args })
       setTimeout(() => leadAsks.delete(id) && done({ error: 'sldev-io did not answer in time. Try again.' }), 170_000)
     })
+  // the phone channel's commands act on missions and terminals, which the window owns: same round trip as the Lead's
+  const phoneAsks = new Map<string, (r: PhoneReply) => void>()
+  ipcMain.on('phone:reply', (_e, id: string, r: PhoneReply) => {
+    phoneAsks.get(id)?.(r)
+    phoneAsks.delete(id)
+  })
+  const askPhone = (r: PhoneRequest): Promise<PhoneReply> =>
+    new Promise((done) => {
+      const wc = win?.webContents
+      if (!wc || wc.isDestroyed()) return done({ text: 'The sldev-io window is closed.', error: true })
+      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+      phoneAsks.set(id, done)
+      wc.send('phone:request', { id, request: r })
+      setTimeout(() => phoneAsks.delete(id) && done({ text: 'sldev-io did not answer in time. Try again.', error: true }), 30_000)
+    })
+  void phone.initPhone({
+    settings: () => phoneSettings(settings.get().phone),
+    ask: askPhone,
+    // the e2e harness focuses the window for every screenshot; it sets SLDEV_E2E_AWAY to test alerts as if you were away
+    focused: () => !process.env.SLDEV_E2E_AWAY && !!win && !win.isDestroyed() && win.isFocused(),
+    blurredAt: () => (process.env.SLDEV_E2E_AWAY ? 1 : blurredAt),
+    missionStatus: (id) => stores.missions.get().missions.find((m) => m.id === id)?.status,
+    ids: () => ({ missions: stores.missions.get().missions.map((m) => m.id), saved: stores.savedMissions.get().saved.map((m) => m.id) })
+  })
   const toWindow = (channel: string) => (e: unknown): void => {
     const wc = win?.webContents
     if (wc && !wc.isDestroyed()) wc.send(channel, e)
@@ -538,6 +577,7 @@ function registerHotkey(accel: string | null): void {
 app.on('will-quit', () => globalShortcut.unregisterAll())
 
 app.on('before-quit', () => {
+  phone.stopPhone()
   ptys.killAll()
   ssh.disconnectAll()
   vault.flushVault()

@@ -33,7 +33,10 @@ src/main/       Electron main process (Node): everything privileged
   pty.ts          node-pty sessions with flow control (pause on HIGH water, resume on ack)
   launch.ts       how an agent argv is spawned without a shell (PATH lookup, Windows .exe/.cmd handling)
   ssh.ts          ssh2 shells, SFTP, port forwards, host-key TOFU (known_hosts.json)
-  vault.ts        credentials encrypted with safeStorage async APIs; secrets never reach the renderer
+  vault.ts        credentials encrypted with safeStorage async APIs; secrets never reach the renderer (also named
+                  secrets: setSecret/getSecret, the phone channel's bot token and URLs)
+  phone.ts        the phone channel's network side: alerts to Telegram/ntfy/webhook, Telegram long-poll for the paired
+                  chat's commands (asks the window through phone:request/phone:reply, like the Lead), pairing, away delay, quiet hours
   hooks.ts        loopback HTTP server receiving Claude Code hook events and sldev MCP tool calls (token-protected)
   mcpServer.ts    the stdio MCP server agents start (script string, installed in userData); mcp.ts answers its tools
   updater.ts      electron-updater from this repo's GitHub Releases: Windows and the Linux AppImage update themselves, the .deb
@@ -74,7 +77,8 @@ src/shared/     types.ts shared by all processes (settings, Task, Mission, Agent
                   gitStats.ts (the GitHub stats panel's activity charts: commits and PRs per local day/week),
                   sldevSkills.ts (sldev's own skills: their SKILL.md texts and versions, and the mission/story drafts agents leave in .sldev/drafts),
                   evals.ts (eval files, checks, judge verdicts, the scoreboard), lead.ts (Lead missions: limits, routing by eval results, what workers and sldev_wait say), repeat.ts (repeat loops: when a pass is over, what stops the loop, what the next pass is told; app and CLI),
-                  theme.ts (Settings → Appearance: theme resolution, window colours, interface zoom)
+                  theme.ts (Settings → Appearance: theme resolution, window colours, interface zoom),
+                  phone.ts (the phone channel: settings, events, masking, the screen guard for Approve, commands and levels)
 src/renderer/src/
   lib/            framework-free logic: terminals.ts (xterm sessions), agents.ts (re-exports the agent
                   registry from src/shared/agents.ts, adds commandText), commands.ts (palette + shortcuts), fuzzy.ts (palette
@@ -255,6 +259,18 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   with a question. Passes share the first pass's worktree and each is committed there; in place, nothing is committed.
   A restart pauses a loop mid-pass (Run now continues), a pass that hits the usage limit ends the loop (no failover),
   and nothing is pushed. A repeat is one brief run again, not a recipe: the CLI's loops don't make it a `sldev run`.
+- **Phone channel** (`src/shared/phone.ts`, `src/main/phone.ts`, `state/phone.ts`, Settings → Phone): off until a channel is set up.
+  Every connection goes out from main (alerts POSTed, Telegram long-polled); nothing listens on a port. Secrets (bot token, ntfy and
+  webhook URLs, the pairing) live in the vault and never reach the window. Alerts go through `notify()` in `state/missions.ts` and
+  leave only after the window has been in the background `awayMinutes`, are dropped if the mission moved on, and carry the title,
+  agent and a few masked screen lines (`maskSecrets`), never diffs or files. Only the paired Telegram user and chat are answered,
+  strangers get no reply. Levels (notify < respond < operate) are set only in the app. Whatever the level, nothing from a phone
+  pushes, merges, deletes, runs a shell command or changes settings: those requests don't exist in `PhoneRequest`. Approve sends
+  the agent's keys (`answers` in `src/shared/agents.ts`, plus any [y/N]) only while the screen's `fingerprint` still matches the
+  alert's, so a tap can't land on a later question; add an agent's `answers` only after checking its real prompt. Reply types one
+  line only into an agent that's waiting (never into a menu). Every remote action is kept on the mission (`remote`) and shown on its
+  card. "Pause phone control" refuses all commands and keeps alerts. Tests use a fake Bot API (`SLDEV_TELEGRAM_API`,
+  scripts/e2e/scenarios/phone.cjs), never the real one.
 - **Layout restore** must not re-run commands: restored runtime/task panels wait for Enter, and
   restored missions resume their session instead of re-sending the prompt.
 - **Agent spawning**: agents start from an **argv array** (`agentCommand` in `src/shared/agents.ts` returns one

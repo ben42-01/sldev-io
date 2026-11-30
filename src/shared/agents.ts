@@ -1,4 +1,5 @@
 import { promptWithRole } from './profiles'
+import type { AnswerSpec } from './phone'
 import type { AgentOptions, CustomAgent } from './types'
 import { formatArgv, splitArgs } from './argv'
 
@@ -48,6 +49,12 @@ export interface AgentDef {
    * screen (ASK_GENERIC in src/shared/attention.ts when unset). Checked after the prompt, near the bottom only.
    */
   asks?: RegExp
+  /**
+   * how its approval prompt can be answered from the phone (src/shared/phone.ts): the keys are sent only while
+   * `onScreen` is on the bottom lines. Every agent gets plain [y/N] questions; add a spec only once the real CLI's
+   * prompt has been checked, since a wrong key lands on a live prompt.
+   */
+  answers?: AnswerSpec[]
   /** reports status through Claude Code hooks; other agents are tracked from terminal activity */
   hooks: boolean
   /**
@@ -118,6 +125,9 @@ const claude: AgentDef = {
   readOnlyMode: 'plan',
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   usageLimit: /(?:usage|session|weekly|5-hour|opus) limit reached|limit will reset at|you've hit your (?:usage|session|weekly) limit/i,
+  // the permission dialog: Enter takes the highlighted option, so only while "1. Yes" is the highlighted one; Esc is
+  // "No, and tell Claude what to do differently"
+  answers: [{ onScreen: /❯\s*1\.\s*Yes\b/, approve: '\r', deny: '\x1b' }],
   hooks: true,
   claudeSkills: true,
   canPrint: true,

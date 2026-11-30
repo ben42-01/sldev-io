@@ -9,6 +9,7 @@ import type { BaseMoved, MergeMethod, ReviewPayload, ShipPr, ShipRun, ShipStatus
 import type { Use } from '@shared/review'
 import type { OpenPrList, PrDetail, PrWorktree } from '@shared/prs'
 import type { CreateRepoRequest, GhRepoList, RepoOwners, RepoPushPlan } from '@shared/newProject'
+import type { PhoneAlert, PhoneChannel, PhoneReply, PhoneRequest } from '@shared/phone'
 import type {
   AgentProfile,
   RulesState,
@@ -34,6 +35,7 @@ import type {
   McpEvent,
   McpServer,
   NoteMeta,
+  PhoneStatus,
   PortForward,
   PtyCreateOptions,
   PtyInfo,
@@ -265,6 +267,19 @@ const api = {
   usage: {
     tokens: (reqs: Array<{ id: string; agent: string; cwd: string; from: number; to: number; transcriptPath?: string }>): Promise<Record<string, TokenUsage | null>> =>
       ipcRenderer.invoke('usage:tokens', reqs)
+  },
+  phone: {
+    status: (): Promise<PhoneStatus> => ipcRenderer.invoke('phone:status'),
+    /** stores a channel's secret (bot token, ntfy topic, webhook URL); null clears it. It can't be read back. */
+    setSecret: (channel: PhoneChannel, value: string | null): Promise<PhoneStatus> => ipcRenderer.invoke('phone:setSecret', channel, value),
+    pairCode: (): Promise<string> => ipcRenderer.invoke('phone:pairCode'),
+    unpair: (): Promise<PhoneStatus> => ipcRenderer.invoke('phone:unpair'),
+    /** null when it went out, else why not */
+    test: (channel: PhoneChannel): Promise<string | null> => ipcRenderer.invoke('phone:test', channel),
+    alert: (a: PhoneAlert): void => ipcRenderer.send('phone:alert', a),
+    /** a command from the paired chat; answer with reply */
+    onRequest: (cb: (r: { id: string; request: PhoneRequest }) => void): Unsubscribe => on('phone:request', cb),
+    reply: (id: string, r: PhoneReply): void => ipcRenderer.send('phone:reply', id, r)
   },
   lead: {
     /** a Lead mission called sldev_delegate, wait, followup or integrate; answer with reply */

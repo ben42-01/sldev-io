@@ -1394,6 +1394,216 @@ const remote: DocPage = {
   ]
 }
 
+const phone: DocPage = {
+  id: 'phone',
+  title: 'Phone: alerts and answering agents from Telegram',
+  summary:
+    'Get an alert on your phone when a mission needs you, finishes, fails or hits its limit, through Telegram, ntfy or a webhook. With Telegram, answer the agent too: Approve, Deny, Reply, and at the level you allow, launch or stop missions.',
+  sections: [
+    {
+      id: 'what',
+      title: 'What it does',
+      body: (
+        <>
+          <p>
+            <b>Settings → Phone</b> sends mission alerts to your phone while you're away from the desk. It's off until you set up a channel. Every
+            connection starts from the app and goes out: sldev-io never opens a port, so there is nothing to expose or forward. It works while
+            the app is open on your computer.
+          </p>
+          <table className="docs-table">
+            <thead>
+              <tr>
+                <th>Channel</th>
+                <th>Alerts</th>
+                <th>Buttons and commands</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Telegram (your own bot)</td>
+                <td>Yes</td>
+                <td>Yes, from the one chat you pair</td>
+              </tr>
+              <tr>
+                <td>ntfy (ntfy.sh or your own server)</td>
+                <td>Yes</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Webhook (Discord, Slack or your own)</td>
+                <td>Yes</td>
+                <td>No</td>
+              </tr>
+            </tbody>
+          </table>
+        </>
+      )
+    },
+    {
+      id: 'telegram',
+      title: 'Set up Telegram',
+      body: (
+        <>
+          <ol>
+            <li>
+              In Telegram, talk to <b>@BotFather</b>, send <code>/newbot</code> and pick a name. It gives you a bot token. The bot is yours: no
+              sldev server sits in between.
+            </li>
+            <li>
+              In <b>Settings → Phone</b>, tick <b>Telegram</b>, paste the token and press <b>Save</b>. It's kept encrypted in the vault and can't
+              be shown again.
+            </li>
+            <li>
+              Press <b>Pair a chat</b>. Send the <code>/pair 123456</code> it shows to your bot within 10 minutes. The code allows five tries.
+            </li>
+            <li>
+              Press <b>Send a test</b>.
+            </li>
+          </ol>
+          <p>
+            Only the chat you paired is ever answered. Anyone else who finds your bot gets no reply at all. <b>Unpair</b>, or saving a new token,
+            forgets the pairing.
+          </p>
+          <Note>Telegram bot messages aren't end-to-end encrypted: Telegram can read what the bot sends. See what goes out below.</Note>
+        </>
+      )
+    },
+    {
+      id: 'ntfy',
+      title: 'ntfy and webhooks',
+      body: (
+        <>
+          <p>
+            <b>ntfy</b>: enter a topic (it goes to ntfy.sh) or a full URL to your own ntfy server, and subscribe to the same topic in the ntfy app.
+            Anyone who knows a topic on ntfy.sh can read it, so make it long and random.
+          </p>
+          <p>
+            <b>Webhook</b>: enter a URL. Each alert is POSTed as JSON with <code>content</code> (what Discord reads), <code>text</code> (what
+            Slack reads), <code>event</code>, <code>title</code> and <code>mission</code>, so a Discord or Slack incoming webhook works as is.
+          </p>
+          <Code file="webhook body">{`
+{
+  "content": "**Fix the login redirect needs you**\\nAllow command \`npm install\`? [y/N]\\n…",
+  "text": "**Fix the login redirect needs you**\\nAllow command \`npm install\`? [y/N]\\n…",
+  "event": "needs-you",
+  "title": "Fix the login redirect needs you",
+  "mission": "m-3f9a…"
+}`}</Code>
+          <p>Both are alerts only: there are no buttons, and nothing comes back to the app.</p>
+        </>
+      )
+    },
+    {
+      id: 'alerts',
+      title: 'When alerts are sent',
+      body: (
+        <>
+          <p>Pick the events to send:</p>
+          <ul>
+            <li>A mission needs you (an approval prompt or a question)</li>
+            <li>A mission finished or went quiet</li>
+            <li>A mission failed</li>
+            <li>An agent hit its usage limit</li>
+            <li>An automation started something, or a repeat loop finished (off by default)</li>
+          </ul>
+          <p>
+            Nothing goes to the phone while the sldev-io window is in front. <b>Only when I've been away for</b> holds an alert until the window
+            has been in the background that long (2 minutes by default); if the mission has moved on by then, because you answered at the desk,
+            the alert is dropped. <b>Quiet hours</b> hold alerts and send one summary when they end. Factory stages, eval attempts, review
+            helpers and a Lead's workers never send alerts.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'levels',
+      title: 'What the phone may do',
+      body: (
+        <>
+          <p>The level is set only in the app, never from the phone. It starts at Notify only.</p>
+          <table className="docs-table">
+            <thead>
+              <tr>
+                <th>Level</th>
+                <th>Adds</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Notify only</td>
+                <td>
+                  Alerts, <code>/status</code>, <code>/missions</code>, <code>/screen &lt;n&gt;</code>. Nothing reaches an agent.
+                </td>
+              </tr>
+              <tr>
+                <td>Respond</td>
+                <td>
+                  Approve and Deny buttons, Reply (<code>/reply &lt;n&gt; &lt;text&gt;</code>), and <code>/continue &lt;n&gt; &lt;agent&gt;</code> to
+                  hand a mission that hit its limit to another agent.
+                </td>
+              </tr>
+              <tr>
+                <td>Operate</td>
+                <td>
+                  <code>/saved</code>, <code>/launch &lt;n&gt;</code> a saved mission, and <code>/stop &lt;n&gt;</code> a running one (its folder
+                  and work stay).
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            <code>&lt;n&gt;</code> is the number from the last <code>/status</code> or <code>/missions</code> list. <code>/help</code> lists what
+            your level allows. <b>Pause phone control</b> (in Settings, the project menu or the command palette) refuses every command and keeps
+            the alerts coming.
+          </p>
+          <Note>
+            Whatever the level, nothing from a phone pushes, merges, deletes, runs a shell command or changes settings. Those commands don't
+            exist.
+          </Note>
+        </>
+      )
+    },
+    {
+      id: 'approve',
+      title: 'Approve, Deny and Reply',
+      body: (
+        <>
+          <p>
+            A "needs you" alert shows the last lines of the agent's screen. It gets <b>Approve</b> and <b>Deny</b> buttons when sldev-io knows how
+            to answer the prompt on screen: Claude Code's permission dialog while <b>1. Yes</b> is highlighted, and any agent's{' '}
+            <code>[y/N]</code> question. Other agents' menus get no Approve button yet; use <b>Screen</b> and answer at the desk.
+          </p>
+          <p>
+            A tap is sent only while the agent still shows the question you were alerted about. If it moved on, or you answered at the desk,
+            nothing is typed and the bot tells you so. Each button works once and expires after 24 hours.
+          </p>
+          <p>
+            <b>Reply…</b> (or <code>/reply</code>) types one line into an agent that is waiting for you, then presses Enter. It never types into a
+            menu. Every action from the phone is shown on the mission's card, such as "Approved from your phone".
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'privacy',
+      title: 'What leaves your computer',
+      body: (
+        <>
+          <p>
+            An alert carries the mission's title, its agent, what happened and a few lines of its terminal screen. Anything that looks like a key,
+            token or password is masked first. Diffs, files and reports are never sent. Command replies follow the same rule.
+          </p>
+          <p>
+            The bot token, the ntfy and webhook URLs, and the pairing are kept encrypted in the vault and never reach the app's window. Requests go
+            only to the channels you set up: <code>api.telegram.org</code>, your ntfy server and your webhook. See the{' '}
+            <a href="/privacy">privacy page</a>.
+          </p>
+        </>
+      )
+    }
+  ]
+}
+
 const lead: DocPage = {
   id: 'lead',
   title: 'Lead missions: one agent delegates to others',
@@ -2122,4 +2332,4 @@ const newProject: DocPage = {
   ]
 }
 
-export const docs: DocPage[] = [newProject, lead, teams, board, pullRequests, evalsGuide, recipes, missions, context, workspace, agents, remote]
+export const docs: DocPage[] = [newProject, lead, phone, teams, board, pullRequests, evalsGuide, recipes, missions, context, workspace, agents, remote]

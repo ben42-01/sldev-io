@@ -25,6 +25,8 @@ import { openCommitGraph, openGitHubStats } from '../dock/GitHubStatsPanel'
 import { openRecap } from '../components/RecapDialog'
 import { openNewProject } from '../components/NewProjectDialog'
 import { gitFetch, gitPull } from '../state/git'
+import { toast } from '../components/Toast'
+import { phoneSettings } from '@shared/phone'
 
 const isMac = window.api.platform === 'darwin'
 
@@ -250,6 +252,16 @@ export function staticCommands(): Command[] {
       void checkForUpdates()
     } },
     { id: 'setup.open', category: 'Preferences', title: 'Check setup (git, gh, agent CLIs…)', run: openSetup },
+    {
+      id: 'phone.pause',
+      category: 'Workspace',
+      title: 'Pause or resume phone control (Telegram commands; alerts keep coming)',
+      run: () => {
+        const p = phoneSettings(workspace.get().phone)
+        updateSettings({ phone: { ...p, paused: !p.paused } })
+        toast(p.paused ? 'Phone control resumed.' : 'Phone control paused: commands from Telegram are refused. Alerts still arrive.')
+      }
+    },
     { id: 'project.new', category: 'Workspace', title: 'New project… (clone a repository from GitHub, or start from scratch)', run: () => openNewProject() },
     { id: 'folder.open', category: 'Workspace', title: 'Open folder…', keys: { mac: 'Cmd+O', other: 'Ctrl+Shift+O' }, run: () => void pickRootFolder() },
     {
