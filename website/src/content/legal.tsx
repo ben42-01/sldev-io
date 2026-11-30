@@ -122,6 +122,17 @@ const privacy: LegalPage = {
         while it stays open; rerunning a run or opening it in the browser goes the same way. Nothing goes to us.
       </p>
       <p>
+        Phone alerts and control (Settings → Phone) are off until you set up a channel, and then go only where you point them. With
+        Telegram, the app talks to the Telegram Bot API (api.telegram.org) with the bot you created: it sends your paired chat an alert
+        when a mission needs you, finishes, fails or hits its usage limit (and automations, if you turn that on), and while the app is
+        open it keeps asking Telegram for new messages to that bot, so commands from your paired chat reach it without any port being
+        opened on your computer. With ntfy, the alert is posted to the ntfy server and topic you entered (ntfy.sh unless you gave your
+        own); with a webhook, to the URL you entered. An alert carries the mission's title, its agent and a few lines of its terminal,
+        with anything that looks like a key or token masked; never your code, diffs or files. Telegram, ntfy and the webhook's owner can
+        read what they receive (Telegram bot messages are not end-to-end encrypted). Your bot token and URLs stay encrypted on your
+        computer. Nothing goes to us.
+      </p>
+      <p>
         Remote connections you open (SSH sessions, and Ping, which only checks that a saved host's SSH port answers) go straight from
         your computer to that host and nowhere else.
       </p>

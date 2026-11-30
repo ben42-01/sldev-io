@@ -1,0 +1,416 @@
+import { randomInt, randomBytes } from 'crypto'
+import {
+  allows,
+  COMMANDS,
+  escapeHtml,
+  eventOn,
+  helpText,
+  inQuiet,
+  pairCodeFrom,
+  parseCommand,
+  type PhoneAlert,
+  type PhoneChannel,
+  type PhoneLevel,
+  type PhoneReply,
+  type PhoneRequest,
+  type PhoneSettings,
+  plainText,
+  quietSummary,
+  resolveRef,
+  telegramText
+} from '@shared/phone'
+import type { PhoneStatus } from '@shared/types'
+import { getSecret, hasSecret, setSecret } from './vault'
+
+/**
+ * The phone channel's network side (src/shared/phone.ts has the rules). Every connection starts here and goes out:
+ * alerts are POSTed, and Telegram is long-polled for the paired chat's commands, so nothing listens on a port. Secrets
+ * (bot token, ntfy and webhook URLs, the pairing) stay in the vault and never reach the window.
+ */
+
+export interface PhoneDeps {
+  settings: () => PhoneSettings
+  /** asks the window, which owns the missions and terminals */
+  ask: (r: PhoneRequest) => Promise<PhoneReply>
+  focused: () => boolean
+  /** when the window last lost focus (0 = never focused yet) */
+  blurredAt: () => number
+  /** a mission's status as last saved, to drop a held alert that's no longer true */
+  missionStatus: (id: string) => string | undefined
+  /** every mission and saved mission id, for refs by id prefix */
+  ids: () => { missions: string[]; saved: string[] }
+}
+
+const SECRET = { telegram: 'phone.telegram', ntfy: 'phone.ntfy', webhook: 'phone.webhook', pairing: 'phone.pairing' } as const
+// the e2e harness points this at a fake; nothing else sets it
+const API = (): string => process.env.SLDEV_TELEGRAM_API || 'https://api.telegram.org'
+
+interface Pairing {
+  userId: number
+  chatId: number
+  name: string
+}
+
+interface Update {
+  update_id: number
+  message?: { message_id: number; text?: string; chat: { id: number }; from?: { id: number; first_name?: string; username?: string }; reply_to_message?: { message_id: number } }
+  callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number } } }
+}
+
+let deps: PhoneDeps | null = null
+let pairing: Pairing | null = null
+let polling: AbortController | null = null
+let pollError = ''
+let botName = ''
+let pairCode: { code: string; until: number; tries: number } | null = null
+/** button tokens → what they act on (callback_data is limited to 64 bytes) */
+const tokens = new Map<string, { missionId: string; fingerprint?: string; title: string; at: number }>()
+/** the last numbered lists, so "/screen 2" means the second line of the last /status or /missions */
+let lastMissions: string[] = []
+let lastSaved: string[] = []
+/** after Reply was tapped: the next plain message goes to this mission */
+let pendingReply: { missionId: string; title: string; until: number } | null = null
+const held: PhoneAlert[] = []
+const waiting = new Set<ReturnType<typeof setTimeout>>()
+let quietTimer: ReturnType<typeof setInterval> | null = null
+
+export async function initPhone(d: PhoneDeps): Promise<void> {
+  deps = d
+  const raw = await getSecret(SECRET.pairing).catch(() => null)
+  pairing = raw ? (JSON.parse(raw) as Pairing) : null
+  quietTimer = setInterval(flushQuiet, 60_000)
+  void restartPolling()
+}
+
+export function stopPhone(): void {
+  polling?.abort()
+  polling = null
+  if (quietTimer) clearInterval(quietTimer)
+  for (const t of waiting) clearTimeout(t)
+  waiting.clear()
+}
+
+export function phoneStatus(): PhoneStatus {
+  return {
+    telegram: { set: hasSecret(SECRET.telegram), bot: botName || undefined, paired: pairing?.name, polling: !!polling, error: pollError || undefined },
+    ntfy: { set: hasSecret(SECRET.ntfy) },
+    webhook: { set: hasSecret(SECRET.webhook) }
+  }
+}
+
+/** Stores or clears a channel's secret. The window can write one but never read it back. */
+export async function setPhoneSecret(channel: PhoneChannel, value: string | null): Promise<PhoneStatus> {
+  const v = value?.trim() || null
+  if (v && channel === 'ntfy' && !/^https?:\/\//.test(v) && !/^[\w-]{1,64}$/.test(v)) throw new Error('An ntfy topic is letters, digits, - and _, or a full https:// URL of your own server')
+  if (v && channel === 'webhook' && !/^https:\/\//.test(v)) throw new Error('A webhook URL starts with https://')
+  if (v && channel === 'telegram' && !/^\d+:[\w-]{20,}$/.test(v)) throw new Error('That isn\'t a bot token: @BotFather gives one like 123456789:AAH…')
+  await setSecret(SECRET[channel], v)
+  if (channel === 'telegram') {
+    // a new bot is a new chat: the old pairing doesn't carry over
+    await unpair()
+    botName = ''
+    void restartPolling()
+  }
+  return phoneStatus()
+}
+
+/** A code to send the bot as /pair <code>, good for 10 minutes and 5 tries. */
+export function newPairCode(): string {
+  pairCode = { code: pairCodeFrom(randomInt(0, 1_000_000)), until: Date.now() + 10 * 60_000, tries: 0 }
+  return pairCode.code
+}
+
+export async function unpair(): Promise<void> {
+  pairing = null
+  pendingReply = null
+  await setSecret(SECRET.pairing, null)
+}
+
+// ── Telegram ─────────────────────────────────────────────────────
+
+async function tg<T = unknown>(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  const token = await getSecret(SECRET.telegram)
+  if (!token) throw new Error('No Telegram bot token set')
+  const res = await fetch(`${API()}/bot${token}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: signal ?? AbortSignal.timeout(20_000)
+  })
+  const json = (await res.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null
+  // never echo the URL: it holds the token
+  if (!json?.ok) throw new Error(`Telegram: ${json?.description ?? `HTTP ${res.status}`}`)
+  return json.result as T
+}
+
+async function restartPolling(): Promise<void> {
+  polling?.abort()
+  polling = null
+  pollError = ''
+  if (!deps || !deps.settings().telegram || !hasSecret(SECRET.telegram)) return
+  const ctl = new AbortController()
+  polling = ctl
+  try {
+    const me = await tg<{ username?: string }>('getMe', {})
+    botName = me.username ? `@${me.username}` : ''
+  } catch (e) {
+    pollError = (e as Error).message
+  }
+  let offset = 0
+  while (!ctl.signal.aborted) {
+    try {
+      const updates = await tg<Update[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] }, AbortSignal.any([ctl.signal, AbortSignal.timeout(65_000)]))
+      pollError = ''
+      for (const u of updates) {
+        offset = u.update_id + 1
+        await onUpdate(u).catch((e) => console.warn('phone: update failed', (e as Error).message))
+      }
+    } catch (e) {
+      if (ctl.signal.aborted) break
+      pollError = (e as Error).message
+      await new Promise((r) => setTimeout(r, 5000))
+    }
+  }
+}
+
+/** Call when Settings → Phone changes: Telegram turned on or off starts or stops the loop. */
+export function phoneSettingsChanged(): void {
+  const want = !!deps?.settings().telegram && hasSecret(SECRET.telegram)
+  if (want !== !!polling) void restartPolling()
+}
+
+const fromPaired = (chatId: number | undefined, userId: number | undefined): boolean => !!pairing && chatId === pairing.chatId && userId === pairing.userId
+
+async function send(text: string, extra: Record<string, unknown> = {}): Promise<void> {
+  if (!pairing) return
+  await tg('sendMessage', { chat_id: pairing.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
+}
+
+async function onUpdate(u: Update): Promise<void> {
+  if (!deps) return
+  const s = deps.settings()
+  if (u.callback_query) {
+    const q = u.callback_query
+    if (!fromPaired(q.message?.chat.id, q.from.id)) return
+    await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => undefined)
+    await onButton(q.data ?? '', q.message, s)
+    return
+  }
+  const msg = u.message
+  if (!msg?.text) return
+  const text = msg.text.trim()
+  if (!pairing) {
+    // the only thing an unpaired chat can do, and wrong codes get no reply
+    const m = /^\/pair(?:@\w+)?\s+(\d{6})$/.exec(text)
+    if (!m || !pairCode || Date.now() > pairCode.until || !msg.from) return
+    if (m[1] !== pairCode.code) {
+      if (++pairCode.tries >= 5) pairCode = null
+      return
+    }
+    pairCode = null
+    pairing = { userId: msg.from.id, chatId: msg.chat.id, name: msg.from.username ? `@${msg.from.username}` : (msg.from.first_name ?? 'Telegram') }
+    await setSecret(SECRET.pairing, JSON.stringify(pairing))
+    await send(`Paired with sldev-io. ${escapeHtml(helpText(s.level, s.paused))}`)
+    return
+  }
+  if (!fromPaired(msg.chat.id, msg.from?.id)) return
+  await onCommand(text, s)
+}
+
+async function onButton(data: string, message: { message_id: number; chat: { id: number } } | undefined, s: PhoneSettings): Promise<void> {
+  const [kind, token] = data.split(':')
+  const t = tokens.get(token)
+  if (!t) return void send('That button has expired. Send /status for what is live now.')
+  const needed: PhoneLevel = kind === 'sc' ? 'notify' : 'respond'
+  if (s.paused && needed !== 'notify') return void send('Phone control is paused in sldev-io. Alerts still arrive.')
+  if (!allows(s.level, needed)) return void send(levelText(needed))
+  if (kind === 'sc') return void reply(await deps!.ask({ action: 'screen', id: t.missionId }))
+  if (kind === 'rp') {
+    pendingReply = { missionId: t.missionId, title: t.title, until: Date.now() + 10 * 60_000 }
+    return void send(`Send your reply to <b>${escapeHtml(t.title)}</b> as your next message.`, { reply_markup: { force_reply: true } })
+  }
+  if (kind !== 'ap' && kind !== 'dn') return
+  const r = await deps!.ask({ action: kind === 'ap' ? 'approve' : 'deny', id: t.missionId, fingerprint: t.fingerprint ?? '' })
+  // the buttons go once the prompt is answered, so a second tap can't land on a later question
+  if (!r.error && message) {
+    tokens.delete(token)
+    await tg('editMessageReplyMarkup', { chat_id: message.chat.id, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => undefined)
+  }
+  await reply(r, message?.message_id)
+}
+
+const levelText = (needed: PhoneLevel): string =>
+  `That needs the ${needed === 'operate' ? 'Operate' : 'Respond'} level. Raise it in sldev-io → Settings → Phone (it can't be changed from here).`
+
+// Telegram takes at most 4096 characters a message; keep the end, where the newest screen lines are
+const fit = (text: string): string => (text.length > 3900 ? `…${text.slice(-3899)}` : text)
+
+async function reply(r: PhoneReply, replyTo?: number): Promise<void> {
+  await send(escapeHtml(fit(r.text)), replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {})
+}
+
+function numbered(r: PhoneReply): PhoneReply {
+  if (!r.items) return r
+  return { ...r, text: [r.text, ...r.items.map((it, i) => `${i + 1}. ${it.line}`)].join('\n') }
+}
+
+async function onCommand(text: string, s: PhoneSettings): Promise<void> {
+  const d = deps!
+  const c = parseCommand(text)
+  if (!c) {
+    if (pendingReply && Date.now() < pendingReply.until) {
+      const to = pendingReply
+      pendingReply = null
+      if (s.paused) return void send('Phone control is paused in sldev-io. Alerts still arrive.')
+      if (!allows(s.level, 'respond')) return void send(levelText('respond'))
+      return void reply(await d.ask({ action: 'reply', id: to.missionId, text }))
+    }
+    return void send('Send /help for what I can do.')
+  }
+  if (c.cmd === 'help') return void send(escapeHtml(helpText(s.level, s.paused)))
+  const def = COMMANDS[c.cmd]
+  if (!def) return void send(`Unknown command. ${escapeHtml(helpText(s.level, s.paused))}`)
+  if (s.paused) return void send('Phone control is paused in sldev-io. Alerts still arrive.')
+  if (!allows(s.level, def.level)) return void send(levelText(def.level))
+
+  const ids = d.ids()
+  const mission = (): string | null => resolveRef(c.args[0], lastMissions, ids.missions)
+  const usage = (): Promise<void> => send(`Usage: ${escapeHtml(def.usage)}. Numbers come from the last /status or /missions.`)
+
+  switch (c.cmd) {
+    case 'status':
+    case 'missions': {
+      const r = await d.ask({ action: c.cmd })
+      lastMissions = r.items?.map((i) => i.id) ?? []
+      return void reply(numbered(r))
+    }
+    case 'saved': {
+      const r = await d.ask({ action: 'saved' })
+      lastSaved = r.items?.map((i) => i.id) ?? []
+      return void reply(numbered(r))
+    }
+    case 'screen':
+    case 'stop': {
+      const id = mission()
+      return id ? void reply(await d.ask({ action: c.cmd, id })) : void usage()
+    }
+    case 'reply': {
+      const id = mission()
+      return id && c.rest ? void reply(await d.ask({ action: 'reply', id, text: c.rest })) : void usage()
+    }
+    case 'continue': {
+      const id = mission()
+      return id && c.args[1] ? void reply(await d.ask({ action: 'continue', id, agent: c.args[1].toLowerCase() })) : void usage()
+    }
+    case 'launch': {
+      const id = resolveRef(c.args[0], lastSaved, ids.saved)
+      return id ? void reply(await d.ask({ action: 'launch', id })) : void send('Usage: /launch &lt;n&gt;, with the number from /saved.')
+    }
+  }
+}
+
+// ── alerts ───────────────────────────────────────────────────────
+
+/** From the window: decide whether, when and where it goes. */
+export function phoneAlert(a: PhoneAlert): void {
+  if (!deps) return
+  const s = deps.settings()
+  if (!(s.telegram || s.ntfy || s.webhook) || !eventOn(s, a.kind)) return
+  if (deps.focused()) return
+  const away = s.awayMinutes * 60_000
+  const wait = deps.blurredAt() + away - Date.now()
+  if (wait <= 0) return void deliver(a)
+  // not away long enough yet: hold it, and drop it if the window comes back or the mission moves on
+  const t = setTimeout(() => {
+    waiting.delete(t)
+    if (!deps || deps.focused()) return
+    if (a.missionId && a.status && deps.missionStatus(a.missionId) !== a.status) return
+    void deliver(a)
+  }, wait)
+  waiting.add(t)
+}
+
+async function deliver(a: PhoneAlert): Promise<void> {
+  const s = deps!.settings()
+  if (inQuiet(new Date(), s.quiet)) {
+    held.push(a)
+    return
+  }
+  await sendEverywhere(a, s)
+}
+
+function flushQuiet(): void {
+  if (!deps || !held.length || inQuiet(new Date(), deps.settings().quiet)) return
+  const all = held.splice(0)
+  void sendEverywhere(quietSummary(all), deps.settings())
+}
+
+function buttonsFor(a: PhoneAlert, s: PhoneSettings): unknown[][] {
+  if (!a.missionId) return []
+  const token = randomBytes(6).toString('base64url')
+  tokens.set(token, { missionId: a.missionId, fingerprint: a.ask?.fingerprint, title: a.title, at: Date.now() })
+  // keep a day's worth, at most 300
+  for (const [k, v] of tokens) if (tokens.size > 300 || Date.now() - v.at > 86_400_000) tokens.delete(k)
+  const row: { text: string; callback_data: string }[] = []
+  const respond = allows(s.level, 'respond') && !s.paused
+  if (respond && a.ask) row.push({ text: 'Approve', callback_data: `ap:${token}` }, { text: 'Deny', callback_data: `dn:${token}` })
+  if (respond && a.canReply) row.push({ text: 'Reply…', callback_data: `rp:${token}` })
+  row.push({ text: 'Screen', callback_data: `sc:${token}` })
+  return [row]
+}
+
+async function sendEverywhere(a: PhoneAlert, s: PhoneSettings): Promise<string[]> {
+  const failed: string[] = []
+  const tries: Promise<void>[] = []
+  if (s.telegram && pairing && hasSecret(SECRET.telegram)) {
+    tries.push(send(telegramText(a), { reply_markup: { inline_keyboard: buttonsFor(a, s) } }).catch((e: Error) => void failed.push(`Telegram: ${e.message}`)))
+  }
+  if (s.ntfy && hasSecret(SECRET.ntfy)) tries.push(postNtfy(a).catch((e: Error) => void failed.push(`ntfy: ${e.message}`)))
+  if (s.webhook && hasSecret(SECRET.webhook)) tries.push(postWebhook(a).catch((e: Error) => void failed.push(`webhook: ${e.message}`)))
+  await Promise.all(tries)
+  for (const f of failed) console.warn('phone:', f)
+  return failed
+}
+
+async function postNtfy(a: PhoneAlert): Promise<void> {
+  const v = (await getSecret(SECRET.ntfy)) ?? ''
+  const url = /^https?:\/\//.test(v) ? v : `https://ntfy.sh/${v}`
+  // header values must be Latin-1; the title goes in the body's first line when it isn't
+  const ascii = /^[\x20-\x7e]*$/.test(a.title)
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { ...(ascii ? { Title: a.title } : {}), Priority: a.kind === 'needs-you' || a.kind === 'failed' ? 'high' : 'default', Tags: a.kind },
+    body: ascii ? plainText(a) : `${a.title}\n\n${plainText(a)}`,
+    signal: AbortSignal.timeout(15_000)
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+async function postWebhook(a: PhoneAlert): Promise<void> {
+  const url = await getSecret(SECRET.webhook)
+  if (!url) return
+  const text = `**${a.title}**\n${plainText(a)}`
+  // `content` is what Discord reads, `text` what Slack reads; the rest is for anything else
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content: text.slice(0, 1900), text, event: a.kind, title: a.title, mission: a.missionId ?? null }),
+    signal: AbortSignal.timeout(15_000)
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+/** Settings → Phone → Send a test: one channel, now, whatever the focus, away time or quiet hours. */
+export async function testPhone(channel: PhoneChannel): Promise<string | null> {
+  const a: PhoneAlert = { kind: 'finished', title: 'Test from sldev-io', body: 'Alerts for your missions will look like this.' }
+  try {
+    if (channel === 'telegram') {
+      if (!pairing) return 'Not paired yet: send the bot /pair with the code shown in Settings.'
+      await send(telegramText(a))
+    } else if (channel === 'ntfy') await postNtfy(a)
+    else await postWebhook(a)
+    return null
+  } catch (e) {
+    return (e as Error).message
+  }
+}

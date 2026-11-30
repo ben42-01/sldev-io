@@ -2,6 +2,7 @@ import type { FactoryRun } from './factory'
 import type { Automation } from './automations'
 import type { BoardItem, BoardSettings, StoryJob } from './board'
 import type { EvalRun } from './evals'
+import type { PhoneSettings } from './phone'
 
 export interface DirEntry {
   name: string
@@ -89,6 +90,8 @@ export interface AppSettings {
   notifications: boolean
   /** a short chime when a mission needs you and you aren't looking at it */
   notificationSound: boolean
+  /** Settings → Phone (src/shared/phone.ts); read through phoneSettings(), which fills in fields added later */
+  phone?: Partial<PhoneSettings>
   /** custom shell executable; null = $SHELL / PowerShell */
   shell: string | null
   /** Electron accelerator that shows/hides the window from anywhere; null = off */
@@ -253,6 +256,13 @@ export interface Task {
   agent?: AgentOptions
   createdAt: number
   lastRunAt?: number
+}
+
+/** Settings → Phone: which channels have a secret, and Telegram's state; never the secrets themselves */
+export interface PhoneStatus {
+  telegram: { set: boolean; bot?: string; paired?: string; polling: boolean; error?: string }
+  ntfy: { set: boolean }
+  webhook: { set: boolean }
 }
 
 export interface StoreFiles {
@@ -473,6 +483,8 @@ export interface Mission {
   transcriptPath?: string
   /** the review cockpit on this mission's diff (src/shared/review.ts): the walkthrough, the reviewer's marks and questions */
   review?: ReviewState
+  /** what was done to it from the phone channel (Approve, a reply, a stop…), newest last; shown on its card */
+  remote?: { at: number; action: string }[]
   /** a helper of the review cockpit (a walkthrough or a question about another mission): hidden from the boards, no notifications */
   explains?: { mission: string }
 }

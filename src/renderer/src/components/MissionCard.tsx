@@ -1,6 +1,6 @@
 import type { Mission } from '@shared/types'
 import { useMemo } from 'react'
-import { Bot, Check, Cpu, Ellipsis, FileDiff, Factory, FolderGit2, GitBranch, Hammer, NotebookText, Play, Repeat, Square, SquareTerminal, Trash2, FlaskConical, GitMerge } from 'lucide-react'
+import { Bot, Check, Cpu, Ellipsis, FileDiff, Factory, FolderGit2, GitBranch, Hammer, NotebookText, Play, Repeat, Square, SquareTerminal, Trash2, FlaskConical, GitMerge, Smartphone } from 'lucide-react'
 import { buildDraft, continueOnAgent, failoverAgent, focusOrResume, isLive, missions, reviewMission, reviewWithAgent, stopMission } from '../state/missions'
 import { openNewMission } from './MissionsView'
 import { openNewRun } from './FactoryView'
@@ -120,6 +120,7 @@ export function MissionCard({ mission: m, large = false, compact = false, projec
         m.status === 'needs-input' && m.notification && <div className="mission-alert">{m.notification}</div>
       )}
       {live && m.activity && m.status === 'working' && <div className="mission-activity">{m.activity}</div>}
+      {m.remote?.length ? <RemoteLine last={m.remote[m.remote.length - 1]} /> : null}
       {m.lastMessage && (m.status !== 'working' || large) && <div className={`mission-message${large ? ' large' : ''}`}>{m.lastMessage}</div>}
       {m.kind?.id === 'lead' && <LeadWorkers lead={m} />}
       {m.kind?.id === 'new-project' && <NewProjectResult mission={m} />}
@@ -342,5 +343,14 @@ function ProjectChip({ root }: { root: string }): React.JSX.Element {
     <button type="button" className={`mission-project${open ? ' open' : ''}`} title={open ? `${root} (open)` : `${root}\nClick to switch to this project`} onClick={() => !open && setRootFolder(root)}>
       {basename(root)}
     </button>
+  )
+}
+
+/** The last thing done to a mission from the phone channel (Approve, a reply, a stop), so the desk sees it. */
+function RemoteLine({ last }: { last: { at: number; action: string } }): React.JSX.Element {
+  return (
+    <div className="mission-remote" title="Done from the phone (Settings → Phone)">
+      <Smartphone size={11} aria-hidden="true" /> {last.action} from your phone · <TimeAgo t={last.at} className="" />
+    </div>
   )
 }

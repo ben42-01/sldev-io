@@ -1,4 +1,5 @@
-import { Check, ChevronDown, FolderOpen, FolderPlus, Satellite, Search } from 'lucide-react'
+import { Check, ChevronDown, FolderOpen, FolderPlus, Satellite, Search, Smartphone } from 'lucide-react'
+import { phoneSettings } from '@shared/phone'
 import { projectMenu, workLabel } from '@shared/projects'
 import { pickRootFolder, setRootFolder, updateSettings, workspace } from '../state/workspace'
 import { showAbout, showCommandPalette } from '../lib/commands'
@@ -17,6 +18,9 @@ export function TitleBar(): React.JSX.Element {
   const root = useStore(workspace, (w) => w.rootFolder)
   const recent = useStore(workspace, (w) => w.recentFolders)
   const version = useStore(updates, (u) => u.info?.version)
+  const phone = phoneSettings(useStore(workspace, (w) => w.phone))
+  // only once a channel is on: there is nothing to pause before that
+  const phoneOn = phone.telegram
   const work = useProjectWork()
   // work waiting in a project that isn't open: the menu button says so, so it isn't missed
   const elsewhere = [...work.values()].filter((w) => w.root !== root)
@@ -37,6 +41,15 @@ export function TitleBar(): React.JSX.Element {
       { type: 'separator' },
       { label: 'New project…', icon: <FolderPlus size={13} />, run: () => openNewProject() },
       { label: 'Open folder…', icon: <FolderOpen size={13} />, shortcut: isMac ? '⌘O' : 'Ctrl+Shift+O', run: () => void pickRootFolder() },
+      ...(phoneOn
+        ? [
+            {
+              label: phone.paused ? 'Resume phone control' : 'Pause phone control',
+              icon: <Smartphone size={13} />,
+              run: () => updateSettings({ phone: { ...phone, paused: !phone.paused } })
+            } as MenuItem
+          ]
+        : []),
       {
         label: 'Missions in all projects',
         icon: <Satellite size={13} />,

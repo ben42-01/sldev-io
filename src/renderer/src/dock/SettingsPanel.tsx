@@ -10,6 +10,7 @@ import { updateSettings, workspace } from '../state/workspace'
 import { openSetup } from '../state/setup'
 import { AboutSection } from '../components/About'
 import { AgentProfiles } from '../components/AgentProfiles'
+import { PhoneSettingsSection } from '../components/PhoneSettings'
 
 export function SettingsPanel(): React.JSX.Element {
   const s = useStore(workspace, (w) => w)
@@ -106,6 +107,10 @@ export function SettingsPanel(): React.JSX.Element {
           <code className="mono small selectable">{hooks}</code>
           <span className="field-hint">Passed with --settings. Your own Claude settings are untouched.</span>
         </div>
+      </section>
+      <section>
+        <h3>Phone</h3>
+        <PhoneSettingsSection />
       </section>
       <section>
         <h3>Software Factory</h3>

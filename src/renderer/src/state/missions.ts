@@ -18,6 +18,8 @@ import { contextPointer } from '@shared/context'
 import { applyProfile } from '@shared/profiles'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
+import { phoneMissionAlert } from './phone'
+import type { PhoneEventKind } from '@shared/phone'
 
 interface MissionsState {
   list: Mission[]
@@ -377,7 +379,7 @@ function checkLimit(id: string, extra?: string): void {
   if (!next || m.factory || m.eval || m.explains) return
   const to = failoverAgent(m.options.agent)
   if (to && workspace.get().failoverAuto) void continueOnAgent(id, to)
-  else notify(next, `${m.title}: ${agent.name} hit its usage limit`, to ? `Continue it on ${getAgent(to).name} from the mission card.` : hit)
+  else notify(next, `${m.title}: ${agent.name} hit its usage limit`, to ? `Continue it on ${getAgent(to).name} from the mission card.` : hit, 'limit')
 }
 
 /**
@@ -403,9 +405,11 @@ function watchLimit(id: string): void {
   limitTimers.set(id, setTimeout(() => (limitTimers.delete(id), checkLimit(id)), LIMIT_QUIET_MS))
 }
 
-function notify(m: Mission, title: string, body: string): void {
+function notify(m: Mission, title: string, body: string, kind: PhoneEventKind): void {
   const { notifications, notificationSound } = workspace.get()
   if ((m.factory || m.eval || m.explains) && m.status !== 'needs-input') return
+  // main decides whether it reaches the phone (channels, away time, quiet hours), whatever the desktop setting
+  phoneMissionAlert(m, kind, title, body)
   const panel = missions.get().panels[m.id]
   if (document.hasFocus() && panel && getDockApi()?.activePanel?.id === panel) return
   if (notificationSound && m.status === 'needs-input') playChime()
@@ -435,14 +439,14 @@ window.api.missions.onHook((e: HookEvent) => {
     case 'notification': {
       const idle = /waiting for your input/i.test(e.text ?? '')
       const next = update(m.id, { ...base, status: idle ? 'waiting' : 'needs-input', notification: idle ? undefined : e.text })
-      if (next && !idle) notify(next, `${m.title} needs you`, e.text ?? '')
+      if (next && !idle) notify(next, `${m.title} needs you`, e.text ?? '', 'needs-you')
       checkLimit(m.id, e.text)
       break
     }
     case 'stop': {
       const next = update(m.id, { ...base, status: 'waiting', lastMessage: e.text?.slice(0, 600) ?? m.lastMessage, report: e.text ?? m.report, ...(e.text ? { reportFrom: undefined } : {}), notification: undefined })
       setTimeout(() => void rereadReply(m.id), 1500)
-      if (next) notify(next, `${m.title} finished`, e.text ?? `${getAgent(m.options.agent).name} is waiting for your next message`)
+      if (next) notify(next, `${m.title} finished`, e.text ?? `${getAgent(m.options.agent).name} is waiting for your next message`, 'finished')
       void refreshStats(m.id)
       checkLimit(m.id, e.text)
       break
@@ -467,11 +471,11 @@ window.api.missions.onMcp((e) => {
     if (e.state === 'working') update(m.id, { status: 'working', notification: undefined, activity: e.text ?? m.activity })
     else if (e.state === 'needs_input') {
       const next = update(m.id, { status: 'needs-input', notification: e.text ?? `${agent} needs you` })
-      if (next) notify(next, `${m.title} needs you`, e.text ?? `${agent} needs you`)
+      if (next) notify(next, `${m.title} needs you`, e.text ?? `${agent} needs you`, 'needs-you')
     } else {
       captureScreen(m.id)
       const next = update(m.id, { status: 'waiting', notification: undefined, lastMessage: e.text?.slice(0, 600) ?? m.lastMessage })
-      if (next) notify(next, `${m.title} finished`, e.text ?? `${agent} says it's done`)
+      if (next) notify(next, `${m.title} finished`, e.text ?? `${agent} says it's done`, 'finished')
       void refreshStats(m.id)
     }
   } else if (e.type === 'done' || e.type === 'output') {
@@ -498,7 +502,7 @@ function onAgentActivity(m: Mission): void {
       captureScreen(m.id)
       const next = update(m.id, { status: 'waiting' })
       // updatedAt is when it started working: don't ping for a quick redraw, only after a real stretch of work
-      if (next && Date.now() - cur.updatedAt > 2 * IDLE_MS) notify(next, `${m.title} is waiting`, `${getAgent(m.options.agent).name} went quiet; it's probably your turn`)
+      if (next && Date.now() - cur.updatedAt > 2 * IDLE_MS) notify(next, `${m.title} is waiting`, `${getAgent(m.options.agent).name} went quiet; it's probably your turn`, 'finished')
       void refreshStats(m.id)
     }, IDLE_MS)
   )
@@ -547,7 +551,7 @@ function checkAsk(id: string): boolean {
     if (asking.has(id) && m.status === 'needs-input') return true
     asking.add(id)
     const next = update(id, { status: 'needs-input', notification: line })
-    if (next && m.status !== 'needs-input' && askNotified.get(id) !== line) notify(next, `${m.title} needs you`, line)
+    if (next && m.status !== 'needs-input' && askNotified.get(id) !== line) notify(next, `${m.title} needs you`, line, 'needs-you')
     askNotified.set(id, line)
     return true
   }
@@ -566,7 +570,7 @@ function onAgentAttention(m: Mission, text?: string): void {
   clearTimeout(idleTimers.get(m.id))
   const message = text || `${getAgent(m.options.agent).name} needs your attention`
   const next = update(m.id, { status: 'needs-input', notification: message })
-  if (next) notify(next, `${m.title} needs you`, message)
+  if (next) notify(next, `${m.title} needs you`, message, 'needs-you')
 }
 
 onTerminalEvent((e) => {
@@ -605,7 +609,9 @@ onTerminalEvent((e) => {
     // before the status changes, so a factory stage sees the limit when it sees the exit
     checkLimit(missionId)
     captureScreen(missionId, true)
-    update(missionId, { status: failed ? 'failed' : 'ended' })
+    const next = update(missionId, { status: failed ? 'failed' : 'ended' })
+    // the desktop never said this; the phone does (Settings → Phone → A mission failed)
+    if (failed && next && !next.limited) phoneMissionAlert(next, 'failed', `${next.title} failed`, `${getAgent(next.options.agent).name} exited with code ${e.exitCode}.`)
     void refreshStats(missionId)
   } else if (e.type === 'status' && e.status === 'starting' && m && !isLive(m.status)) {
     update(missionId, { status: 'starting' })
