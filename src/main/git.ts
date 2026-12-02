@@ -8,7 +8,7 @@ import { GRAPH_LOG_FORMAT, githubWebUrl, parseGraphLog, type GraphLog } from '@s
 import { parseGrep, type Use } from '@shared/review'
 import type { BaseMoved } from '@shared/ship'
 import { cloneError, folderNameProblem } from '@shared/newProject'
-import { checkPrNumber, planPrWorktree, prFolder, prRef, type PrWorktree } from '@shared/prs'
+import { checkPrNumber, planPrWorktree, prFolder, prRef, progressPercent, type PrProgress, type PrWorktree } from '@shared/prs'
 import type { ActivityCommit, DiffStat, GitBranchList, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
 
 interface ExecResult {
@@ -22,12 +22,58 @@ export function run(cmd: string, args: string[], cwd: string, timeout = 30000): 
     // windowsHide: from a process without a console (the CLI daemon, the app) every git/gh/docker call
     // would otherwise flash a console window of its own on Windows
     execFile(cmd, args, { cwd, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' } }, (err, stdout, stderr) =>
-      resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr: stderr || (err && !stderr ? String(err.message) : '') })
+      resolve({
+        code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+        stdout,
+        // a timeout kills git mid-way, and its last line ("Updating files: 30%") alone reads like a git error
+        stderr: err?.killed ? `${cmd} ${args[0] ?? ''} timed out after ${Math.round(timeout / 1000)} s${stderr.trim() ? `\n${stderr}` : ''}` : stderr || (err ? String(err.message) : '')
+      })
     )
   })
 }
 
+/** A big repository's checkout takes minutes; run's 30 s default killed git at "Updating files: 30%". */
+const CHECKOUT_MS = 30 * 60 * 1000
+
 const git = (args: string[], cwd: string, timeout?: number): Promise<ExecResult> => run('git', args, cwd, timeout)
+
+/**
+ * git with `--progress` output read as it comes: `onProgress` gets each new percentage (git writes them to stderr
+ * with \r). Only the last few KB of stderr are kept for the error, never the whole progress stream.
+ */
+function gitProgress(args: string[], cwd: string, timeout: number, onProgress: (p: PrProgress) => void, phase: PrProgress['phase']): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    let stdout = ''
+    let stderr = ''
+    let last = -1
+    let killed = false
+    const p = spawn('git', args, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PROGRESS_DELAY: '0' } })
+    const timer = setTimeout(() => {
+      killed = true
+      p.kill()
+    }, timeout)
+    p.stdout.on('data', (c: Buffer) => {
+      if (stdout.length < 65536) stdout += c.toString()
+    })
+    p.stderr.on('data', (c: Buffer) => {
+      stderr = (stderr + c.toString()).slice(-4096)
+      const pr = progressPercent(stderr.slice(-256))
+      // the fetch's own phases (counting, compressing, receiving, resolving) each run 0→100: only receiving says how far
+      if (pr && (phase === 'checkout' || /Receiving objects/.test(stderr.slice(-256))) && pr.percent !== last) {
+        last = pr.percent
+        onProgress({ phase, percent: pr.percent })
+      }
+    })
+    const done = (code: number, err?: Error): void => {
+      clearTimeout(timer)
+      // the error keeps git's message lines, not the progress lines in front of it
+      const msg = stderr.split(/[\r\n]+/).filter((l) => l && !progressPercent(l)).join('\n')
+      resolve({ code, stdout, stderr: killed ? `git ${args[0]} timed out after ${Math.round(timeout / 1000)} s${msg ? `\n${msg}` : ''}` : msg || err?.message || '' })
+    }
+    p.on('error', (e) => done(1, e))
+    p.on('close', (code) => done(killed ? 1 : (code ?? 1)))
+  })
+}
 
 async function ok(args: string[], cwd: string, timeout?: number): Promise<string> {
   const r = await git(args, cwd, timeout)
@@ -76,7 +122,7 @@ export async function switchBranch(cwd: string, branch: string): Promise<void> {
     if (dirty.length > 20) files.push(`\t… and ${dirty.length - 20} more`)
     throw new Error(`error: Your local changes would be carried over to ${branch}:\n${files.join('\n')}\nPlease commit or stash them before you switch branches.\nAborting`)
   }
-  await ok(['switch', branch], cwd)
+  await ok(['switch', branch], cwd, CHECKOUT_MS)
 }
 
 /** Local and remote-tracking branches with their last commit, most recent first. */
@@ -116,7 +162,7 @@ export async function createBranch(cwd: string, name: string, base: string, swit
   const branch = await checkBranchName(cwd, name)
   if (base.startsWith('-')) throw new Error(`Not a valid base: "${base}"`)
   const start = base.trim() ? [base.trim()] : []
-  if (switchTo) await ok(['switch', '--no-track', '-c', branch, ...start], cwd)
+  if (switchTo) await ok(['switch', '--no-track', '-c', branch, ...start], cwd, CHECKOUT_MS)
   else await ok(['branch', '--no-track', branch, ...start], cwd)
   return branch
 }
@@ -229,8 +275,8 @@ export async function addWorktree(root: string, name: string, base: string, opts
     path = join(dir, `${folder}-${i}`)
     if (!byHand) branch = `${wanted}-${i}`
   }
-  if (opts.existing) await ok(['worktree', 'add', path, branch], top)
-  else await ok(['worktree', 'add', '-b', branch, path, start], top)
+  if (opts.existing) await ok(['worktree', 'add', path, branch], top, CHECKOUT_MS)
+  else await ok(['worktree', 'add', '-b', branch, path, start], top, CHECKOUT_MS)
   return { path, branch, base: start, repo: top }
 }
 
@@ -239,13 +285,48 @@ export async function pruneWorktrees(cwd: string): Promise<void> {
   await ok(['worktree', 'prune'], cwd)
 }
 
+/**
+ * `git status --porcelain` counted as it streams: a worktree of a big repository (or one whose checkout was cut
+ * short, where every missing file is a line) prints megabytes, and buffering and splitting that held main up.
+ */
+function countStatus(cwd: string, timeout = 120000): Promise<{ modified: number; untracked: number }> {
+  return new Promise((resolve) => {
+    let modified = 0
+    let untracked = 0
+    let atLineStart = true
+    let first = ''
+    const p = spawn('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    const timer = setTimeout(() => p.kill(), timeout)
+    p.stdout.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('latin1')
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i]
+        if (atLineStart) {
+          first = c
+          atLineStart = false
+        } else if (first) {
+          if (first === '?' && c === '?') untracked++
+          else modified++
+          first = ''
+        }
+        if (c === '\n') atLineStart = true
+      }
+    })
+    p.stderr.resume()
+    const done = (): void => {
+      clearTimeout(timer)
+      resolve({ modified, untracked })
+    }
+    p.on('error', done)
+    p.on('close', done)
+  })
+}
+
 /** What removing a worktree would lose: uncommitted files, and commits only its branch has. */
 export async function worktreeStatus(wt: WorktreeInfo): Promise<WorktreeStatus> {
   if (!existsSync(wt.path)) return { exists: false, modified: 0, untracked: 0, unmerged: 0 }
-  const lines = (await git(['status', '--porcelain', '--untracked-files=all'], wt.path)).stdout.split('\n').filter(Boolean)
-  const untracked = lines.filter((l) => l.startsWith('??')).length
-  const ahead = await git(['rev-list', '--count', `${wt.base}..${wt.branch}`], wt.repo)
-  return { exists: true, modified: lines.length - untracked, untracked, unmerged: ahead.code === 0 ? Number(ahead.stdout.trim()) || 0 : 0 }
+  const [{ modified, untracked }, ahead] = await Promise.all([countStatus(wt.path), git(['rev-list', '--count', `${wt.base}..${wt.branch}`], wt.repo)])
+  return { exists: true, modified, untracked, unmerged: ahead.code === 0 ? Number(ahead.stdout.trim()) || 0 : 0 }
 }
 
 /**
@@ -492,11 +573,11 @@ const prWorktreePath = (top: string, n: number): string => join(dirname(top), '.
  * commits, it is moved to them (not when files were changed there). `headSha` (gh's headRefOid from the list) is
  * only compared: the fetched head is what GitHub has now, and `listedOther` says the list was out of date. Nothing is pushed, and the main checkout is never touched.
  */
-export async function prWorktree(root: string, n: number, headSha?: string, remote = 'origin'): Promise<PrWorktree> {
+export async function prWorktree(root: string, n: number, headSha?: string, remote = 'origin', onProgress: (p: PrProgress) => void = () => undefined): Promise<PrWorktree> {
   checkPrNumber(n)
   if (!remote || remote.startsWith('-')) throw new Error(`Not a remote: "${remote}"`)
   const top = await mainCheckout(root)
-  return onePerPr(top, n, () => checkOutPrHead(top, n, headSha, remote))
+  return onePerPr(top, n, () => checkOutPrHead(top, n, headSha, remote, onProgress))
 }
 
 const prBusy = new Map<string, Promise<unknown>>()
@@ -514,9 +595,16 @@ function onePerPr<T>(top: string, n: number, f: () => Promise<T>): Promise<T> {
   return mine
 }
 
-async function checkOutPrHead(top: string, n: number, headSha: string | undefined, remote: string): Promise<PrWorktree> {
+/** Remove a PR review worktree that never finished (`--force` twice also removes a locked one), and its record. */
+async function dropPrWorktree(top: string, path: string): Promise<void> {
+  await git(['worktree', 'remove', '--force', '--force', path], top, CHECKOUT_MS)
+  if (existsSync(path)) await fsp.rm(path, { recursive: true, force: true }).catch(() => undefined)
+  await git(['worktree', 'prune'], top)
+}
+
+async function checkOutPrHead(top: string, n: number, headSha: string | undefined, remote: string, onProgress: (p: PrProgress) => void): Promise<PrWorktree> {
   const ref = prRef(n)
-  const f = await git(['fetch', '--quiet', '--no-tags', remote, `+refs/pull/${n}/head:${ref}`], top, 120000)
+  const f = await gitProgress(['fetch', '--progress', '--no-tags', remote, `+refs/pull/${n}/head:${ref}`], top, 10 * 60 * 1000, onProgress, 'fetch')
   if (f.code !== 0) {
     const why = f.stderr.trim().split('\n').pop() || 'git fetch failed'
     throw new Error(/couldn't find remote ref/i.test(why) ? `${remote} has no pull request #${n}.` : `Couldn't fetch PR #${n} from ${remote}: ${why}`)
@@ -530,16 +618,34 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
     await git(['worktree', 'prune'], top)
     existing = undefined
   }
+  if (existing?.locked) {
+    // git locks a worktree while `worktree add` fills it and unlocks it at the end: still locked means that checkout
+    // was cut short (an older sldev's timeout, the app quit), so it's half the files and nobody's work: start again
+    await dropPrWorktree(top, path)
+    existing = undefined
+  }
   if (!existing && existsSync(path)) throw new Error(`${path} already exists and isn't a worktree of this repository. Move it away, then check out PR #${n} again.`)
-  const dirty = existing ? (await ok(['status', '--porcelain', '--untracked-files=no'], path)).split('\n').filter(Boolean).length : 0
+  const dirty = existing ? (await ok(['status', '--porcelain', '--untracked-files=no'], path, CHECKOUT_MS)).split('\n').filter(Boolean).length : 0
   const plan = planPrWorktree(existing ? { head: existing.head, branch: existing.branch, dirty } : null, sha, n)
   if (plan.do === 'refuse') throw new Error(plan.reason)
   if (plan.do === 'create') {
     mkdirSync(dirname(path), { recursive: true })
-    await ok(['worktree', 'add', '--detach', path, sha], top)
+    // `worktree add` shows progress only to a terminal: make it empty, then fill it with `checkout --progress`. It stays
+    // locked until it is full, so one cut short (the app quit) is recognised above and started again, never reused
+    const add = await git(['worktree', 'add', '--no-checkout', '--lock', '--reason', 'initializing', '--detach', path, sha], top)
+    const fill = add.code === 0 ? await gitProgress(['checkout', '--progress', '--force', '--detach', sha], path, CHECKOUT_MS, onProgress, 'checkout') : add
+    if (fill.code !== 0) {
+      // leave nothing half-made behind: the next try would find it and stumble over the missing files
+      await dropPrWorktree(top, path)
+      throw new Error(fill.stderr.trim() || 'git worktree add failed')
+    }
+    await ok(['worktree', 'unlock', path], top)
     return { number: n, path, head: sha, repo: top, action: 'created', listedOther }
   }
-  if (plan.do === 'move') await ok(['checkout', '--quiet', '--detach', sha], path)
+  if (plan.do === 'move') {
+    const r = await gitProgress(['checkout', '--progress', '--detach', sha], path, CHECKOUT_MS, onProgress, 'checkout')
+    if (r.code !== 0) throw new Error(r.stderr.trim() || 'git checkout failed')
+  }
   return { number: n, path, head: sha, repo: top, action: plan.do === 'move' ? 'moved' : 'reused', listedOther }
 }
 

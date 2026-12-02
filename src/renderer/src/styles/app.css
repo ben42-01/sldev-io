@@ -5754,11 +5754,10 @@ body.resizing-y * {
   top: -18px;
   z-index: 2;
   display: flex;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 4px 2px;
   max-width: 640px;
   margin: -6px 0 18px;
-  overflow-x: auto;
-  scrollbar-width: none;
   padding: 8px 0;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -6718,6 +6717,44 @@ body.resizing-y * {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+/* the log viewer (Settings → About → View logs): errors.log and stalls.log, newest first */
+.logs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 300px;
+}
+.logs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.logs-bar .seg button {
+  white-space: nowrap;
+  padding: 4px 10px;
+}
+.logs-size {
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+.logs-filter {
+  flex: 1;
+  min-width: 0;
+}
+.logs-text {
+  margin: 0;
+  height: 52vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  font: 11.5px/1.6 var(--font-mono);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .recap-bar {
   display: flex;
@@ -8499,9 +8536,6 @@ select:disabled {
 }
 
 /* Settings tabs that overflow (narrow window, large interface size) fade out instead of cutting a word in half */
-.settings-nav {
-  mask-image: linear-gradient(90deg, var(--background) calc(100% - 28px), transparent);
-}
 
 /* one place that quietens all of the above for people who ask the system for less motion */
 @media (prefers-reduced-motion: reduce) {

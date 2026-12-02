@@ -1,11 +1,13 @@
-import { Bug, Check, Copy, Download, ExternalLink, FolderOpen, Heart, MessageSquare, RefreshCw, RotateCw, Sparkles, Star } from 'lucide-react'
+import { Bug, Check, Copy, Download, ExternalLink, FolderOpen, Heart, MessageSquare, RefreshCw, RotateCw, ScrollText, Sparkles, Star } from 'lucide-react'
 import type { UpdateStatus } from '@shared/types'
 import { installText } from '@shared/updates'
 import { useState } from 'react'
-import { checkForUpdates, diagnostics, downloadUpdate, openSource, openSponsor, reportBug, siteLink, updates } from '../state/updates'
+import { checkForUpdates, downloadUpdate, freshDiagnostics, openSource, openSponsor, reportBug, siteLink, updates } from '../state/updates'
 import { openWhatsNew } from '../state/whatsNew'
 import { useStore } from '../state/store'
 import { Logo } from './Logo'
+import { toast } from './Toast'
+import { openLogs } from './LogsDialog'
 
 const links = [
   { label: 'Website', path: '/' },
@@ -65,14 +67,16 @@ function UpdateRow(): React.JSX.Element {
 
 export function AboutSection(): React.JSX.Element {
   const info = useStore(updates, (u) => u.info)
-  const status = useStore(updates, (u) => u.status)
   const [copied, setCopied] = useState(false)
   const copy = (): void => {
-    if (!info) return
-    void navigator.clipboard.writeText(diagnostics(info, status)).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
+    // through main: the page's clipboard API refuses while the window isn't focused
+    void freshDiagnostics()
+      .then((text) => window.api.clipboard.writeText(text))
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      })
+      .catch((e: unknown) => toast(`Couldn't copy the diagnostics: ${String(e)}`, 5000, 'error'))
   }
   return (
     <section id="settings-about" className="about">
@@ -114,8 +118,11 @@ export function AboutSection(): React.JSX.Element {
         </dl>
       )}
       <div className="about-actions">
-        <button className="btn sm" disabled={!info} onClick={copy}>
+        <button className="btn sm" onClick={copy} title="Versions, plus this session's errors and freezes (paths shortened, secrets masked)">
           {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy diagnostics'}
+        </button>
+        <button className="btn sm" onClick={() => openLogs()}>
+          <ScrollText size={13} /> View logs
         </button>
         <button className="btn sm" onClick={() => void window.api.app.openDataFolder()}>
           <FolderOpen size={13} /> Open data folder
@@ -127,6 +134,11 @@ export function AboutSection(): React.JSX.Element {
           <Bug size={13} /> Report a bug or idea
         </button>
       </div>
+      <span className="field-hint">
+        Diagnostics include this session's errors and freezes, with your home folder shortened to ~ and secrets masked. Everything
+        stays on this computer: View logs shows the longer history (errors.log and stalls.log in the data folder, deleted after
+        30 days without new entries).
+      </span>
       <div className="about-links">
         {links.map((l) => (
           <button key={l.path} className="link" onClick={() => void window.api.shell.openExternal(siteLink(l.path))}>

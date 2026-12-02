@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { criteriaOf, findPrReview, prAsk, prCriteria, prReviewKey, putPrReview, type ReviewSubject } from '@shared/review'
 export { targetOf } from '@shared/review'
 import type { GhPrReview, Mission, PrReview, ReviewState, ReviewTarget } from '@shared/types'
-import type { PrWorktree } from '@shared/prs'
+import type { PrProgress, PrWorktree } from '@shared/prs'
 import { getMission, isLive, missionBase, refreshStats, update, useMission } from './missions'
 import { createStore, useStore } from './store'
 import { prTabTitle } from '@shared/prs'
@@ -154,7 +154,7 @@ type PrMeta = Omit<GhPrReview, 'diff'>
  * prReviews.json, read once, what gh said about each PR this session, the folder each PR's head is checked out in
  * for review (git:prWorktree, or one found already at its head), and the PRs being checked out now, all by prReviewKey
  */
-export const prReviews = createStore<{ list: PrReview[]; loaded: boolean; meta: Record<string, PrMeta>; worktrees: Record<string, string>; checkingOut: Record<string, true> }>({
+export const prReviews = createStore<{ list: PrReview[]; loaded: boolean; meta: Record<string, PrMeta>; worktrees: Record<string, string>; checkingOut: Record<string, true | PrProgress> }>({
   list: [],
   loaded: false,
   meta: {},
@@ -271,6 +271,10 @@ function checkOutPr(t: PrTarget): Promise<PrWorktree> {
   const busy = checkingOut.get(key)
   if (busy) return busy
   prReviews.set((s) => ({ checkingOut: { ...s.checkingOut, [key]: true } }))
+  const stop = window.api.git.onPrProgress((pr) => {
+    if (pr.root !== t.root || pr.number !== t.number) return
+    prReviews.set((s) => (s.checkingOut[key] ? { checkingOut: { ...s.checkingOut, [key]: { phase: pr.phase, percent: pr.percent } } } : {}))
+  })
   const p = window.api.git
     .prWorktree(t.root, t.number, prReviews.get().meta[key]?.head || undefined)
     .then(
@@ -283,6 +287,7 @@ function checkOutPr(t: PrTarget): Promise<PrWorktree> {
       }
     )
     .finally(() => {
+      stop()
       checkingOut.delete(key)
       prReviews.set((s) => {
         const busy = { ...s.checkingOut }
@@ -301,10 +306,18 @@ async function findCheckout(t: PrTarget, head: string): Promise<void> {
   prReviews.set((s) => (s.worktrees[keyOf(t)] ? {} : { worktrees: { ...s.worktrees, [keyOf(t)]: found.path } }))
 }
 
-/** "Checking out #n…" while a PR's head is being checked out for the action that needs it, else null. */
+/**
+ * "Checking out #n… 45%" while a PR's head is being fetched and checked out for the action that needs it, else null.
+ * The percentage is git's own; it shows once git reports one (a big repository's checkout takes minutes).
+ */
 export function useCheckingOut(s: ReviewSource): string | null {
-  const busy = useStore(prReviews, (st) => !!s.pr && !!st.checkingOut[prReviewKey(s.pr.root, s.pr.number)])
-  return busy && s.pr ? `Checking out #${s.pr.number}…` : null
+  const busy = useStore(prReviews, (st) => (s.pr ? st.checkingOut[prReviewKey(s.pr.root, s.pr.number)] : undefined))
+  return busy && s.pr ? checkoutLabel(s.pr.number, busy) : null
+}
+
+export function checkoutLabel(n: number, p: true | PrProgress): string {
+  if (p === true) return `Checking out #${n}…`
+  return `${p.phase === 'fetch' ? 'Fetching' : 'Checking out'} #${n}… ${p.percent}%`
 }
 
 /** The Review tab's id for a target, so opening the same thing again focuses its tab. */

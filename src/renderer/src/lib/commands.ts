@@ -8,6 +8,7 @@ import { showPrPicker } from '../state/pullRequests'
 import { openSetup } from '../state/setup'
 import { checkForUpdates, openSponsor, reportBug } from '../state/updates'
 import { openWhatsNew } from '../state/whatsNew'
+import { openLogs } from '../components/LogsDialog'
 import { openInEditor } from './actions'
 import { applyTerminalFont, focusTerminal, shellKind, toggleBroadcast, writeToTerminal } from './terminals'
 import { basename, dirname, shellQuote, tildify } from './paths'
@@ -245,6 +246,7 @@ export function staticCommands(): Command[] {
     { id: 'settings.open', category: 'Preferences', title: 'Open settings', keys: { mac: 'Cmd+,', other: 'Ctrl+,' }, run: openSettings },
     { id: 'app.about', category: 'Help', title: 'About sldev-io', run: showAbout },
     { id: 'app.whatsNew', category: 'Help', title: "What's new", run: () => openWhatsNew() },
+    { id: 'app.logs', category: 'Help', title: 'View logs (errors and freezes)', run: () => openLogs() },
     { id: 'app.feedback', category: 'Help', title: 'Report a bug or send feedback', run: reportBug },
     { id: 'app.sponsor', category: 'Help', title: 'Sponsor sldev-io on GitHub', run: openSponsor },
     { id: 'app.checkUpdates', category: 'Help', title: 'Check for updates', run: () => {

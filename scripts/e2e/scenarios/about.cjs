@@ -25,6 +25,39 @@ module.exports = async (h) => {
   h.expect(sponsor.includes('Star on GitHub') && sponsor.includes('Sponsor'), 'About offers Star on GitHub and Sponsor')
   h.expect(await h.js(`!('license' in window.api) && !('beta' in window.api)`), 'no license or beta API in the preload bridge')
   await h.shot('1-about')
+
+  // every jump link fits: the nav wraps instead of hiding the last ones (About) past a fade
+  const nav = await h.js(`(() => { const n = document.querySelector('.settings-nav'); const r = n.getBoundingClientRect(); return [...n.children].map((b) => { const x = b.getBoundingClientRect(); return { t: b.textContent, in: x.right <= r.right + 0.5 && x.left >= r.left - 0.5 } }) })()`)
+  h.expect(nav.length > 3 && nav.every((b) => b.in), `every Settings link is visible, About included (${nav.filter((b) => !b.in).map((b) => b.t).join(', ') || 'none cut off'})`)
+  h.expect(nav[nav.length - 1].t === 'About', 'About is the last link')
+
+  // a failed call lands in the diagnostics, home folder shortened; copied fresh, not from startup
+  await h.js(`window.api.git.prWorktree(${JSON.stringify(require('os').homedir())} + '/no-such-repo-e2e', 5).catch(() => null)`)
+  await h.js(`setTimeout(() => { throw new Error('e2e window error at ' + ${JSON.stringify(require('os').homedir())} + '/no-such-repo-e2e') })`)
+  await h.wait(200)
+  await h.js(`[...document.querySelectorAll('#settings-about button')].find((b) => b.textContent.includes('Copy diagnostics')).click()`)
+  await h.wait(500)
+  const diag = await h.js('window.api.clipboard.readText()')
+  h.expect(diag.includes('Errors this session:') && diag.includes('ipc git:prWorktree'), 'Copy diagnostics includes the failed call')
+  h.expect(diag.includes('~/no-such-repo-e2e') && !diag.includes(require('os').homedir() + '/'), 'an uncaught window error is in it too, home folder shortened to ~')
+  h.expect(require('fs').readFileSync(require('path').join(require('electron').app.getPath('userData'), 'errors.log'), 'utf8').includes('git:prWorktree'), 'errors.log has it too')
+
+  // View logs: both logs, newest first, filterable
+  await h.js(`[...document.querySelectorAll('#settings-about button')].find((b) => b.textContent.includes('View logs')).click()`)
+  await h.wait(500)
+  const logText = await text(h, '.logs-text')
+  h.expect(logText.includes('git:prWorktree') && logText.includes('e2e window error'), 'the log viewer shows the errors')
+  h.expect(logText.indexOf('e2e window error') < logText.indexOf('git:prWorktree'), 'newest first')
+  await h.shot('1b-logs')
+  await h.js(`(() => { const i = document.querySelector('.logs-filter'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'prworktree'); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await h.wait(200)
+  const filtered = await text(h, '.logs-text')
+  h.expect(filtered.includes('git:prWorktree') && !filtered.includes('e2e window error'), 'the filter keeps only matching entries')
+  await h.js(`[...document.querySelectorAll('.logs-bar .seg button')].find((b) => b.textContent.includes('Freezes')).click()`)
+  await h.wait(200)
+  h.expect(await h.js(`!!document.querySelector('.logs .empty') || !!document.querySelector('.logs-text')`), 'the Freezes tab shows its log or says it is empty')
+  await h.js(`document.querySelector('dialog[open] .modal-close, dialog[open] [aria-label=Close]')?.click()`)
+  await h.wait(300)
   h.expect(status.install === 'dev', 'unpacked build reports a development install')
 
   // what each Linux install says, with the status main would send (scenarios run in main)

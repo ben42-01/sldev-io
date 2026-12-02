@@ -209,14 +209,6 @@ function SectionNav({ page }: { page: React.RefObject<HTMLDivElement | null> }):
     box.addEventListener('scroll', onScroll, { passive: true })
     return () => box.removeEventListener('scroll', onScroll)
   }, [page, heads])
-  useEffect(() => {
-    // only the nav scrolls sideways: scrollIntoView would also move the page and cut a smooth jump short
-    const bar = nav.current
-    const link = bar?.children[active] as HTMLElement | undefined
-    if (!bar || !link) return
-    if (link.offsetLeft < bar.scrollLeft) bar.scrollLeft = link.offsetLeft
-    else if (link.offsetLeft + link.offsetWidth > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = link.offsetLeft + link.offsetWidth - bar.clientWidth
-  }, [active])
   return (
     <nav className="settings-nav" aria-label="Settings sections" ref={nav}>
       {heads.map((h, i) => (

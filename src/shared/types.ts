@@ -868,6 +868,8 @@ export interface AppInfo {
   os: string
   /** freezes noticed this session (main-process stalls, unresponsive window) */
   stalls?: string[]
+  /** errors noted this session (failed IPC calls, uncaught errors, a crashed window), cleaned for pasting */
+  errors?: string[]
 }
 
 /**

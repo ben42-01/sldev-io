@@ -64,6 +64,11 @@ src/main/       Electron main process (Node): everything privileged
   stalls.ts       notes main-process stalls and an unresponsive window in <userData>/stalls.log and About diagnostics, each
                   followed by the IPC calls and pty spawns just before it (traceIpc wraps ipcMain.handle; names, durations
                   and sizes only, the ring buffer is src/shared/stalls.ts)
+  errorLog.ts     notes errors (rejected IPC calls via traceIpc, main's uncaught errors, the window's, a crashed renderer) in
+                  <userData>/errors.log and About → Copy diagnostics; each cleaned by src/shared/errorLog.ts (home folder → ~,
+                  secrets masked, cut short). Owns both local logs (errors.log, stalls.log): rotated to .old.log at 1 MB, deleted
+                  after 30 days without writes, shown by the log viewer (components/LogsDialog.tsx: About → View logs, palette).
+                  Long git checkouts pass CHECKOUT_MS, never run's 30 s; a PR checkout reports git's percentage (git:prProgress)
 src/preload/    index.ts = the whole window.api bridge (typed; api.d.ts re-exports the type)
 src/shared/     types.ts shared by all processes (settings, Task, Mission, AgentOptions, …) and pure,
                   unit-tested logic: agents.ts (the agent registry and command builders, used by the CLI too), factory.ts (recipe parse + run state machine), recipes.ts (built-ins),

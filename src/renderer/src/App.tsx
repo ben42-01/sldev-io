@@ -6,6 +6,7 @@ import { PromptHost } from './components/PromptHost'
 import { ConfirmHost } from './components/Modal'
 import { ToastHost } from './components/Toast'
 import { RecapHost } from './components/RecapDialog'
+import { LogsHost } from './components/LogsDialog'
 import { MissionDetailsHost } from './components/MissionDetails'
 import { NewMissionHost } from './components/MissionsView'
 import { AddTeamHost } from './components/AgentTeams'
@@ -23,7 +24,7 @@ import { initWorkspace, workspace } from './state/workspace'
 import { refreshInstalledAgents } from './state/agents'
 import { useStore } from './state/store'
 import { reviewFocus } from './state/focus'
-import { initUpdates } from './state/updates'
+import { initUpdates, watchWindowErrors } from './state/updates'
 import { initBadge } from './state/badge'
 
 export function App(): React.JSX.Element {
@@ -33,6 +34,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     // agents start under whichever name their CLI is installed as, so look before anything runs
     void initWorkspace().then(refreshInstalledAgents)
+    watchWindowErrors()
     void initUpdates()
     initBadge()
     void window.api.fs.home().then(setHome)
@@ -81,6 +83,7 @@ export function App(): React.JSX.Element {
       <ConfirmHost />
       <ToastHost />
       <RecapHost />
+      <LogsHost />
     </div>
   )
 }

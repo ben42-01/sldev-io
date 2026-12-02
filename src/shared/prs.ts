@@ -86,6 +86,22 @@ export interface OpenPrList {
 }
 
 /** A PR's head checked out detached in its own worktree. */
+/** How far a PR checkout got: fetching its head, then filling the worktree. */
+export interface PrProgress {
+  phase: 'fetch' | 'checkout'
+  percent: number
+}
+
+/** The last percentage in git's progress output (`Receiving objects:  45% (…)`, `Updating files:  30% (…)`), else null. */
+export function progressPercent(text: string): { phase: PrProgress['phase']; percent: number } | null {
+  const lines = text.split(/[\r\n]+/).filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^(?:remote: )?([A-Za-z ]+):\s+(\d{1,3})%/.exec(lines[i])
+    if (m) return { phase: /updating files|checking out/i.test(m[1]) ? 'checkout' : 'fetch', percent: Math.min(100, Number(m[2])) }
+  }
+  return null
+}
+
 export interface PrWorktree {
   number: number
   path: string

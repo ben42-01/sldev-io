@@ -7,7 +7,8 @@ import type { CodeGraph, SchemaGraph, StructureGraph } from '@shared/diagram'
 import type { GraphLog } from '@shared/gitGraph'
 import type { BaseMoved, MergeMethod, ReviewPayload, ShipPr, ShipRun, ShipStatus } from '@shared/ship'
 import type { Use } from '@shared/review'
-import type { OpenPrList, PrDetail, PrWorktree } from '@shared/prs'
+import type { OpenPrList, PrDetail, PrProgress, PrWorktree } from '@shared/prs'
+import type { LogFiles } from '@shared/errorLog'
 import type { CreateRepoRequest, GhRepoList, RepoOwners, RepoPushPlan } from '@shared/newProject'
 import type { PhoneAlert, PhoneChannel, PhoneReply, PhoneRequest } from '@shared/phone'
 import type {
@@ -122,7 +123,12 @@ const api = {
     /** overlay: a PNG data URL for the Windows taskbar, ignored elsewhere */
     badge: (count: number, overlay: string | null): Promise<void> => ipcRenderer.invoke('app:badge', count, overlay),
     openDataFolder: (): Promise<string> => ipcRenderer.invoke('app:openDataFolder'),
-    info: (): Promise<AppInfo> => ipcRenderer.invoke('app:info')
+    info: (): Promise<AppInfo> => ipcRenderer.invoke('app:info'),
+    /** an uncaught error in the window, for <userData>/errors.log and the diagnostics */
+    logError: (where: string, message: string): void => ipcRenderer.send('app:logError', where, message),
+    /** errors.log and stalls.log, their newest part, for the log viewer */
+    logs: (): Promise<LogFiles> => ipcRenderer.invoke('app:logs'),
+    clearLogs: (): Promise<void> => ipcRenderer.invoke('app:clearLogs')
   },
   update: {
     status: (): Promise<UpdateStatus> => ipcRenderer.invoke('update:status'),
@@ -159,6 +165,8 @@ const api = {
     worktreeStatus: (wt: WorktreeInfo): Promise<WorktreeStatus> => ipcRenderer.invoke('git:worktreeStatus', wt),
     /** fetch pull/<n>/head into refs/sldev/pr/<n> and check it out detached in its own worktree (reused, or moved to new commits) */
     prWorktree: (root: string, n: number, headSha?: string, remote?: string): Promise<PrWorktree> => ipcRenderer.invoke('git:prWorktree', root, n, headSha, remote),
+    /** how far a prWorktree call got (fetch, then checkout), for the button that waits on it */
+    onPrProgress: (cb: (p: PrProgress & { root: string; number: number }) => void): (() => void) => on('git:prProgress', cb),
     /** remove PR n's review worktree and fetched ref; git refuses changed files unless `discard` */
     findPrWorktree: (root: string, n: number): Promise<{ path: string; head: string | null } | null> => ipcRenderer.invoke('git:findPrWorktree', root, n),
     removePrWorktree: (root: string, n: number, opts?: { discard: boolean }): Promise<void> => ipcRenderer.invoke('git:removePrWorktree', root, n, opts),

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { fieldsWithout, isMine, nextToReview, parseOpenPrs, parsePrDetail, parsePrRuns, planPrWorktree, prChecks, prTabTitle, reviewOrder, sinceReviewed, waitingForMe, withChecks } from '@shared/prs'
+import { fieldsWithout, isMine, nextToReview, parseOpenPrs, parsePrDetail, parsePrRuns, planPrWorktree, prChecks, progressPercent, prTabTitle, reviewOrder, sinceReviewed, waitingForMe, withChecks } from '@shared/prs'
 import { prChecksSignal, prReviewSignal } from '@shared/status'
 import { findPrWorktree, listWorktrees, prWorktree, removePrWorktree } from '../src/main/git'
 
@@ -207,6 +207,14 @@ describe('planPrWorktree', () => {
   })
 })
 
+describe('progressPercent', () => {
+  it('reads the last percentage of git\'s progress, and which phase it is', () => {
+    expect(progressPercent('Updating files:  29% (290/1000)\rUpdating files:  30% (300/1000)\r')).toEqual({ phase: 'checkout', percent: 30 })
+    expect(progressPercent('remote: Counting objects: 100% (5/5)\nReceiving objects:  45% (9/20)\r')).toEqual({ phase: 'fetch', percent: 45 })
+    expect(progressPercent('Preparing worktree (detached HEAD abc)\nfatal: nope')).toBeNull()
+  })
+})
+
 // a bare "GitHub" with refs/pull/<n>/head like the real one (a fork's PR lives only there, on no branch)
 describe('prWorktree', () => {
   let tmp: string
@@ -295,6 +303,32 @@ describe('prWorktree', () => {
     expect(new Set(all.map((w) => w.path))).toEqual(new Set([wtPath(9)]))
     await removePrWorktree(work, 9, { discard: true })
     expect(existsSync(wtPath(9))).toBe(false)
+  })
+
+  it('reports how far the checkout got, and leaves the worktree unlocked once full', async () => {
+    const sha = commit(fork, 'progress.txt')
+    openPr(12, sha)
+    const seen: { phase: string; percent: number }[] = []
+    const wt = await prWorktree(work, 12, sha, 'origin', (p) => seen.push(p))
+    expect(seen.some((p) => p.phase === 'checkout')).toBe(true)
+    expect(seen.filter((p) => p.phase === 'checkout').pop()?.percent).toBe(100)
+    expect((await listWorktrees(work)).find((w) => w.path === wt.path)?.locked).toBe(false)
+    expect(g(wt.path, 'status', '--porcelain')).toBe('')
+    await removePrWorktree(work, 12, { discard: true })
+  })
+
+  it('starts again over a checkout that was cut short (still locked, half the files)', async () => {
+    const sha = commit(fork, 'cut.txt')
+    openPr(11, sha)
+    // what a killed `git worktree add` leaves: a registered, locked worktree with files missing
+    g(work, 'fetch', '-q', origin, `+refs/pull/11/head:refs/sldev/pr/11`)
+    g(work, 'worktree', 'add', '-q', '--detach', '--lock', '--reason', 'initializing', wtPath(11), sha)
+    rmSync(join(wtPath(11), 'a.txt'))
+    const wt = await prWorktree(work, 11, sha)
+    expect(wt).toMatchObject({ action: 'created', head: sha })
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true)
+    expect((await listWorktrees(work)).find((w) => w.path === wt.path)?.locked).toBe(false)
+    await removePrWorktree(work, 11, { discard: true })
   })
 
   it('says when there is no such PR', async () => {

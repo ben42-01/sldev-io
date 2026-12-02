@@ -36,8 +36,26 @@ export function diagnostics(info: AppInfo, status: UpdateStatus | null): string 
     `${info.os} (${info.platform} ${info.arch})`,
     `Updates: ${status?.state ?? 'unknown'}${status?.version ? ` ${status.version}` : ''}${status?.error ? ` (${status.error})` : ''}` +
       (status ? ` · install: ${installText(status).label}${status.manual ? ', manual' : ''}` : ''),
-    ...(info.stalls?.length ? ['Freezes this session:', ...info.stalls.map((s) => `  ${s}`)] : [])
+    ...(info.stalls?.length ? ['Freezes this session:', ...info.stalls.map((s) => `  ${s}`)] : []),
+    ...(info.errors?.length ? ['Errors this session:', ...info.errors.flatMap((e) => e.split('\n')).map((l) => `  ${l}`)] : []),
+    ...(!info.stalls?.length && !info.errors?.length ? ['No errors or freezes noted this session.'] : [])
   ].join('\n')
+}
+
+/** Diagnostics as they are now: the info read at startup has none of this session's errors or freezes. */
+export async function freshDiagnostics(): Promise<string> {
+  const info = await window.api.app.info()
+  updates.set({ info })
+  return diagnostics(info, updates.get().status)
+}
+
+/** Uncaught errors and rejections in the window go to main's error log. */
+export function watchWindowErrors(): void {
+  window.addEventListener('error', (e) => window.api.app.logError('error', e.error instanceof Error ? (e.error.stack ?? e.error.message) : e.message))
+  window.addEventListener('unhandledrejection', (e) => {
+    const r: unknown = e.reason
+    window.api.app.logError('unhandledrejection', r instanceof Error ? r.message : String(r))
+  })
 }
 
 /** A new GitHub issue with a short template and the diagnostics filled in. */
@@ -55,8 +73,13 @@ export function feedbackUrl(info: AppInfo | null, status: UpdateStatus | null): 
 }
 
 export function reportBug(): void {
-  const { info, status } = updates.get()
-  void window.api.shell.openExternal(feedbackUrl(info, status))
+  void window.api.app.info().then(
+    (info) => {
+      updates.set({ info })
+      void window.api.shell.openExternal(feedbackUrl(info, updates.get().status))
+    },
+    () => void window.api.shell.openExternal(feedbackUrl(updates.get().info, updates.get().status))
+  )
 }
 
 /** sldev-io is free; GitHub Sponsors keeps it going. */

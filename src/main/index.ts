@@ -9,6 +9,7 @@ import { PtyManager, setShellOverride, type PtySink } from './pty'
 import { DirWatchers, existingFiles, readDir, walkFiles } from './fs'
 import { detectEditors, openDiffInEditor, openInEditor, terminalEditorCommand, terminalEditorGoto, whichAsync } from './editors'
 import { recentStalls, traceIpc, watchMainLoop, watchWindow } from './stalls'
+import { clearLogs, noteError, pruneLogs, readLogs, recentErrors, watchMainErrors } from './errorLog'
 import { spawnName } from '@shared/stalls'
 import * as git from './git'
 import * as gh from './github'
@@ -221,8 +222,13 @@ function registerIpc(): void {
     platform: process.platform,
     arch: arch(),
     os: `${osType()} ${release()}`,
-    stalls: recentStalls()
+    stalls: recentStalls(),
+    errors: recentErrors()
   }))
+  // the window's uncaught errors: kept with main's for the diagnostics
+  ipcMain.handle('app:logs', () => readLogs())
+  ipcMain.handle('app:clearLogs', () => clearLogs())
+  ipcMain.on('app:logError', (_e, where: unknown, message: unknown) => noteError('window', String(where).slice(0, 80), String(message)))
 
   // updates
   ipcMain.handle('update:status', () => updateStatus())
@@ -258,7 +264,11 @@ function registerIpc(): void {
   ipcMain.handle('git:addWorktree', (_e, root: string, slug: string, base: string, opts?: git.AddWorktreeOptions) => git.addWorktree(root, slug, base, opts))
   ipcMain.handle('git:pruneWorktrees', (_e, cwd: string) => git.pruneWorktrees(cwd))
   ipcMain.handle('git:worktreeStatus', (_e, wt: WorktreeInfo) => git.worktreeStatus(wt))
-  ipcMain.handle('git:prWorktree', (_e, root: string, n: number, headSha?: string, remote?: string) => git.prWorktree(root, Number(n), headSha ? String(headSha) : undefined, remote ? String(remote) : undefined))
+  ipcMain.handle('git:prWorktree', (e, root: string, n: number, headSha?: string, remote?: string) =>
+    git.prWorktree(root, Number(n), headSha ? String(headSha) : undefined, remote ? String(remote) : undefined, (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send('git:prProgress', { root, number: Number(n), ...p })
+    })
+  )
   ipcMain.handle('git:findPrWorktree', (_e, root: string, n: number) => git.findPrWorktree(root, Number(n)))
   ipcMain.handle('git:removePrWorktree', (_e, root: string, n: number, opts?: { discard: boolean }) => git.removePrWorktree(root, Number(n), { discard: !!opts?.discard }))
   ipcMain.handle('git:removeWorktree', (_e, wt: WorktreeInfo, opts: { deleteBranch: boolean; discard: boolean }) => git.removeWorktree(wt, opts))
@@ -480,6 +490,8 @@ function registerIpc(): void {
 
 app.whenReady().then(async () => {
   watchMainLoop()
+  watchMainErrors()
+  void pruneLogs()
   settings = new JsonStore(userData(), 'settings', DEFAULT_SETTINGS)
   layout = new JsonStore<{ layout: unknown }>(userData(), 'layout', { layout: null })
   stores = {

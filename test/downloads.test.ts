@@ -74,7 +74,11 @@ describe('About diagnostics', () => {
   it('summarises versions and update state for support', () => {
     const info: AppInfo = { name: 'sldev-io', version: '0.1.0-beta.3', channel: 'beta', electron: '45.0.0', chrome: '156', node: '24', platform: 'linux', arch: 'x64', os: 'Linux 6.8' }
     expect(diagnostics(info, { state: 'error', version: null, percent: null, manual: false, install: 'deb', error: 'offline', checkedAt: null })).toBe(
-      'sldev-io 0.1.0-beta.3 (beta)\nElectron 45.0.0 · Chromium 156 · Node 24\nLinux 6.8 (linux x64)\nUpdates: error (offline) · install: Debian package (.deb)'
+      'sldev-io 0.1.0-beta.3 (beta)\nElectron 45.0.0 · Chromium 156 · Node 24\nLinux 6.8 (linux x64)\nUpdates: error (offline) · install: Debian package (.deb)\nNo errors or freezes noted this session.'
     )
+  })
+  it('lists this session’s errors under the versions', () => {
+    const info: AppInfo = { name: 'sldev-io', version: '1.0.5', channel: 'stable', electron: '45', chrome: '156', node: '24', platform: 'linux', arch: 'x64', os: 'Linux', errors: ['t ipc git:prWorktree: boom\n    more'] }
+    expect(diagnostics(info, null).split('\n').slice(-3)).toEqual(['Errors this session:', '  t ipc git:prWorktree: boom', '      more'])
   })
 })

@@ -1,7 +1,6 @@
-import { app, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
-import { promises as fsp } from 'fs'
-import { join } from 'path'
+import { type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { sizeOf, Trail } from '@shared/stalls'
+import { appendLog, noteError } from './errorLog'
 
 /**
  * Freezes are hard to reproduce, so they leave a note: main-process event-loop stalls and the window
@@ -18,7 +17,7 @@ function note(what: string, withTrail = false): void {
   const lines = [`${new Date().toISOString()} ${what}`, ...(withTrail ? trail.take().map((l) => `  ${l}`) : [])]
   recent.push(lines)
   if (recent.length > 10) recent.shift()
-  void fsp.appendFile(join(app.getPath('userData'), 'stalls.log'), lines.join('\n') + '\n').catch(() => undefined)
+  appendLog('stalls', lines.join('\n') + '\n')
 }
 
 /** This session's stalls, newest last, each followed by what main did just before it. */
@@ -39,9 +38,10 @@ export function traceIpc(ipc: IpcMain, label: Record<string, (...args: Args) => 
       const done = (v: unknown): unknown => (trail.end(id, sizeOf(v)), v)
       try {
         const r = listener(e, ...args)
-        return r instanceof Promise ? r.then(done, (err) => (trail.end(id), Promise.reject(err))) : done(r)
+        return r instanceof Promise ? r.then(done, (err) => (trail.end(id), noteError('ipc', channel, err), Promise.reject(err))) : done(r)
       } catch (err) {
         trail.end(id)
+        noteError('ipc', channel, err)
         throw err
       }
     })
