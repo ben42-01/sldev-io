@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fuzzyMatches, fuzzyScore, pushRecent, withRecentFirst } from '../src/renderer/src/lib/fuzzy'
+import { fuzzyMatches, fuzzyScore, itemScore, pushRecent, withRecentFirst } from '../src/renderer/src/lib/fuzzy'
 
 describe('fuzzyMatches', () => {
   it('marks the query as one run when the text contains it', () => {
@@ -30,5 +30,19 @@ describe('recent picks', () => {
   it('pushRecent puts the pick first, without duplicates, capped', () => {
     expect(pushRecent(['a', 'b', 'c'], 'b')).toEqual(['b', 'a', 'c'])
     expect(pushRecent(['a', 'b', 'c'], 'd', 3)).toEqual(['d', 'a', 'b'])
+  })
+})
+
+describe('itemScore', () => {
+  const rank = (q: string, items: { category?: string; label: string }[]): string[] =>
+    items.map((it) => ({ it, s: itemScore(q, it) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).map((x) => x.it.label)
+  it('puts the command named by the words typed first, even when another one is shorter', () => {
+    const items = [{ category: 'Git', label: 'Review a pull request…' }, { category: 'Git', label: 'Pull (fast-forward only)' }]
+    expect(rank('git pull', items)[0]).toBe('Pull (fast-forward only)')
+    expect(rank('pull', items)[0]).toBe('Pull (fast-forward only)')
+    expect(rank('review', items)).toEqual(['Review a pull request…'])
+  })
+  it('is -1 when the letters are not there', () => {
+    expect(itemScore('zzz', { label: 'Pull' })).toBe(-1)
   })
 })

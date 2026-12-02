@@ -18,6 +18,19 @@ export function fuzzyScore(query: string, text: string): number {
 }
 
 /**
+ * A palette item's rank for `query`, or -1: the fuzzy score over category, label and detail, half the label's own,
+ * and a bonus when the words typed are how the name begins ("git pull" → Git: Pull…), so a longer exact name beats a
+ * shorter one the letters merely run through (Git: Review a pull request…).
+ */
+export function itemScore(query: string, it: { category?: string; label: string; detail?: string }): number {
+  const s = fuzzyScore(query, `${it.category ?? ''} ${it.label} ${it.detail ?? ''}`)
+  if (s < 0) return -1
+  const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const named = (t: string): boolean => !!q && t.toLowerCase().replace(/[:\s]+/g, ' ').startsWith(q)
+  return s + fuzzyScore(query, it.label) * 0.5 + (named(it.label) || named(`${it.category ?? ''} ${it.label}`) ? 10 : 0)
+}
+
+/**
  * The positions in `text` to highlight for `query`: the query as one run when the text contains it (spaces ignored),
  * otherwise the letters fuzzyScore's greedy walk matched; null when it doesn't match at all.
  */

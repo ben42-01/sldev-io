@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
-import { fuzzyMatches, fuzzyScore, pushRecent, withRecentFirst } from '../lib/fuzzy'
+import { fuzzyMatches, itemScore, pushRecent, withRecentFirst } from '../lib/fuzzy'
 import { closePicker, picker, type PickItem } from '../state/picker'
 import { useStore } from '../state/store'
 
@@ -71,8 +71,8 @@ function Picker(): React.JSX.Element {
     if (!query) return withRecentFirst(items, recent).slice(0, MAX_SHOWN)
     const scored: Array<{ it: PickItem; s: number }> = []
     for (const it of items) {
-      const s = fuzzyScore(query, `${it.category ?? ''} ${it.label} ${it.detail ?? ''}`)
-      if (s >= 0) scored.push({ it, s: s + fuzzyScore(query, it.label) * 0.5 })
+      const s = itemScore(query, it)
+      if (s >= 0) scored.push({ it, s })
     }
     return scored.sort((a, b) => b.s - a.s).slice(0, MAX_SHOWN).map((r) => r.it)
   }, [items, query, recent])
