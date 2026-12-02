@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.7",
+    "date": "2026-12-02",
+    "changes": [
+      "Removing a worktree from the Git view: its card now shows Checking… while the app looks for uncommitted work before asking, then is dimmed with Removing… until the folder is gone. A big worktree takes a while to delete, and the card used to look untouched until it vanished. Worktrees removed with a mission, a factory run or an eval show it too.",
+      "Command palette: typing the start of a command's name puts that command first. \"git pull\" picked Review a pull request… instead of Pull (fast-forward only)."
+    ]
+  },
+  {
     "version": "1.0.6",
     "date": "2026-12-02",
     "changes": [
