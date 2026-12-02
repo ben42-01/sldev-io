@@ -8834,6 +8834,25 @@ select:disabled {
 .git-wt-row.gone {
   border-style: dashed;
 }
+/* being removed: dimmed, its buttons replaced by a spinner until the list no longer has it */
+.git-wt-row.removing {
+  border-style: dashed;
+}
+.git-wt-row.removing .git-wt-branch,
+.git-wt-row.removing .git-wt-path,
+.git-wt-row.removing .git-wt-meta,
+.git-wt-row.removing .git-wt-icon {
+  opacity: 0.55;
+}
+.git-wt-busy {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
 .git-wt-line {
   display: flex;
   align-items: center;

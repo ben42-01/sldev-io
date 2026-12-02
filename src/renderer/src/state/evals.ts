@@ -10,6 +10,7 @@ import { getKind } from './missionKinds'
 import { getMission, missions, removeMission, startMission, stopMission } from './missions'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
+import { removeWorktree } from './worktreeRemovals'
 
 /**
  * Eval runs: every attempt gets its own worktree from the eval's base, a print-mode mission for its
@@ -134,7 +135,7 @@ export async function removeRun(id: string): Promise<void> {
   const run = getRun(id)
   if (!run) return
   stopRun(id)
-  for (const a of run.attempts) if (a.worktree) await window.api.git.removeWorktree(a.worktree, { deleteBranch: true, discard: true }).catch(() => undefined)
+  for (const a of run.attempts) if (a.worktree) await removeWorktree(a.worktree, { deleteBranch: true, discard: true }).catch(() => undefined)
   for (const m of missions.get().list.filter((x) => x.eval?.run === id)) await removeMission(m.id, { removeWorktree: false, deleteBranch: false })
   evals.set((s) => ({ ...s, runs: s.runs.filter((r) => r.id !== id) }))
   persist()

@@ -46,6 +46,7 @@ import { failoverNote, TAIL_ROWS, respec } from '@shared/failover'
 import { allProfiles, loadProjectProfiles } from './profiles'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
+import { removeWorktree } from './worktreeRemovals'
 
 /**
  * Runs factory recipes: the pure state machine is in @shared/factory, this file does the work.
@@ -463,7 +464,7 @@ export async function keep(runId: string, nodeId: string, missionId: string): Pr
   await window.api.factory.copy(outFile(winner.worktree.path, run.id, nodeId), outFile(run.worktree.path, run.id, nodeId))
   const next = put(pickWinner(run, nodeId, missionId, Date.now()))
   // picking the winner is the user's decision to drop the others (every stage was committed)
-  for (const c of nr.candidates ?? []) if (c !== winner) await window.api.git.removeWorktree(c.worktree, { deleteBranch: true, discard: true }).catch(() => undefined)
+  for (const c of nr.candidates ?? []) if (c !== winner) await removeWorktree(c.worktree, { deleteBranch: true, discard: true }).catch(() => undefined)
   if (next.status === 'done') await mergeFinished(runId, null)
   void tick(runId)
 }
@@ -602,8 +603,8 @@ export async function removeRun(runId: string, opts: { worktrees: boolean; disca
   if (!run) return
   if (opts.worktrees) {
     // stage branches are merged into the run's branch; the run's own branch is kept for its PR
-    for (const nr of Object.values(run.nodes)) if (nr.worktree) await window.api.git.removeWorktree(nr.worktree, { deleteBranch: true, discard: !!opts.discard })
-    await window.api.git.removeWorktree(run.worktree, { deleteBranch: false, discard: !!opts.discard })
+    for (const nr of Object.values(run.nodes)) if (nr.worktree) await removeWorktree(nr.worktree, { deleteBranch: true, discard: !!opts.discard })
+    await removeWorktree(run.worktree, { deleteBranch: false, discard: !!opts.discard })
   }
   factory.set((s) => ({ runs: s.runs.filter((r) => r.id !== runId) }))
   persist()

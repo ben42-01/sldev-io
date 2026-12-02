@@ -7,6 +7,7 @@ import { runningTerminalsIn } from './terminals'
 import type { WorktreeUser } from './git'
 import { BOARD_COLUMNS, type BoardColumn } from '@shared/board'
 import { board, missionsOf, removeItem, workOf } from '../state/board'
+import { markRemoval, removeWorktree } from '../state/worktreeRemovals'
 
 /**
  * Every destructive action asks first, in the app, and says what is removed and what is kept.
@@ -122,7 +123,10 @@ export function worktreeBlockers(wt: GitWorktree, users: WorktreeUser[]): string
  * Resolves true when it was removed.
  */
 export async function removeWorktreeFlow(wt: GitWorktree, info: WorktreeInfo, users: WorktreeUser[]): Promise<boolean> {
+  // counting uncommitted files in a big worktree takes seconds: the card says so until the dialog opens
+  markRemoval(info.path, 'checking')
   const st = await window.api.git.worktreeStatus(info).catch(() => null)
+  markRemoval(info.path, null)
   const loss = st && lossText(st)
   const finished = users.filter((u) => !u.live)
   const ok = await confirmAction({
@@ -145,7 +149,7 @@ export async function removeWorktreeFlow(wt: GitWorktree, info: WorktreeInfo, us
   })
   if (!ok) return false
   try {
-    await window.api.git.removeWorktree(info, { deleteBranch: !!ok.branch && !!wt.branch, discard: !!ok.discard })
+    await removeWorktree(info, { deleteBranch: !!ok.branch && !!wt.branch, discard: !!ok.discard })
     return true
   } catch (e) {
     await showNotice('The worktree was not removed', errText(e))

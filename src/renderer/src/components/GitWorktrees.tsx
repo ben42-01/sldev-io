@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Code2, Eraser, FolderGit2, FolderOpen, Lock, Plus, SquareTerminal, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Code2, Eraser, FolderGit2, FolderOpen, LoaderCircle, Lock, Plus, SquareTerminal, Trash2 } from 'lucide-react'
 import type { GitWorktree } from '@shared/types'
 import { gitFolds, gitState, pruneWorktrees, refreshGit, usersOf, worktreeInfo } from '../state/git'
 import { missions } from '../state/missions'
 import { factory, runWorktrees } from '../state/factory'
 import { evals } from '../state/evals'
 import { useStore } from '../state/store'
+import { forgetRemoved, worktreeRemovals } from '../state/worktreeRemovals'
 import { preferredEditor } from '../state/workspace'
 import { openTerminal } from '../dock/dockApi'
 import { openInEditor } from '../lib/actions'
@@ -40,6 +41,11 @@ export function WorktreesSection({ root }: { root: string }): React.JSX.Element 
     if (first.current) first.current = false
     else void refreshGit()
   }, [owned])
+
+  // a removed worktree's card stays marked until the list read after it no longer has it
+  useEffect(() => {
+    if (list) forgetRemoved(list.map((w) => w.path))
+  }, [list])
 
   const prunable = list?.some((w) => w.prunable) ?? false
   return (
@@ -84,6 +90,8 @@ function WorktreeRow({ wt, summary }: { wt: GitWorktree; summary: string | null 
   const gone = wt.prunable
   const name = wt.branch ?? (wt.bare ? 'bare repository' : wt.head ? `detached at ${wt.head.slice(0, 7)}` : 'detached')
   const editor = preferredEditor()
+  const removal = useStore(worktreeRemovals, (s) => s.busy[wt.path])
+  const removing = removal === 'removing' || removal === 'removed'
   const remove = async (): Promise<void> => {
     if (await removeWorktreeFlow(wt, worktreeInfo(wt), usersOf(wt))) {
       toast(`Removed the worktree ${basename(wt.path)}`)
@@ -91,7 +99,7 @@ function WorktreeRow({ wt, summary }: { wt: GitWorktree; summary: string | null 
     }
   }
   return (
-    <li className={`git-wt-row${gone ? ' gone' : ''}`} data-path={wt.path} data-main={wt.isMain || undefined}>
+    <li className={`git-wt-row${gone ? ' gone' : ''}${removing ? ' removing' : ''}`} data-path={wt.path} data-main={wt.isMain || undefined} aria-busy={removal ? true : undefined}>
       <div className="git-wt-line">
         <FolderGit2 size={14} className="git-wt-icon" />
         <span className="git-wt-branch" title={wt.branch ?? wt.head ?? ''}>
@@ -108,36 +116,43 @@ function WorktreeRow({ wt, summary }: { wt: GitWorktree; summary: string | null 
             folder gone
           </span>
         )}
-        <div className="row-actions">
-          {gone ? (
-            <button className="btn ghost sm" title="git worktree prune: forget worktrees whose folders are gone (their branches stay)" onClick={() => void pruneWorktrees()}>
-              Prune
-            </button>
-          ) : (
-            <>
-              <button className="icon-btn" title="Open a terminal here" aria-label="Open a terminal here" onClick={() => openTerminal({ cwd: wt.path, title: basename(wt.path) })}>
-                <SquareTerminal size={14} />
+        {removal && (
+          <span className="git-wt-busy" role="status" data-testid="git-wt-busy">
+            <LoaderCircle size={12} className="spin" /> {removing ? 'Removing…' : 'Checking…'}
+          </span>
+        )}
+        {!removing && (
+          <div className="row-actions">
+            {gone ? (
+              <button className="btn ghost sm" title="git worktree prune: forget worktrees whose folders are gone (their branches stay)" onClick={() => void pruneWorktrees()}>
+                Prune
               </button>
-              <button className="icon-btn" title={`Open in ${editor?.name ?? 'default app'}`} aria-label="Open in editor" onClick={() => void openInEditor(wt.path, editor, true)}>
-                <Code2 size={14} />
-              </button>
-              <button className="icon-btn" title="Reveal the folder" aria-label="Reveal the folder" onClick={() => void window.api.shell.reveal(wt.path)}>
-                <FolderOpen size={14} />
-              </button>
-              {!wt.isMain && (
-                <button
-                  className="icon-btn danger"
-                  title={blockers.length ? `Can't remove: ${blockers.join(' ')}` : 'Remove this worktree…'}
-                  aria-label="Remove worktree"
-                  disabled={blockers.length > 0}
-                  onClick={() => void remove()}
-                >
-                  <Trash2 size={14} />
+            ) : (
+              <>
+                <button className="icon-btn" title="Open a terminal here" aria-label="Open a terminal here" onClick={() => openTerminal({ cwd: wt.path, title: basename(wt.path) })}>
+                  <SquareTerminal size={14} />
                 </button>
-              )}
-            </>
-          )}
-        </div>
+                <button className="icon-btn" title={`Open in ${editor?.name ?? 'default app'}`} aria-label="Open in editor" onClick={() => void openInEditor(wt.path, editor, true)}>
+                  <Code2 size={14} />
+                </button>
+                <button className="icon-btn" title="Reveal the folder" aria-label="Reveal the folder" onClick={() => void window.api.shell.reveal(wt.path)}>
+                  <FolderOpen size={14} />
+                </button>
+                {!wt.isMain && (
+                  <button
+                    className="icon-btn danger"
+                    title={blockers.length ? `Can't remove: ${blockers.join(' ')}` : 'Remove this worktree…'}
+                    aria-label="Remove worktree"
+                    disabled={blockers.length > 0 || !!removal}
+                    onClick={() => void remove()}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
       <div className="git-wt-path" title={wt.path}>
         {wt.path}
@@ -150,7 +165,10 @@ function WorktreeRow({ wt, summary }: { wt: GitWorktree; summary: string | null 
           ))}
         </div>
       )}
-      {!wt.isMain && blockers.length > 0 && !gone && <div className="git-wt-why">{blockers[0]}</div>}
+      {!wt.isMain && blockers.length > 0 && !gone && !removal && <div className="git-wt-why">{blockers[0]}</div>}
+      {removal && (
+        <div className="git-wt-why">{removing ? 'Deleting the folder. A big worktree takes a while; the card goes once it’s done.' : 'Looking for uncommitted work before asking…'}</div>
+      )}
     </li>
   )
 }

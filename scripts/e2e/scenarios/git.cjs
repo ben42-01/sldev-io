@@ -259,13 +259,29 @@ async function worktrees(h, git, tmp) {
   h.expect(await h.until(() => !fs.existsSync(missionRow.path), 8000), "the mission's worktree folder is gone")
   h.expect(await h.until(async () => !(await row(missionRow.path)), 5000), 'and off the list')
 
-  // a clean worktree: no discard needed, branch kept unless ticked
+  // a clean worktree: no discard needed, branch kept unless ticked. Every busy label its card shows is recorded,
+  // since a small worktree goes quicker than a poll
+  await h.js(`(() => {
+    window.__wtBusy = []
+    const seen = () => document.querySelectorAll('[data-testid=git-wt-busy]').forEach((e) => {
+      const t = e.textContent.trim() + (e.closest('.git-wt-row')?.classList.contains('removing') ? ' (dimmed)' : '')
+      if (!window.__wtBusy.includes(t)) window.__wtBusy.push(t)
+    })
+    window.__wtObs = new MutationObserver(seen)
+    window.__wtObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  })()`)
   await clickRemove(byHand)
   await h.until(async () => (await dialog()).includes('Remove this worktree'), 5000)
   h.expect(!(await dialog()).includes('Discard'), 'a clean worktree needs no discard')
   h.expect(!(await confirmDisabled()), 'confirm enabled straight away')
+  h.expect(!(await h.js(`!!document.querySelector('[data-testid=git-wt-busy]')`)), 'while the dialog asks, the card is not busy')
   await h.click('dialog[open] .btn', 'Confirm remove')
   h.expect(await h.until(() => !fs.existsSync(byHand), 8000), 'clean worktree removed')
+  h.expect(await h.until(async () => !(await row(byHand)), 5000), 'and off the list')
+  const busy = await h.js(`(window.__wtObs.disconnect(), window.__wtBusy)`)
+  h.expect(busy.includes('Checking…'), `the card says Checking… before the dialog opens (${busy.join(' | ')})`)
+  h.expect(busy.includes('Removing… (dimmed)'), 'and Removing…, dimmed, while the folder is deleted')
+  h.expect(!(await h.js(`!!document.querySelector('[data-testid=git-wt-busy]')`)), 'no busy card is left behind')
   h.expect(git(h.fixture, 'branch', '--list', 'feature/by-hand') !== '', 'its branch is kept')
 
   // a folder deleted behind git's back: Prune

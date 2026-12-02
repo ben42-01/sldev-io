@@ -20,6 +20,7 @@ import { createStore, useStore } from './store'
 import { workspace } from './workspace'
 import { phoneMissionAlert } from './phone'
 import type { PhoneEventKind } from '@shared/phone'
+import { removeWorktree } from './worktreeRemovals'
 
 interface MissionsState {
   list: Mission[]
@@ -260,7 +261,7 @@ export function stopMission(id: string): void {
 export async function removeMission(id: string, opts: { removeWorktree: boolean; deleteBranch: boolean; discard?: boolean }): Promise<void> {
   const m = getMission(id)
   if (!m) return
-  if (m.worktree && opts.removeWorktree) await window.api.git.removeWorktree(m.worktree, { deleteBranch: opts.deleteBranch, discard: !!opts.discard })
+  if (m.worktree && opts.removeWorktree) await removeWorktree(m.worktree, { deleteBranch: opts.deleteBranch, discard: !!opts.discard })
   const panel = missions.get().panels[id]
   if (panel) closePanel(panel)
   closePanel(`diff-${id}`)
