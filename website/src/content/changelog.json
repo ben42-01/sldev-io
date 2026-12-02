@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.6",
+    "date": "2026-12-02",
+    "changes": [
+      "Reviewing a pull request on a big repository: Explain the change, Ask why and Run checks no longer fail with Couldn't check out #n. The checkout used to be stopped after 30 seconds, part way through (around 30%), and the half-made worktree it left broke the next try. Checkouts now get the time they need, the button shows how far they are (Fetching #n… 40%, then Checking out #n… 45%), and a checkout cut short is removed and started again instead of reused. Mission worktrees and branch switches on big repositories get the same time.",
+      "Logs: errors (a failed git or GitHub call, an unexpected error in the app, a crashed window) are now kept, and Settings → About → View logs (or View logs in the command palette) shows them next to the freezes, newest first, with a filter, Copy and Clear. Copy diagnostics now includes this session's errors and freezes (it used to copy only what it read at startup), with your home folder shortened to ~ and anything that looks like a key masked. The logs stay on your computer, are at most about 2 MB each and are deleted after 30 days without new entries.",
+      "Settings: the section links at the top wrap onto a second line when they don't fit, so About is no longer hidden behind the fade on the right."
+    ]
+  },
+  {
     "version": "1.0.5",
     "date": "2026-11-30",
     "changes": [
