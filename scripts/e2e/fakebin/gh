@@ -29,8 +29,9 @@ if [ -n "$FAKE_GH_SHIP" ]; then
   fi
 fi
 # a mission card's PR, found by the branch it was pushed from: #21, in the state pr-state.txt says
-# (pr-state-<branch, / as ->.txt overrides it for one branch, so one card's PR can merge while another's stays open)
-if [ "$1 $2 $3" = "pr list --head" ]; then
+# (pr-state-<branch, / as ->.txt overrides it for one branch, so one card's PR can merge while another's stays open).
+# Only the board's own question (--json number,state): the GitHub stats panel's branch PRs fall through to the list below
+if [ "$1 $2 $3" = "pr list --head" ] && case " $* " in *" --json number,state "*) true ;; *) false ;; esac; then
   f="pr-state-$(printf '%s' "$4" | tr '/' '-').txt"; [ -f "$f" ] || f=pr-state.txt
   echo "[{\"number\":21,\"state\":\"$(cat "$f" 2>/dev/null || echo OPEN)\"}]"; exit 0
 fi
@@ -39,7 +40,8 @@ if [ -n "$FAKE_GH_AUTHED" ]; then
   # and `repo create` appending its arguments to FAKE_GH_CREATE_LOG and, like gh, adding origin (a local bare repo) and pushing;
   # a name ending in -boom fails before anything is made
   case "$1 $2" in
-    "api user") echo '{"login":"e2e"}'; exit 0 ;;
+    # --jq .login (the review list's "who am I") prints the bare login, like gh; New project reads the JSON
+    "api user") if [ "$3 $4" = "--jq .login" ]; then echo e2e; else echo '{"login":"e2e"}'; fi; exit 0 ;;
     "api user/orgs") echo '[{"login":"acme"},{"login":"oss-lab"}]'; exit 0 ;;
   esac
   if [ "$1 $2" = "repo view" ] && [ -n "$3" ] && [ "${3#-}" = "$3" ] && [ -n "$FAKE_GH_REMOTES" ]; then
