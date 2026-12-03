@@ -20,6 +20,7 @@ npm run e2e -- missions   # Claude + Codex missions with fake CLIs through every
 npm run e2e -- tour       # every main surface in dark and light, for judging a styling change
 npm run dist:linux        # installers into dist/ (each OS builds its own; node-pty is native)
 npm run cli:build         # the free sldev CLI → cli/dist/sldev.mjs (its tests run with npm test)
+npm run wsl:probe         # Windows only, by hand: wsl.exe timings and prompts (test/wsl.probe.ts), not in npm test
 ```
 
 Before you call a change done: `npm run typecheck && npm test`, and for UI or behaviour changes an
@@ -32,6 +33,9 @@ src/main/       Electron main process (Node): everything privileged
   index.ts        window, ALL ipcMain handlers, startup order (shell env → hook server → window)
   pty.ts          node-pty sessions with flow control (pause on HIGH water, resume on ack)
   launch.ts       how an agent argv is spawned without a shell (PATH lookup, Windows .exe/.cmd handling)
+  exec.ts         the only module that starts processes (child_process, node-pty): exec/spawnProcess (argv), execShell/
+                  spawnShell (typed command lines), spawnDetached (editors), ptyLaunch/ptySpawn, the login-shell probe; each
+                  call names its WorkspaceTarget, `targetFor(cwd)` resolves one (local unless index.ts's resolver says otherwise)
   ssh.ts          ssh2 shells, SFTP, port forwards, host-key TOFU (known_hosts.json)
   vault.ts        credentials encrypted with safeStorage async APIs; secrets never reach the renderer (also named
                   secrets: setSecret/getSecret, the phone channel's bot token and URLs)
@@ -71,7 +75,8 @@ src/main/       Electron main process (Node): everything privileged
                   Long git checkouts pass CHECKOUT_MS, never run's 30 s; a PR checkout reports git's percentage (git:prProgress)
 src/preload/    index.ts = the whole window.api bridge (typed; api.d.ts re-exports the type)
 src/shared/     types.ts shared by all processes (settings, Task, Mission, AgentOptions, …) and pure,
-                  unit-tested logic: agents.ts (the agent registry and command builders, used by the CLI too), factory.ts (recipe parse + run state machine), recipes.ts (built-ins),
+                  unit-tested logic: workspaceTarget.ts (where a project's processes run: local, wsl, docker; host ↔ target
+                  paths, wrapArgv for wsl.exe --exec, wsl.exe -l parsing), agents.ts (the agent registry and command builders, used by the CLI too), factory.ts (recipe parse + run state machine), recipes.ts (built-ins),
                   recipeDraft.ts (the recipe builder's draft ↔ YAML, validated by parsing it back), recipeBundle.ts (share/import text),
                   profiles.ts, rules.ts, usage.ts, missionHistory.ts, argv.ts (quoting), status.ts (state → tone),
                   missionPrompt.ts (mission/follow-up/second-opinion prompts and handoff), missionKinds.ts (Build,
@@ -284,10 +289,13 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   run as `versions\<newest>\node.exe index.js`, cmd.exe only as a last resort, and a `.ps1` next to the `.cmd`
   for multi-line prompts cmd.exe can't take). Never join an agent command into a string or run it through `cmd /c`/`sh -c`: on
   Windows that once delivered the prompt as the single word "need". `commandText()` is for display only.
+  `src/main` starts processes only through `src/main/exec.ts` (test/exec.test.ts greps for it); a local target takes exactly
+  the old code path, and a WSL argv goes after `wsl.exe … --exec bash -lc 'exec "$@"' sldev`, still one element per argument
+  (`wrapArgv` in `src/shared/workspaceTarget.ts`), never after `--`, where the distro's shell would parse it again.
   Shell strings (`command: string`) are for user-typed runtime/task commands; on Windows they run in cmd.exe,
   except a command starting with a `.ps1`, which goes to PowerShell (cmd.exe would open it in Notepad).
 - **The CLI** (`cli/`) is open source: it may import only `src/shared/*` and the Electron-free `src/main/` modules it
-  already uses (pty, launch, hooks, mcp, git, github, editors, rules, memory, context, missionKinds, sldevSkills, runtimes), never the UI.
+  already uses (pty, exec, launch, hooks, mcp, git, github, editors, rules, memory, context, missionKinds, sldevSkills, runtimes), never the UI.
   Keep those modules free of `electron` imports (they take a data dir or a sink instead). The client checks the
   daemon's version on connect (`connect` in `cli/src/client.ts`): a daemon left by an older sldev is replaced when nothing
   runs in it, and the daemon answers every command, an unknown one with an error, because a silent one hung `sldev` after

@@ -1,28 +1,26 @@
-import * as childProcess from 'child_process'
-import * as pty from 'node-pty'
-import { existsSync } from 'fs'
-import { homedir } from 'os'
 import type { PtyCreateOptions, PtyInfo } from '@shared/types'
-import { resolveLaunch, windowsShellLaunch } from './launch'
+import { childProcessModule, ptyLaunch, ptySpawn, targetFor, type ChildProcess, type ForkFn, type IPty } from './exec'
+
+export { defaultShell, setShellOverride } from './exec'
 
 /**
- * On Windows, node-pty's kill() forks a helper (conpty_console_list_agent) to list the console's
+ * On Windows, a node-pty kill() forks a helper (conpty_console_list_agent) to list the console's
  * processes, without windowsHide: from the CLI daemon or the app, which have no console, each kill
  * flashed a console window. Forks then default to hidden. Patched on the module object, which node-pty
  * reads at call time; an explicit windowsHide still wins.
  */
-export function hideForkedWindows(cp: { fork: typeof childProcess.fork }): void {
-  const fork = cp.fork as (...a: unknown[]) => childProcess.ChildProcess
+export function hideForkedWindows(cp: { fork: ForkFn }): void {
+  const fork = cp.fork as (...a: unknown[]) => ChildProcess
   if ((fork as { hidden?: boolean }).hidden) return
   const hidden = ((modulePath: unknown, args?: unknown, options?: unknown) => {
     if (Array.isArray(args) || args === undefined) return fork(modulePath, args ?? [], { windowsHide: true, ...(options as object) })
     return fork(modulePath, { windowsHide: true, ...(args as object) })
-  }) as typeof childProcess.fork
+  }) as ForkFn
   ;(hidden as { hidden?: boolean }).hidden = true
   cp.fork = hidden
 }
 
-if (process.platform === 'win32') hideForkedWindows((childProcess as { default?: typeof childProcess }).default ?? childProcess)
+if (process.platform === 'win32') hideForkedWindows(childProcessModule)
 
 // Output is coalesced and sent to the sink (a window, or the CLI's screen buffers) in frames instead of per chunk.
 const FLUSH_MS = 8
@@ -40,28 +38,12 @@ export interface PtySink {
 }
 
 interface Session {
-  proc: pty.IPty
+  proc: IPty
   owner: PtySink
   buffer: string
   timer: NodeJS.Timeout | null
   unacked: number
   paused: boolean
-}
-
-let shellOverride: string | null = null
-
-export function setShellOverride(shell: string | null): void {
-  shellOverride = shell?.trim() || null
-}
-
-export function defaultShell(): { shell: string; args: string[] } {
-  if (shellOverride) return { shell: shellOverride, args: process.platform === 'win32' ? [] : ['-l'] }
-  if (process.platform === 'win32') {
-    return { shell: process.env.COMSPEC?.toLowerCase().includes('pwsh') ? 'pwsh.exe' : 'powershell.exe', args: [] }
-  }
-  const shell = process.env.SHELL || (existsSync('/bin/zsh') && process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
-  // Login shell so PATH from ~/.profile, ~/.zprofile etc. is present (important when launched from a GUI).
-  return { shell, args: ['-l'] }
 }
 
 export class PtyManager {
@@ -73,25 +55,9 @@ export class PtyManager {
 
   create(owner: PtySink, id: string, opts: PtyCreateOptions): PtyInfo {
     this.kill(id)
-    const def = defaultShell()
-    let shell = opts.shell ?? def.shell
-    let args: string[] | string = opts.args ?? (opts.shell ? [] : def.args)
     const env = { ...(process.env as Record<string, string>), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'sldev-io', ...opts.env }
-    if (Array.isArray(opts.command)) {
-      // each argument reaches the program as-is: no shell parses the prompt
-      ;({ file: shell, args } = resolveLaunch(opts.command, env))
-    } else if (opts.command) {
-      if (process.platform === 'win32') {
-        // a .ps1 runs in the same PowerShell the terminals use
-        const ps = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i.test(def.shell) ? def.shell : undefined
-        ;({ file: shell, args } = windowsShellLaunch(opts.command, env, ps))
-      } else {
-        // env already comes from the resolved login shell (see shellEnv.ts), so no -l needed
-        args = ['-c', opts.command]
-      }
-    }
-    const cwd = opts.cwd && existsSync(opts.cwd) ? opts.cwd : homedir()
-    const proc = pty.spawn(shell, args, {
+    const { file: shell, args, cwd } = ptyLaunch(targetFor(opts.cwd), opts, env)
+    const proc = ptySpawn(shell, args, {
       name: 'xterm-256color',
       cols: clampInt(opts.cols, 80),
       rows: clampInt(opts.rows, 24),

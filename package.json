@@ -27,6 +27,7 @@
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:win": "npm run build && electron-builder --win",
     "test": "vitest run",
+    "wsl:probe": "vitest run --config vitest.wsl-probe.config.mts",
     "gh-stats": "bash scripts/gh-stats.sh",
     "e2e": "npm run build && electron --no-sandbox scripts/e2e/run.cjs",
     "website": "npm --prefix website run dev -- --open",

@@ -41,12 +41,15 @@ wrapArgv(target, argv, cwd): string[]   // the argv main actually spawns (below)
 
 ```
 local   [git, status]
-wsl     [wsl.exe, -d, Ubuntu, --cd, /home/ann/shop, --, bash, -lc, 'exec "$@"', sldev, git, status]
+wsl     [wsl.exe, -d, Ubuntu, --cd, /home/ann/shop, --exec, bash, -lc, 'exec "$@"', sldev, git, status]
 docker  [docker, exec, -i, -w, /workspace, <container>, git, status]    (-t added for terminals)
 ```
 
 `bash -lc 'exec "$@"' sldev …` gives agents the user's login PATH (nvm, npm globals, ~/.local/bin) without
 quoting the argv into a string: the argv stays an array all the way, as the agent-spawning invariant requires.
+It's `--exec`, not `--` (decided in W0): after `--`, `wsl.exe` hands the rest of its command line to the distro's
+default shell, which parses quotes, `$`, backticks and globs in a prompt again. `--exec` runs `bash` directly with
+its arguments. The W0 probe checks both on real Windows; if `--exec` fails there, W2 passes the prompt in a file.
 
 The target is stored per project next to `recentFolders` (a `projectTargets` map in settings, keyed by folder),
 and resolved in main for every call: the renderer passes the folder, as it does now, and never builds a wrapped
@@ -113,6 +116,24 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
 
+### W0: where it landed
+
+`src/shared/workspaceTarget.ts` is the pure part (`WorkspaceTarget`, `toTarget`/`toHost`, `wrapArgv`, `shellArgv`,
+`wsl.exe -l` parsing); `src/main/exec.ts` is the only module in `src/main` that starts processes (a unit test greps
+for it). Target resolution has one seam: `targetFor(cwd)` asks the resolver set with `setTargetResolver`; in W0 the
+app's resolver returns local for every folder, so W1 changes only the resolver. The CLI never sets one and stays
+local. `SLDEV_WSL_EXE` (absolute path) replaces `wsl.exe`; off Windows the WSL path also needs
+`SLDEV_WSL_ON_LINUX=1`, which only tests set (fake: `scripts/e2e/fakebin/wsl.exe`). Not yet carried into the
+distro: the env additions (`GIT_TERMINAL_PROMPT`, `CI`, …) need `WSLENV` (W2).
+
+### W0 probe results
+
+`npm run wsl:probe` on Windows 11 with WSL 2 (see the header of `test/wsl.probe.ts`): `wsl.exe` startup per call
+(median/p90 over 20 calls), the nasty-prompt matrix through `--exec` and `--` (also through node-pty) and the
+login-shell PATH. It writes `.e2e-out/wsl-probe.md`; paste it here.
+
+_Not run yet: waiting for a real Windows machine (owner). W0 is done once these numbers are in._
+
 ## Docker
 
 **The model: a dev container.** The project folder is on this computer and mounted into a running container (as
@@ -162,8 +183,9 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 
 - **Unit:** `workspaceTarget.ts` (UNC ↔ Linux paths, `\\wsl$` and `\\wsl.localhost`, mounts, `wrapArgv` for each
   target, `wsl -l -q`'s UTF-16 output), the interop hook command, the mailbox reader.
-- **WSL on Linux CI:** a fake `wsl.exe` in `fakebin/` that takes `-d <distro> --cd <dir> --`, maps the distro to a
-  temp folder (`SLDEV_E2E_WSL_ROOT`), and runs the rest there. With a test-only switch letting the WSL code path
+- **WSL on Linux CI:** a fake `wsl.exe` in `fakebin/` that takes `-d <distro> --cd <dir> --exec …` (or `--`, which it
+  runs through `$SHELL -c` like the real one), maps the distro to a temp folder (`SLDEV_E2E_WSL_ROOT`), and runs the
+  rest there. With a test-only switch letting the WSL code path
   run on Linux, the e2e scenarios get WSL variants: real git, real ptys, fake agents. This tests the wrapping and
   mapping, not WSL itself.
 - **WSL for real:** GitHub's Windows runners can't run WSL 2 reliably, so before W4 ships someone runs the
@@ -177,7 +199,7 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 
 | Risk | What we do |
 |---|---|
-| A prompt mangled on its way through `wsl.exe` (quotes, newlines, `%`) | W0 tests a matrix of nasty prompts through the real `wsl.exe` early; if any breaks, pass the prompt in a file the agent reads, as the `.ps1` fallback does for cmd.exe |
+| A prompt mangled on its way through `wsl.exe` (quotes, newlines, `%`) | W0 tests a matrix of nasty prompts through the real `wsl.exe` early (`npm run wsl:probe`); if any breaks, pass the prompt in a file the agent reads, as the `.ps1` fallback does for cmd.exe |
 | `wsl.exe` startup per call makes git polling slow | Measure in W0. Batch the Git view's calls into one `bash -lc` per refresh; if still slow, revisit the daemon idea |
 | Interop off or blocked by policy | Detect, fall back to terminal tracking, say how to turn it on |
 | Files written as root from a container, owned by root on the host | Use the container's own user (`docker exec -u` from the container's config); note it in the guide |

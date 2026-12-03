@@ -1,4 +1,4 @@
-import { spawn } from 'child_process'
+import { spawnShell, targetFor } from './exec'
 import { promises as fsp } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 
@@ -62,7 +62,12 @@ export interface CheckRun {
 export function runCheck(cwd: string, command: string, timeoutMs: number): Promise<CheckRun> {
   return new Promise((done) => {
     // its own process group on Unix, so a timeout kills what the shell started too
-    const child = spawn(command, { cwd, shell: true, detached: process.platform !== 'win32', env: { ...process.env, CI: '1' }, windowsHide: true })
+    let child: ReturnType<typeof spawnShell>
+    try {
+      child = spawnShell(targetFor(cwd), command, cwd, { detached: process.platform !== 'win32', env: { ...process.env, CI: '1' } })
+    } catch (e) {
+      return done({ code: null, output: (e as Error).message })
+    }
     let out = ''
     const keep = (b: Buffer): void => {
       out = (out + b.toString()).slice(-64_000)

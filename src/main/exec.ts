@@ -1,0 +1,254 @@
+import * as childProcess from 'child_process'
+import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'child_process'
+import * as pty from 'node-pty'
+import { existsSync } from 'fs'
+import { homedir } from 'os'
+import { isAbsolute } from 'path'
+import type { PtyCreateOptions } from '@shared/types'
+import { shellArgv, wrapArgv, type HostCommand, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { resolveLaunch, windowsShellLaunch, type Launch, type LaunchFs } from './launch'
+
+/**
+ * The one module in src/main that starts processes: child_process and node-pty are imported here and nowhere
+ * else (test/exec.test.ts checks). Each call says which target the process belongs to; a local target takes
+ * exactly the code path the app had before targets existed. No electron import: the CLI bundles this.
+ */
+
+export type { WorkspaceTarget } from '@shared/workspaceTarget'
+export type IPty = pty.IPty
+
+const LOCAL: WorkspaceTarget = { kind: 'local' }
+
+type Resolver = (cwd: string | undefined) => WorkspaceTarget
+const localResolver: Resolver = () => LOCAL
+let resolver: Resolver = localResolver
+
+/** Which target a folder belongs to. The CLI never sets a resolver, so it stays local. */
+export function setTargetResolver(fn: Resolver | null): void {
+  resolver = fn ?? localResolver
+}
+
+export function targetFor(cwd: string | undefined): WorkspaceTarget {
+  return resolver(cwd)
+}
+
+/**
+ * wsl.exe, or the stand-in SLDEV_WSL_EXE names. Off the WSL path entirely outside Windows unless a test also sets
+ * SLDEV_WSL_ON_LINUX=1, so a stray variable can't send a Linux user's commands anywhere.
+ */
+function wslOptions(): { wslExe: string } {
+  const exe = process.env.SLDEV_WSL_EXE
+  if (process.platform === 'win32') return { wslExe: exe && isAbsolute(exe) ? exe : 'wsl.exe' }
+  if (process.env.SLDEV_WSL_ON_LINUX !== '1') throw new Error(`WSL projects need Windows; this is ${process.platform}.`)
+  if (!exe || !isAbsolute(exe)) throw new Error('SLDEV_WSL_ON_LINUX needs SLDEV_WSL_EXE: the absolute path of a wsl.exe stand-in.')
+  return { wslExe: exe }
+}
+
+/** The host-side program, arguments and folder for an argv in a target. */
+function hostCommand(target: WorkspaceTarget, argv: string[], cwd: string | undefined): HostCommand {
+  return target.kind === 'local' ? wrapArgv(target, argv, cwd) : wrapArgv(target, argv, cwd, wslOptions())
+}
+
+/** Drops undefined options, so Node's own defaults apply exactly as when a caller left them out. */
+function defined<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+}
+
+export interface ExecOptions {
+  timeout?: number
+  maxBuffer?: number
+  env?: NodeJS.ProcessEnv
+}
+
+export type ExecError = Error & { code?: string | number; killed?: boolean }
+
+export interface ExecOutput {
+  /** the exit code; 1 for a program that couldn't start, was killed or overflowed */
+  code: number
+  stdout: string
+  stderr: string
+  /** killed: by the timeout, or after too much output */
+  killed: boolean
+  /** more output than maxBuffer (what came so far is in stdout) */
+  overflow: boolean
+  /** execFile's own error, for callers that tell its kinds apart */
+  error: ExecError | null
+}
+
+/** A program and its arguments, run to the end with its output buffered (execFile, no shell). */
+export function exec(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: ExecOptions = {}): Promise<ExecOutput> {
+  let cmd: HostCommand
+  try {
+    cmd = hostCommand(target, argv, cwd)
+  } catch (e) {
+    return Promise.reject(e)
+  }
+  return new Promise((resolve) => {
+    // windowsHide: from a process without a console (the CLI daemon, the app) every call would otherwise flash a
+    // console window of its own on Windows
+    const options = defined({ cwd: cmd.cwd, timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: opts.env })
+    childProcess.execFile(cmd.file, cmd.args, options, (err, stdout, stderr) => {
+      const e = err as ExecError | null
+      resolve({
+        code: e ? (typeof e.code === 'number' ? e.code : 1) : 0,
+        stdout,
+        stderr,
+        killed: !!e?.killed,
+        overflow: e?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+        error: e
+      })
+    })
+  })
+}
+
+/** A program whose output is read as it comes (progress, counting). Throws when the target can't run here. */
+export function spawnProcess(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: Omit<SpawnOptionsWithoutStdio, 'cwd'> = {}): ChildProcessWithoutNullStreams {
+  const cmd = hostCommand(target, argv, cwd)
+  return childProcess.spawn(cmd.file, cmd.args, defined({ ...opts, cwd: cmd.cwd }))
+}
+
+export interface ShellOptions {
+  timeout?: number
+  maxBuffer?: number
+  env?: NodeJS.ProcessEnv
+}
+
+/** A typed command line run to the end: the platform shell locally, `bash -lc` in WSL. */
+export function execShell(target: WorkspaceTarget, command: string, cwd: string, opts: ShellOptions = {}): Promise<{ error: ExecError | null; stdout: string; stderr: string }> {
+  let wsl: string[] | null
+  try {
+    wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions())
+  } catch (e) {
+    return Promise.reject(e)
+  }
+  return new Promise((resolve) => {
+    const done = (error: childProcess.ExecException | null, stdout: string, stderr: string): void => resolve({ error, stdout, stderr })
+    const options = defined({ timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: opts.env })
+    if (!wsl) childProcess.exec(command, { cwd, ...options }, done)
+    else childProcess.execFile(wsl[0], wsl.slice(1), options, done)
+  })
+}
+
+/**
+ * A typed command line whose output is read as it comes. `detached` gives it its own process group on Unix, so a
+ * timeout can kill what the shell started too.
+ */
+export function spawnShell(target: WorkspaceTarget, command: string, cwd: string, opts: { env?: NodeJS.ProcessEnv; detached?: boolean } = {}): ChildProcessWithoutNullStreams {
+  const wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions())
+  if (!wsl) return childProcess.spawn(command, defined({ cwd, shell: true, detached: opts.detached, env: opts.env, windowsHide: true }))
+  return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: opts.env, windowsHide: true }))
+}
+
+/**
+ * A GUI program (an editor) started and left to run on its own. A .cmd/.bat shim on Windows needs a shell; then
+ * windowsHide hides only that cmd.exe, never the editor it starts.
+ */
+export function spawnDetached(argv: string[]): void {
+  const [file, ...args] = argv
+  const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+  const child = childProcess.spawn(file, args, { detached: true, stdio: 'ignore', shell: viaShell, windowsHide: viaShell })
+  child.on('error', () => {})
+  child.unref()
+}
+
+/**
+ * Runs a login shell once and returns what it printed, or null when it failed or didn't finish in time (then its
+ * whole process group is killed: a profile can start things of its own).
+ */
+export function loginShellOutput(shell: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = childProcess.spawn(shell, args, { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+    let out = ''
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-child.pid!, 'SIGKILL')
+      } catch {
+        // already gone
+      }
+      resolve(null)
+    }, timeoutMs)
+    child.stdout.on('data', (d) => (out += d))
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve(null)
+    })
+    child.on('close', () => {
+      clearTimeout(timer)
+      resolve(out)
+    })
+  })
+}
+
+/** child_process as node-pty sees it, for pty.ts's hideForkedWindows patch (it isn't a spawn site). */
+export const childProcessModule = (childProcess as { default?: typeof childProcess }).default ?? childProcess
+export type ForkFn = typeof childProcess.fork
+export type { ChildProcess }
+
+let shellOverride: string | null = null
+
+export function setShellOverride(shell: string | null): void {
+  shellOverride = shell?.trim() || null
+}
+
+export function defaultShell(platform: NodeJS.Platform = process.platform): { shell: string; args: string[] } {
+  if (shellOverride) return { shell: shellOverride, args: platform === 'win32' ? [] : ['-l'] }
+  if (platform === 'win32') {
+    return { shell: process.env.COMSPEC?.toLowerCase().includes('pwsh') ? 'pwsh.exe' : 'powershell.exe', args: [] }
+  }
+  const shell = process.env.SHELL || (existsSync('/bin/zsh') && process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
+  // Login shell so PATH from ~/.profile, ~/.zprofile etc. is present (important when launched from a GUI).
+  return { shell, args: ['-l'] }
+}
+
+/** The machine ptyLaunch describes; tests swap it to describe Windows. */
+export interface LaunchSystem {
+  platform?: NodeJS.Platform
+  fs?: LaunchFs
+}
+
+export interface PtyLaunch extends Launch {
+  cwd: string
+}
+
+/**
+ * What node-pty spawns for a terminal: a shell, a typed command line or an argv. Locally that's the shell, the
+ * agent's own program (resolveLaunch: .exe/.cmd handling) and the folder (home when it's gone). In WSL it's
+ * wsl.exe with the argv after `--exec`, so only wsl.exe itself is looked up, and the folder goes in `--cd`.
+ */
+export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: Record<string, string>, sys: LaunchSystem = {}): PtyLaunch {
+  const platform = sys.platform ?? process.platform
+  if (target.kind !== 'local') {
+    const wslOpts = wslOptions()
+    let argv: string[]
+    if (Array.isArray(opts.command)) {
+      const w = wrapArgv(target, opts.command, opts.cwd, wslOpts)
+      argv = [w.file, ...w.args]
+    } else {
+      // no command: the distro user's own shell, as a login shell
+      argv = shellArgv(target, opts.command || 'exec "${SHELL:-bash}" -l', opts.cwd, wslOpts)!
+    }
+    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir() }
+  }
+  const def = defaultShell(platform)
+  let file = opts.shell ?? def.shell
+  let args: string[] | string = opts.args ?? (opts.shell ? [] : def.args)
+  if (Array.isArray(opts.command)) {
+    // each argument reaches the program as-is: no shell parses the prompt
+    ;({ file, args } = resolveLaunch(opts.command, env, platform, sys.fs))
+  } else if (opts.command) {
+    if (platform === 'win32') {
+      // a .ps1 runs in the same PowerShell the terminals use
+      const ps = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i.test(def.shell) ? def.shell : undefined
+      ;({ file, args } = windowsShellLaunch(opts.command, env, ps, sys.fs))
+    } else {
+      // env already comes from the resolved login shell (see shellEnv.ts), so no -l needed
+      args = ['-c', opts.command]
+    }
+  }
+  const cwd = opts.cwd && existsSync(opts.cwd) ? opts.cwd : homedir()
+  return { file, args, cwd }
+}
+
+export function ptySpawn(file: string, args: string[] | string, opts: pty.IPtyForkOptions): IPty {
+  return pty.spawn(file, args, opts)
+}

@@ -37,6 +37,7 @@ import type { CreateRepoRequest } from '@shared/newProject'
 import { JsonStore } from './store'
 import { detectRuntimes, detectScripts } from './runtimes'
 import { loadShellEnv } from './shellEnv'
+import { setTargetResolver } from './exec'
 import { checkSetup } from './setup'
 import { containerAction, listContainers } from './docker'
 import { checkForUpdates, installUpdate, startUpdateChecks, updateStatus } from './updater'
@@ -509,6 +510,8 @@ app.whenReady().then(async () => {
   vault.initVault()
   context.initContext(app.getPath('userData'))
   setShellOverride(settings.get().shell)
+  // which target each folder's processes run in; every folder is local until WSL projects (W1) resolve theirs here
+  setTargetResolver(() => ({ kind: 'local' }))
   startUpdateChecks((s) => win?.webContents.send('update:changed', s))
   // Lead tools start and watch missions, which the window owns: ask it and wait for the answer
   const leadAsks = new Map<string, (r: { text?: string; error?: string }) => void>()

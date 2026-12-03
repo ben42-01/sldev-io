@@ -1,7 +1,7 @@
-import { execFile } from 'child_process'
 import { existsSync, promises as fsp } from 'fs'
 import { dirname, join, parse, relative, sep } from 'path'
 import type { RuntimeDef, RuntimeSource } from '@shared/types'
+import * as proc from './exec'
 
 const MONOREPO_DIRS = ['apps', 'packages', 'services', 'libs', 'crates', 'examples']
 const MARKERS = ['package.json', 'Makefile', 'makefile', 'justfile', 'Justfile', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'deno.json', 'deno.jsonc', 'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml']
@@ -105,8 +105,9 @@ async function make(ctx: Ctx): Promise<RuntimeDef[]> {
 async function just(ctx: Ctx): Promise<RuntimeDef[]> {
   const file = firstExisting(ctx.dir, ['justfile', 'Justfile', '.justfile'])
   if (!file) return []
-  const summary = await new Promise<string | null>((resolve) =>
-    execFile('just', ['--summary'], { cwd: ctx.dir, timeout: 3000, windowsHide: true }, (err, out) => resolve(err ? null : out))
+  const summary = await proc.exec(proc.targetFor(ctx.dir), ['just', '--summary'], ctx.dir, { timeout: 3000 }).then(
+    (r) => (r.error ? null : r.stdout),
+    () => null
   )
   let recipes = summary?.trim().split(/\s+/).filter(Boolean)
   if (!recipes) {
