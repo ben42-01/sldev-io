@@ -1,0 +1,191 @@
+# Projects in WSL and Docker: plan
+
+> **Status (2026-12-03):** agreed, WSL being built phase by phase with the Factory recipe
+> `.sldev/factory/wsl-workspaces.yml` (one run per phase, each phase marked done below when its PR lands).
+> WSL first, Docker second. SSH missions are out of scope: the Remote view keeps its shells, files and port
+> forwards, and that's all SSH gets. Decided: **WSL 2 only**, and the **mailbox** for Docker's hooks and MCP.
+
+**The goal:** a project that lives in a WSL distro, or whose code runs in a Docker container, gets the whole
+app: missions with live status, worktrees, git, Review (Explain the change, Ask why, Run checks), the Ship bar,
+Board pick-up, Factory, Evals, Lead missions, repeats, usage, context and memory. The same features as a local
+project, not a reduced "remote mode".
+
+**What works today:** a terminal can open a shell there (`wsl`, `docker exec -it`, from Remote → Containers),
+and that's it. The app runs every command on this computer and assumes the project folder is a local folder:
+
+- 7 main modules start processes (`git.ts`, `pty.ts`, `runtimes.ts`, `factory.ts`, `evals.ts`, `editors.ts`,
+  `shellEnv.ts`), plus `run()` from `git.ts`, which 10 more use (`github.ts`, `docker.ts`, `diagram.ts`, …).
+- About 30 main modules read or write the project's files directly (`fs`, `fsp`).
+- Agents start from an argv through `src/main/launch.ts`, which looks them up on *this* machine's PATH.
+- Claude's hooks and the sldev MCP server are scripts in userData, run with the app's executable as Node
+  (`ELECTRON_RUN_AS_NODE`), that POST to the hook server on `127.0.0.1` (`src/main/hooks.ts`).
+- Usage reads agent logs from this machine's home (`~/.claude/projects`, `~/.codex`).
+
+## The idea: a project has a target
+
+A project runs on one **target**: `local` (today), `wsl` (a distro) or `docker` (a running container). The
+target and its path mapping live in one pure module, and everything that starts a process or touches project
+files goes through it. Local projects take exactly today's code path.
+
+```ts
+// src/shared/workspaceTarget.ts (pure, unit-tested)
+type WorkspaceTarget =
+  | { kind: 'local' }
+  | { kind: 'wsl'; distro: string }                                   // project path inside the distro: /home/ann/shop
+  | { kind: 'docker'; container: string; mounts: { host: string; inside: string }[] }
+
+toTarget(target, hostPath): string      // \\wsl.localhost\Ubuntu\home\ann\shop → /home/ann/shop; a host path → its mount inside
+toHost(target, targetPath): string      // the reverse, for files the app reads (transcripts, reports in .sldev/runs)
+wrapArgv(target, argv, cwd): string[]   // the argv main actually spawns (below)
+```
+
+```
+local   [git, status]
+wsl     [wsl.exe, -d, Ubuntu, --cd, /home/ann/shop, --, bash, -lc, 'exec "$@"', sldev, git, status]
+docker  [docker, exec, -i, -w, /workspace, <container>, git, status]    (-t added for terminals)
+```
+
+`bash -lc 'exec "$@"' sldev …` gives agents the user's login PATH (nvm, npm globals, ~/.local/bin) without
+quoting the argv into a string: the argv stays an array all the way, as the agent-spawning invariant requires.
+
+The target is stored per project next to `recentFolders` (a `projectTargets` map in settings, keyed by folder),
+and resolved in main for every call: the renderer passes the folder, as it does now, and never builds a wrapped
+argv itself.
+
+**Considered and set aside:** running the sldev CLI daemon inside WSL or the container, with the app as its
+client. It's the cleanest model in the long run (one long-lived process, no per-call startup, ptys owned
+there), but it puts the CLI's protocol under every feature of the app, which is a much bigger change.
+Revisit if `wsl.exe` per call turns out too slow (W0 measures it).
+
+## WSL
+
+**Opening a project.** The folder picker already reaches `\\wsl.localhost\<distro>\…` (and the older
+`\\wsl$\…`). A folder under either is a WSL project: the target is detected from the path, so there's no new
+setting to find. New project → Clone gets a "Clone into WSL" choice (distros from `wsl.exe -l -q`, whose output
+is UTF-16LE). A one-line hint on a WSL project says where it runs.
+
+**Files** stay readable from Windows through the UNC path, so file reads stay as they are (`fs.ts`, notes,
+memory, board file, context, rules, skills, drafts). Exception: `fs.watch` doesn't see changes on
+`\\wsl.localhost` (no inotify across the 9P share), so the Explorer, drafts and the board file poll on WSL
+projects (every 2 s while visible, the same cadence they'd get from a watcher's debounce).
+
+**Commands** (git, gh, runtimes, tasks, checks, setup commands, terminals) go through `wrapArgv`. Windows git on
+a UNC path would "work" but slowly, with line-ending and file-mode surprises; git in the distro is the one the
+user's repo is set up for. Worktrees stay at `../.sldev-worktrees/<repo>/` inside the distro.
+
+**Agents** start in the distro through `wrapArgv`, so the user's Linux install of Claude Code, Codex and the rest
+runs. `launch.ts`'s Windows logic (`.exe`/`.cmd` lookup) is skipped for WSL targets. Agent availability ("not
+installed") is checked in the distro (`command -v`), cached per distro.
+
+**Hooks and the MCP server: through WSL interop, no network change.** WSL can run Windows programs, and a Windows
+process's `127.0.0.1` is the app's hook server, whatever WSL's network mode. So for a WSL project:
+
+- `claude-hooks.json` and `sldev-mcp.cjs` are passed as the distro sees them (`/mnt/c/Users/…/AppData/…`),
+- the hook command is the app's own `.exe` at its `/mnt/c/…` path with the relay script's *Windows* path, so it
+  runs on Windows (stdin passes through interop), and
+- the MCP server is started the same way, its stdio piped through interop.
+
+Cost: interop starts a Windows process per hook (about 100–300 ms). Hooks have a 10 s timeout and the relay is
+already fire-and-forget, so that's fine.
+
+WSL 2 only: a WSL 1 distro (`wsl.exe -l -v` says VERSION 1) isn't offered as a target, and the project hint says
+to convert it (`wsl --set-version <distro> 2`).
+
+Fallback when interop is off (`[interop] enabled=false` in `/etc/wsl.conf`):
+detect it once per distro (`wsl.exe -d X -- cmd.exe /c exit` fails) and say so on the project: missions still
+run, tracked from terminal activity like agents without hooks, and the hint explains how to turn interop on.
+No second transport in the first version.
+
+**Agent logs** (usage, Claude transcripts for reports and Ask why) are under the distro's home. Hook payloads
+carry Linux paths (`/home/ann/.claude/projects/…`); `toHost` turns them into UNC paths for `usage.ts` and
+`knownTranscripts`. Codex's `~/.codex` is found the same way.
+
+**Editors:** VS Code and Cursor open WSL folders with `code --remote wsl+<distro> <linux path>`; other editors get
+the UNC path (`editors.ts` decides per editor, with the editor list it already has).
+
+### WSL phases
+
+| # | Phase | Size | Done when | Status |
+|---|---|---|---|---|
+| W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Not started |
+| W1 | **WSL projects.** Detect from the path, store the target, git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Not started |
+| W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Not started |
+| W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
+| W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
+
+## Docker
+
+**The model: a dev container.** The project folder is on this computer and mounted into a running container (as
+VS Code Dev Containers and most compose setups do). Files and git stay on this computer, exactly as a local
+project; what runs in the container is everything that *executes the project*: agents, runtimes, tasks, Run
+checks, setup commands, factory and eval stages, terminals opened on the project. The app doesn't build, start or
+stop dev containers in the first version (the Containers view still starts and stops them by hand).
+
+**Choosing the container.** Project settings → "Run in container": the list shows running containers that mount
+this folder (from `docker inspect`'s `Mounts`), with the mapping filled in. A container that doesn't mount it
+isn't offered. If the container is stopped, actions say so with a Start button, never a silent local run.
+
+**Worktrees need to be inside the mount.** `../.sldev-worktrees` is outside the mounted folder, so the container
+can't see it. For a docker project, worktrees go to `<repo>/.sldev/worktrees/` (git-ignored, like `.sldev/runs`).
+Second catch: a worktree's `.git` file holds the host's absolute path, so git *inside* the container (agents
+commit) can't find the repository. Git 2.48+ writes relative paths with `git worktree add --relative-paths`
+(**verify** the version and the flag before D1), which works on both sides. Older git: refuse worktree missions
+on that project with the reason, rather than leave broken worktrees.
+
+**Hooks and the MCP server: the decision this needs.** There's no interop, so the agent in the container has to
+reach the app somehow:
+
+- **(A) A mailbox in the mounted folder (chosen, 2026-12-02).** The relay appends each hook event as a JSON line to
+  `<repo>/.sldev/runs/hooks/<mission>.jsonl`; the app reads what's new (the way `usage.ts` reads appended bytes).
+  The MCP server writes a request file and waits for the app's answer file next to it. Nothing listens on a
+  network, so nothing changes for privacy or security. Needs `node` in the container, which Claude Code already
+  requires. Slower than HTTP (polled, around 250 ms), which is fine for status and tool calls.
+- **(B) Listen for containers.** The hook server also listens on the Docker bridge address, and the container
+  calls `host.docker.internal`. Faster, but a server reachable beyond loopback (token-protected, still) is a
+  security decision and a `/privacy` update, and on Linux the container needs `--add-host
+  host.docker.internal:host-gateway`, which the app can't add to a container that's already running.
+
+**Usage and transcripts:** Claude's logs are in the container's home. Read them through `docker exec cat` (only the
+appended bytes, as now), or, if the container mounts `~/.claude` from the host, from there.
+
+### Docker phases
+
+| # | Phase | Size | Done when |
+|---|---|---|---|
+| D1 | **Container projects.** The docker target on W0's exec, container picker from `docker inspect`, mapping, terminals/runtimes/tasks/checks in the container, worktrees in `.sldev/worktrees` with relative paths, the stopped-container state. | M | Scripts, Run checks and a terminal run in the container; git and files stay local |
+| D2 | **Missions in containers.** The hook/MCP channel (A or B, decided before), agent availability inside the container, usage and transcripts. | L | A Claude mission in a container goes working → ready with its report; sldev tools answer |
+| D3 | **Everything else + ship.** Factory, Evals, Board pick-up, Lead, repeats; `/docs/docker`; changelog. | M | The same e2e variants as W3, against a real container |
+
+## Testing
+
+No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
+
+- **Unit:** `workspaceTarget.ts` (UNC ↔ Linux paths, `\\wsl$` and `\\wsl.localhost`, mounts, `wrapArgv` for each
+  target, `wsl -l -q`'s UTF-16 output), the interop hook command, the mailbox reader.
+- **WSL on Linux CI:** a fake `wsl.exe` in `fakebin/` that takes `-d <distro> --cd <dir> --`, maps the distro to a
+  temp folder (`SLDEV_E2E_WSL_ROOT`), and runs the rest there. With a test-only switch letting the WSL code path
+  run on Linux, the e2e scenarios get WSL variants: real git, real ptys, fake agents. This tests the wrapping and
+  mapping, not WSL itself.
+- **WSL for real:** GitHub's Windows runners can't run WSL 2 reliably, so before W4 ships someone runs the
+  checklist on a real Windows 11 machine: open a WSL project, a Claude mission with hooks, Codex, a multi-line
+  prompt with quotes (the argv must survive `wsl.exe`; this is the riskiest single thing, see the "need" bug in
+  `AGENTS.md`), interop off, Review on a PR, Board pick-up, the editors.
+- **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
+  with node and the fake agents copied in), with the project mounted.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| A prompt mangled on its way through `wsl.exe` (quotes, newlines, `%`) | W0 tests a matrix of nasty prompts through the real `wsl.exe` early; if any breaks, pass the prompt in a file the agent reads, as the `.ps1` fallback does for cmd.exe |
+| `wsl.exe` startup per call makes git polling slow | Measure in W0. Batch the Git view's calls into one `bash -lc` per refresh; if still slow, revisit the daemon idea |
+| Interop off or blocked by policy | Detect, fall back to terminal tracking, say how to turn it on |
+| Files written as root from a container, owned by root on the host | Use the container's own user (`docker exec -u` from the container's config); note it in the guide |
+| Worktree `.git` paths across host and container | Relative paths (git 2.48+), else refuse with the reason |
+| Usage logs out of reach | Usage shows "not available for this project" rather than wrong numbers |
+
+## Decisions
+
+1. **Docker hook channel:** the mailbox in the mounted folder (A). Decided 2026-12-02.
+2. **WSL 1:** not supported, WSL 2 only. Decided 2026-12-02.
+3. **Still open:** who runs the real-Windows checklist before W4 ships (there's no WSL 2 on CI).

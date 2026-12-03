@@ -1,0 +1,73 @@
+name: WSL workspaces
+description: One WSL phase per run (type W0, W1, W2, W3 or W4). The Software team, with you in the loop. You talk the spec and the build through with the agents, approve the spec and the review, and push.
+stages:
+  - id: spec
+    agent: Product owner
+    interactive: true
+    prompt: |
+      We are building WSL support, one phase at a time. This run is phase: {intent}
+      The plan is docs/remote-workspaces.md. Read the "WSL" and "Testing" sections and the row of this
+      phase in "WSL phases"; its Status column says which phases are done. Leave Docker out: it comes later, but don't block it.
+      Then read the code the phase touches and write a spec for this phase only:
+      goal, scope and non-goals, the files likely to change, the decisions you need from me,
+      acceptance criteria as a checklist (start from the phase's "Done when"), and how to check it
+      (unit tests, the fake wsl.exe e2e variant, what waits for the real-Windows checklist).
+      Ask me about anything the plan leaves open before you write. Save the spec to {out}.
+      Don't change any code.
+    gate: approve
+  - id: build
+    agent: Implementer
+    interactive: true
+    prompt: |
+      Implement the spec in {spec.out}. Follow AGENTS.md, above all the agent-spawning invariant:
+      an argv stays an array all the way through wsl.exe, never joined into a string.
+      Local projects must take exactly today's code path.
+      Add the unit tests and the e2e scenario the spec asks for (fake wsl.exe in scripts/e2e/fakebin/).
+      Run `npm run typecheck && npm test` and commit when they pass.
+  - id: verify
+    run: [typecheck, test]
+    onFail: { retry: build, max: 2 }
+  - id: review
+    needs: [verify]
+    agent: Reviewer
+    prompt: |
+      Review the changes on this branch since {base} against the spec in {spec.out}
+      and the invariants in AGENTS.md. Look hard at: argv quoting through wsl.exe (quotes, newlines, %),
+      UNC ↔ Linux path mapping (\\wsl$ and \\wsl.localhost), anything that changes the local code path,
+      and spawns that bypass the new exec module.
+      Write your findings and your verdict to {out}. Don't edit any other file.
+  - id: qa
+    needs: [verify]
+    agent: QA
+    prompt: |
+      Check the changes on this branch against the acceptance criteria in {spec.out}.
+      Run `npm run typecheck`, `npm test` and `npm run e2e -- smoke`, plus the WSL scenario if the
+      phase added one. Add tests for behaviour nothing covers yet (path mapping edge cases,
+      wsl -l -q's UTF-16LE output, nasty prompts through wrapArgv) and commit them.
+      Write each check (command, pass or fail, the failing output) and any product bugs to {out}.
+  - id: fix
+    needs: [review, qa]
+    agent: Implementer
+    interactive: true
+    prompt: |
+      Fix what the reviewer found in {review.out} and what QA found in {qa.out}.
+      Run `npm run typecheck && npm test` and commit when they pass.
+      Write what you fixed, and what you left and why, to {out}.
+    gate: approve
+  - id: recheck
+    run: [typecheck, test]
+    onFail: { retry: fix, max: 2 }
+  - id: release
+    agent: Release manager
+    prompt: |
+      Draft the pull request description for WSL phase {intent}.
+      Read the spec in {spec.out}, the review in {review.out}, the QA report in {qa.out}, the fixes in
+      {fix.out} and the commits since {base}. Write it to {out} as Markdown: what changed and why,
+      how it was checked, what still waits for the real-Windows checklist, and the risks for the reviewer.
+      Then, in docs/remote-workspaces.md, set this phase's Status in the "WSL phases" table to
+      "Done (this PR)", or "Partly done: <what's left>" if the spec's checklist isn't all met.
+      Don't edit any other file.
+  - id: pr
+    pr:
+      title: "WSL {intent}"
+      body: "{release.out}"
