@@ -104,3 +104,29 @@ export function ReviewListResizer(): React.JSX.Element {
     />
   )
 }
+
+/**
+ * The line under a Review tab's ship bar (a mission's or a pull request's): drag it down to open the workflow runs
+ * and make them taller, up past the smallest useful list to close them; double-click toggles. One height for every
+ * Review tab (`shipRunsHeight`).
+ */
+export function ShipRunsResizer({ open, setOpen }: { open: boolean; setOpen: React.Dispatch<React.SetStateAction<boolean>> }): React.JSX.Element {
+  return (
+    <Divider
+      axis="y"
+      className="ship-divider"
+      label="Resize the workflow runs"
+      title={open ? 'Drag to resize the runs · drag up to close · double-click to close' : 'Drag down to show the workflow runs'}
+      start={() => (open ? shipRunsHeight(workspace.get().shipRunsHeight) : 0)}
+      onSize={(h, done) => {
+        // dragged up past the smallest useful list: closed; anything else opens it at that height
+        if (h < SHIP_RUNS.min / 2) return setOpen(false)
+        setOpen(true)
+        const v = shipRunsHeight(h)
+        if (done) updateSettings({ shipRunsHeight: v })
+        else workspace.set({ shipRunsHeight: v })
+      }}
+      onReset={() => setOpen((o) => !o)}
+    />
+  )
+}

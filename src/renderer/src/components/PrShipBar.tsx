@@ -12,6 +12,7 @@ import { useStore } from '../state/store'
 import { showContextMenu } from './ContextMenu'
 import { ago } from './MissionCard'
 import { confirmAction } from './Modal'
+import { shipRunsHeight, ShipRunsResizer } from './PaneResizer'
 import { StatusDot, StatusPill } from './StatusDot'
 import { toast } from './Toast'
 
@@ -46,6 +47,7 @@ export function PrShipBar({ source, visible, stamp, onChanged }: Props): React.J
   const sawOpen = useRef(false)
   const nextBtn = useRef<HTMLButtonElement>(null)
   const method = useStore(workspace, (w) => (isMergeMethod(w.mergeMethod) ? w.mergeMethod : 'squash'))
+  const runsHeight = useStore(workspace, (w) => shipRunsHeight(w.shipRunsHeight))
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -230,7 +232,7 @@ export function PrShipBar({ source, visible, stamp, onChanged }: Props): React.J
       )}
       {error && pr && <pre className="ship-error selectable">{error}</pre>}
       {open && live && (
-        <ul className="ship-runs" aria-label="Workflow runs">
+        <ul className="ship-runs" aria-label="Workflow runs" style={{ height: runsHeight }}>
           {cur.runs.length === 0 && <li className="muted ship-run-empty">{loading ? 'Asking GitHub…' : 'No workflow runs on this branch.'}</li>}
           {cur.runs.map((r) => {
             const sig = ghRunSignal(r)
@@ -250,6 +252,7 @@ export function PrShipBar({ source, visible, stamp, onChanged }: Props): React.J
           })}
         </ul>
       )}
+      {live && <ShipRunsResizer open={open} setOpen={setOpen} />}
     </div>
   )
 }
