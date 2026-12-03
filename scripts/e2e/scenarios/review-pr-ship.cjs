@@ -88,6 +88,8 @@ module.exports = async (h) => {
   h.expect((await runsH()) <= 520, `never past the maximum (${await runsH()})`)
   h.expect(await h.js(`[...document.querySelectorAll('[data-testid="pr-ship"] .ship-row .btn')].every(b => b.getBoundingClientRect().height > 0)`), "the bar's buttons stay on screen at the maximum")
   await h.wait(600)
+  h.expect(await h.js(`(() => { const p = document.querySelector('.rc .rc-part'), m = document.querySelector('.rc-main'); if (!p || !m) return false
+    const a = p.getBoundingClientRect(), b = m.getBoundingClientRect(); return Math.min(a.bottom, b.bottom, window.innerHeight) - Math.max(a.top, b.top) > 40 })()`), 'and the walkthrough part (the diff) is still on screen')
   await h.shot('1d-runs-max')
   await drag(divider, -(await runsH()) - 40)
   h.expect(await h.until(() => h.js(`!document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 2000), 'dragged all the way up, the runs list closes')

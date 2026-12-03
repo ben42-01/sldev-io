@@ -2952,6 +2952,25 @@ button.ship-pr:hover {
   border-top: 1px solid var(--border);
   overflow: auto;
 }
+/* In a short Review tab the runs list gives way (down to its smallest height), not the review below: its header, some
+   of the diff and its footer stay on screen at the list's largest height. */
+.diff-panel > .ship {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.diff-panel > .ship > * {
+  flex-shrink: 0;
+}
+.diff-panel > .ship > .ship-runs {
+  flex-shrink: 1;
+  min-height: 56px;
+}
+/* header, about 120 px of parts and diff, footer; a fixed floor, since min-height: auto measures the whole diff
+   (a second slower on a big PR, review-pr-big.cjs) */
+.diff-panel > .rc {
+  min-height: 330px;
+}
 .ship-run {
   display: flex;
   align-items: center;

@@ -120,7 +120,8 @@ module.exports = async (h) => {
   // the largest list: the bar and the review below still usable
   await drag(divider, 2000)
   const hMax = await runsH()
-  h.expect(hMax > 500 && hMax <= 520, `dragged far down it stops at the maximum (${hMax})`)
+  h.expect((await saved()) === 520, `dragged far down it keeps the maximum (${await saved()})`)
+  h.expect(hMax >= 56 && hMax <= 520, `and on screen it takes only the room the review can spare (${hMax})`)
   h.expect(await h.js(`[...document.querySelectorAll(${q(`${ship} .ship-row .btn`)})].every(b => { const r = b.getBoundingClientRect(); return r.height > 0 && r.bottom <= window.innerHeight })`), "the bar's buttons are on screen at the maximum")
   await h.wait(600)
   await h.shot('2-max')
@@ -128,6 +129,10 @@ module.exports = async (h) => {
   const footShown = await shown('.rc-foot')
   h.expect(partShown > 40, `the walkthrough part (Looks good, the diff) is still on screen at the maximum (${partShown} px shown)`)
   h.expect(footShown >= 30, `the review's footer is fully on screen at the maximum (${footShown} px shown)`)
+  // a drag up starts from the height on screen, not the stored 520 it can't reach: no stretch where nothing happens
+  await drag(divider, -40)
+  const hUp = await runsH()
+  h.expect(hUp < hMax - 30 && hUp > hMax - 50, `dragging up 40 px from there shortens it at once (${hMax} → ${hUp})`)
 
   // kept across a restart, and the one height every Review tab uses
   await h.js(`window.api.settings.set({ shipRunsHeight: 200 })`)
@@ -150,7 +155,8 @@ module.exports = async (h) => {
   await h.reload()
   await openPr()
   await h.click(`${ship} .ship-checks`)
-  h.expect(await h.until(async () => Math.abs((await runsH()) - 520) < 2, 3000), `a stored height above the maximum opens at 520 (${await runsH()})`)
+  h.expect(await h.until(async () => Math.abs((await runsH()) - hMax) < 2, 3000), `a stored height above the maximum opens at the most there is room for (${await runsH()} / ${hMax})`)
+  h.expect((await shown('.rc .rc-part')) > 40, `and the walkthrough part is still on screen (${await shown('.rc .rc-part')} px)`)
 
   // a closed PR: no divider, no runs list
   fs.writeFileSync(state, 'CLOSED')
