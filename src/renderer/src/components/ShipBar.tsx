@@ -12,7 +12,7 @@ import { useStore } from '../state/store'
 import { showContextMenu } from './ContextMenu'
 import { ago } from './MissionCard'
 import { confirmAction } from './Modal'
-import { Divider, SHIP_RUNS, shipRunsHeight } from './PaneResizer'
+import { shipRunsHeight, ShipRunsResizer } from './PaneResizer'
 import { StatusDot, StatusPill } from './StatusDot'
 import { toast } from './Toast'
 
@@ -364,22 +364,7 @@ export function ShipBar({ mission, wt, visible, stamp, onChanged, onCommit }: Pr
         </ul>
       )}
       {canRuns && (
-        <Divider
-          axis="y"
-          className="ship-divider"
-          label="Resize the workflow runs"
-          title={open ? 'Drag to resize the runs · drag up to close · double-click to close' : 'Drag down to show the workflow runs'}
-          start={() => (open ? shipRunsHeight(workspace.get().shipRunsHeight) : 0)}
-          onSize={(h, done) => {
-            // dragged up past the smallest useful list: closed; anything else opens it at that height
-            if (h < SHIP_RUNS.min / 2) return setOpen(false)
-            setOpen(true)
-            const v = shipRunsHeight(h)
-            if (done) updateSettings({ shipRunsHeight: v })
-            else workspace.set({ shipRunsHeight: v })
-          }}
-          onReset={() => setOpen((o) => !o)}
-        />
+        <ShipRunsResizer open={open} setOpen={setOpen} />
       )}
     </div>
   )

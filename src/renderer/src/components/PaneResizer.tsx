@@ -22,13 +22,15 @@ interface DividerProps {
   onSize: (size: number, done: boolean) => void
   onReset: () => void
   className?: string
+  /** the divider's own element, for sizes measured from the page */
+  elRef?: React.Ref<HTMLDivElement>
 }
 
 /**
  * A divider to drag: pointer drag, double-click to reset, arrow keys when focused. Like the sidebars' handle,
  * any way a drag ends (pointerup, cancel, lost capture, window blur) clears the body's resize cursor.
  */
-export function Divider({ axis, label, title, start, onSize, onReset, className = '' }: DividerProps): React.JSX.Element {
+export function Divider({ axis, label, title, start, onSize, onReset, className = '', elRef }: DividerProps): React.JSX.Element {
   const pos = (e: { clientX: number; clientY: number }): number => (axis === 'x' ? e.clientX : e.clientY)
   /** a double-click resets only when neither click was a drag: two quick drags aren't a double-click */
   const dragged = useRef(false)
@@ -73,6 +75,7 @@ export function Divider({ axis, label, title, start, onSize, onReset, className 
   }
   return (
     <div
+      ref={elRef}
       className={`pane-resizer ${axis === 'x' ? 'x' : 'y'} ${className}`}
       role="separator"
       aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
@@ -101,6 +104,40 @@ export function ReviewListResizer(): React.JSX.Element {
       start={() => reviewListWidth(workspace.get().reviewListWidth)}
       onSize={(w, done) => set(w, done)}
       onReset={() => set(REVIEW_LIST.initial, true)}
+    />
+  )
+}
+
+/**
+ * The line under a Review tab's ship bar (a mission's or a pull request's): drag it down to open the workflow runs
+ * and make them taller, up past the smallest useful list to close them; double-click toggles. One height for every
+ * Review tab (`shipRunsHeight`). The list gives way when the panel is short (app.css, `.diff-panel > .ship`), so the
+ * review below keeps its room; a drag or key step starts from the height it has on screen, never from a stored height
+ * it can't reach, or the first part of a drag up would do nothing.
+ */
+export function ShipRunsResizer({ open, setOpen }: { open: boolean; setOpen: React.Dispatch<React.SetStateAction<boolean>> }): React.JSX.Element {
+  let el: HTMLDivElement | null = null
+  const shown = (): number | undefined => {
+    const list = el?.previousElementSibling
+    return list?.classList.contains('ship-runs') ? list.getBoundingClientRect().height : undefined
+  }
+  return (
+    <Divider
+      elRef={(n) => { el = n }}
+      axis="y"
+      className="ship-divider"
+      label="Resize the workflow runs"
+      title={open ? 'Drag to resize the runs · drag up to close · double-click to close' : 'Drag down to show the workflow runs'}
+      start={() => (open ? Math.round(shown() ?? shipRunsHeight(workspace.get().shipRunsHeight)) : 0)}
+      onSize={(h, done) => {
+        // dragged up past the smallest useful list: closed; anything else opens it at that height
+        if (h < SHIP_RUNS.min / 2) return setOpen(false)
+        setOpen(true)
+        const v = shipRunsHeight(h)
+        if (done) updateSettings({ shipRunsHeight: v })
+        else workspace.set({ shipRunsHeight: v })
+      }}
+      onReset={() => setOpen((o) => !o)}
     />
   )
 }

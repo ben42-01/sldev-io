@@ -40,6 +40,76 @@ module.exports = async (h) => {
   await h.wait(300)
   await h.shot('1-bar')
 
+  // the line under the bar drags up and down, like a mission's: the runs list opens, grows (the diff shrinks), closes
+  const runsH = () => h.js(`document.querySelector('[data-testid="pr-ship"] .ship-runs')?.getBoundingClientRect().height ?? 0`)
+  const diffH = () => h.js(`document.querySelector('.rc')?.getBoundingClientRect().height ?? 0`)
+  const divider = '[data-testid="pr-ship"] .ship-divider'
+  const drag = async (sel, dy) => {
+    const p = await h.js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(b.x + 400), y: Math.round(b.y + b.height / 2) } })()`)
+    h.mouse({ type: 'mouseMove', x: p.x, y: p.y })
+    h.mouse({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 })
+    for (let i = 1; i <= 6; i++) {
+      h.mouse({ type: 'mouseMove', x: p.x, y: p.y + Math.round((dy * i) / 6), button: 'left', modifiers: ['leftButtonDown'] })
+      await h.wait(30)
+    }
+    h.mouse({ type: 'mouseUp', x: p.x, y: p.y + dy, button: 'left', clickCount: 1 })
+    await h.wait(300)
+  }
+  const dblclick = async (sel) => {
+    const p = await h.js(`(() => { const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(b.x + 400), y: Math.round(b.y + b.height / 2) } })()`)
+    h.mouse({ type: 'mouseMove', x: p.x, y: p.y })
+    for (const clickCount of [1, 2]) {
+      h.mouse({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount })
+      h.mouse({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount })
+    }
+    await h.wait(300)
+  }
+  h.expect(await h.js(`(() => { const d = document.querySelector(${JSON.stringify(divider)}); return !!d && d.getAttribute('role') === 'separator' && d.getAttribute('aria-orientation') === 'horizontal' })()`), 'an open PR has a horizontal divider under its bar')
+  h.expect(await h.js(`getComputedStyle(document.querySelector(${JSON.stringify(divider)})).cursor === 'row-resize'`), 'with a row-resize cursor')
+  h.expect(!(await h.js(`!!document.querySelector('[data-testid="pr-ship"] .ship-runs')`)), 'the runs list starts closed')
+  await h.until(() => h.js(`!!document.querySelector('.rc .rc-part')`), 8000)
+  const d0 = await diffH()
+  await drag(divider, 160)
+  const h1 = await runsH()
+  h.expect(h1 > 120, `dragging it down opens the runs list at the dragged height (${h1})`)
+  h.expect(await h.js(`!document.body.classList.contains('resizing-y')`), 'the drag cursor clears when the drag ends')
+  const d1 = await diffH()
+  h.expect(d1 < d0 - 100, `and leaves less room for the diff (${d0} → ${d1})`)
+  const saved = (await h.js(`window.api.settings.get()`)).shipRunsHeight ?? 0
+  h.expect(Math.abs(saved - h1) < 2, `the height is kept in shipRunsHeight (${saved})`)
+  await h.wait(600)
+  await h.shot('1b-runs-open')
+  await drag(divider, 160)
+  const h2 = await runsH()
+  h.expect(h2 > h1 + 120, `dragging further makes it taller (${h1} → ${h2})`)
+  await h.wait(600)
+  await h.shot('1c-runs-taller')
+  await drag(divider, 2000)
+  h.expect((await runsH()) <= 520, `never past the maximum (${await runsH()})`)
+  h.expect(await h.js(`[...document.querySelectorAll('[data-testid="pr-ship"] .ship-row .btn')].every(b => b.getBoundingClientRect().height > 0)`), "the bar's buttons stay on screen at the maximum")
+  await h.wait(600)
+  h.expect(await h.js(`(() => { const p = document.querySelector('.rc .rc-part'), m = document.querySelector('.rc-main'); if (!p || !m) return false
+    const a = p.getBoundingClientRect(), b = m.getBoundingClientRect(); return Math.min(a.bottom, b.bottom, window.innerHeight) - Math.max(a.top, b.top) > 40 })()`), 'and the walkthrough part (the diff) is still on screen')
+  await h.shot('1d-runs-max')
+  await drag(divider, -(await runsH()) - 40)
+  h.expect(await h.until(() => h.js(`!document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 2000), 'dragged all the way up, the runs list closes')
+  await h.wait(600)
+  await h.shot('1e-runs-closed')
+  await drag(divider, 120)
+  h.expect(await h.until(() => h.js(`!!document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 2000), 'dragged down again, it opens')
+  const h3 = await runsH()
+  await h.js(`document.querySelector(${JSON.stringify(divider)}).focus()`)
+  h.key('Down')
+  h.expect(await h.until(async () => (await runsH()) === h3 + 20, 2000), `↓ makes it 20 px taller (${h3} → ${await runsH()})`)
+  h.key('Up', ['shift'])
+  h.expect(await h.until(async () => (await runsH()) === h3 - 40, 2000), `Shift+↑ 60 px shorter (${await runsH()})`)
+  await dblclick(divider)
+  h.expect(await h.until(() => h.js(`!document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 2000), 'double-click closes it')
+  await dblclick(divider)
+  h.expect(await h.until(async () => Math.abs((await runsH()) - (h3 - 40)) < 2, 2000), 'and opens it again at the kept height')
+  await h.click('[data-testid="pr-ship"] .ship-checks')
+  h.expect(await h.until(() => h.js(`!document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 2000), 'the checks chip still closes it')
+
   // a note on the part
   await h.until(() => h.js(`!!document.querySelector('.rc .rc-part')`), 8000)
   await h.click('.rc-actions .btn', 'Send back')
@@ -95,6 +165,7 @@ module.exports = async (h) => {
   const next = () => h.js(`document.querySelector('[data-testid="pr-next"]')?.textContent ?? ''`)
   h.expect(await h.until(async () => (await next()).includes('Nothing else is waiting for you'), 8000), `an empty queue says so (${await next()})`)
   h.expect(await h.js(`!!document.querySelector('[data-testid="pr-next"] .btn.ghost')`), 'and offers to close the tab')
+  h.expect(await h.js(`!document.querySelector('[data-testid="pr-ship"] .ship-divider') && !document.querySelector('[data-testid="pr-ship"] .ship-runs')`), 'a merged PR has no divider and no runs list')
   await h.wait(300)
   await h.shot('4-merged')
 
