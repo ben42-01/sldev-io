@@ -1,5 +1,5 @@
 import type { PtyCreateOptions, PtyInfo } from '@shared/types'
-import { childProcessModule, ptyLaunch, ptySpawn, targetFor, type ChildProcess, type ForkFn, type IPty } from './exec'
+import { patchFork, ptyLaunch, ptySpawn, targetFor, type ChildProcess, type ForkFn, type IPty } from './exec'
 
 export { defaultShell, setShellOverride } from './exec'
 
@@ -20,7 +20,12 @@ export function hideForkedWindows(cp: { fork: ForkFn }): void {
   cp.fork = hidden
 }
 
-if (process.platform === 'win32') hideForkedWindows(childProcessModule)
+if (process.platform === 'win32')
+  patchFork((fork) => {
+    const cp = { fork }
+    hideForkedWindows(cp)
+    return cp.fork
+  })
 
 // Output is coalesced and sent to the sink (a window, or the CLI's screen buffers) in frames instead of per chunk.
 const FLUSH_MS = 8
@@ -56,13 +61,13 @@ export class PtyManager {
   create(owner: PtySink, id: string, opts: PtyCreateOptions): PtyInfo {
     this.kill(id)
     const env = { ...(process.env as Record<string, string>), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'sldev-io', ...opts.env }
-    const { file: shell, args, cwd } = ptyLaunch(targetFor(opts.cwd), opts, env)
-    const proc = ptySpawn(shell, args, {
+    const launch = ptyLaunch(targetFor(opts.cwd), opts, env)
+    const proc = ptySpawn(launch.file, launch.args, {
       name: 'xterm-256color',
       cols: clampInt(opts.cols, 80),
       rows: clampInt(opts.rows, 24),
-      cwd,
-      env
+      cwd: launch.cwd,
+      env: launch.env ?? env
     })
     const s: Session = { proc, owner, buffer: '', timer: null, unacked: 0, paused: false }
     this.sessions.set(id, s)
@@ -85,7 +90,7 @@ export class PtyManager {
       this.sessions.delete(id)
       if (!owner.closed()) owner.exit(id, exitCode)
     })
-    return { pid: proc.pid, shell, cwd }
+    return { pid: proc.pid, shell: launch.file, cwd: launch.cwd }
   }
 
   write(id: string, data: string): void {

@@ -81,6 +81,18 @@ describe('toTarget / toHost', () => {
     expect(() => toTarget(ubuntu, '\\\\server\\share\\x')).toThrow()
     expect(() => toTarget(ubuntu, 'relative\\x')).toThrow()
   })
+
+  it('reads the \\\\?\\UNC\\ long-path form of a distro path', () => {
+    expect(toTarget(ubuntu, '\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\ann')).toBe('/home/ann')
+    expect(toTarget(ubuntu, '\\\\?\\unc\\wsl$\\Ubuntu')).toBe('/')
+    expect(() => toTarget(ubuntu, '\\\\?\\UNC\\server\\share')).toThrow()
+  })
+
+  it('maps only lowercase drive mounts back to drives, and only absolute distro paths', () => {
+    expect(toHost(ubuntu, '/mnt/C/x')).toBe('\\\\wsl.localhost\\Ubuntu\\mnt\\C\\x')
+    expect(() => toHost(ubuntu, 'rel/x')).toThrow(/absolute/)
+    expect(() => toHost(ubuntu, '')).toThrow(/absolute/)
+  })
 })
 
 describe('wrapArgv', () => {
@@ -96,9 +108,10 @@ describe('wrapArgv', () => {
       args: ['-d', 'Ubuntu', '--cd', '/home/ann/repo', '--exec', 'bash', '-lc', 'exec "$@"', 'sldev', 'git', 'status', '--porcelain'],
       cwd: undefined
     })
+    // no folder: home, never wherever the app itself was started
     expect(wrapArgv(jammy, ['true'], undefined, { wslExe: '/fake/wsl.exe' })).toEqual({
       file: '/fake/wsl.exe',
-      args: ['-d', 'Ubuntu-22.04', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'true'],
+      args: ['-d', 'Ubuntu-22.04', '--cd', '~', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'true'],
       cwd: undefined
     })
   })
@@ -126,7 +139,7 @@ describe('shellArgv', () => {
     expect(shellArgv(ubuntu, 'npm run dev && echo "$PORT"', '\\\\wsl$\\Ubuntu\\srv\\app')).toEqual([
       'wsl.exe', '-d', 'Ubuntu', '--cd', '/srv/app', '--exec', 'bash', '-lc', 'npm run dev && echo "$PORT"'
     ])
-    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--exec', 'bash', '-lc', 'make'])
+    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc', 'make'])
   })
 })
 
@@ -147,11 +160,19 @@ describe('wsl.exe list output', () => {
     const text = 'Ubuntu\r\nUbuntu-22.04\r\n\r\nmy_distro.2\r\n'
     expect(parseDistroList(utf16(text))).toEqual(['Ubuntu', 'Ubuntu-22.04', 'my_distro.2'])
     expect(parseDistroList(utf16(text, false))).toEqual(['Ubuntu', 'Ubuntu-22.04', 'my_distro.2'])
-    // decoded as UTF-8 by someone else: NULs left in the string
-    expect(parseDistroList(utf16(text).toString('latin1').replace(/[^\x00-\x7f]/g, ''))).toEqual(['Ubuntu', 'Ubuntu-22.04', 'my_distro.2'])
+    // decoded as UTF-8, as exec()/execFile do: NULs left in the string and the BOM turned into two U+FFFD
+    expect(parseDistroList(utf16(text).toString('utf8'))).toEqual(['Ubuntu', 'Ubuntu-22.04', 'my_distro.2'])
+    expect(parseDistroList(utf16(text, false).toString('utf8'))).toEqual(['Ubuntu', 'Ubuntu-22.04', 'my_distro.2'])
     expect(parseDistroList('Ubuntu\n')).toEqual(['Ubuntu'])
     expect(parseDistroList(Buffer.from('Debian\r\nUbuntu\r\n'))).toEqual(['Debian', 'Ubuntu'])
     expect(parseDistroList(utf16(''))).toEqual([])
+  })
+
+  it('gives no distros for the "no installed distributions" message -l -q prints instead', () => {
+    const text =
+      "Windows Subsystem for Linux has no installed distributions.\r\nYou can resolve this by installing a distribution with the instructions below:\r\n\r\nUse 'wsl.exe --list --online' to list available distributions\r\nand 'wsl.exe --install <Distro>' to install.\r\n"
+    expect(parseDistroList(utf16(text))).toEqual([])
+    expect(parseDistroList(utf16(text).toString('utf8'))).toEqual([])
   })
 
   it('reads -l -v by shape: default marker, v1 and v2, any header language', () => {

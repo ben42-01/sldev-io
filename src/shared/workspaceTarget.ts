@@ -29,10 +29,11 @@ const DOCKER = "Docker projects aren't supported yet"
  */
 export const EXEC_ARGS = 'exec "$@"'
 
-const UNC = /^[\\/]{2}(wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i
+// `\\?\UNC\` is the long-path form Node gives for long paths and some realpath results
+const UNC = /^(?:[\\/]{2}\?[\\/]UNC[\\/]|[\\/]{2})(wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i
 const DRIVE = /^([A-Za-z]):(?:[\\/](.*))?$/
 
-/** `\\wsl.localhost\Ubuntu\home\ann` (or `\\wsl$\…`, any case, either slash) → its distro and Linux path. */
+/** `\\wsl.localhost\Ubuntu\home\ann` (or `\\wsl$\…`, `\\?\UNC\wsl.localhost\…`, any case, either slash) → its distro and Linux path. */
 export function isWslPath(hostPath: string): { distro: string; path: string } | null {
   const m = UNC.exec(hostPath)
   return m ? { distro: m[2], path: linuxPath(m[3] ?? '') } : null
@@ -59,6 +60,8 @@ export function toTarget(target: WorkspaceTarget, hostPath: string): string {
       }
       const drive = DRIVE.exec(hostPath)
       if (drive) return `/mnt/${drive[1].toLowerCase()}${drive[2] ? linuxPath(drive[2]) : ''}`
+      // Taken as a Linux path already. On Windows a host path like this means the root of the current drive, so
+      // callers must pass absolute host paths (C:\…, \\wsl.localhost\…), never rely on this.
       if (hostPath.startsWith('/')) return hostPath
       throw new Error(`${hostPath} can't be reached from the WSL distro ${target.distro}.`)
     }
@@ -73,8 +76,10 @@ export function toHost(target: WorkspaceTarget, targetPath: string): string {
     case 'docker':
       throw new Error(DOCKER)
     case 'wsl': {
+      if (!targetPath.startsWith('/')) throw new Error(`${targetPath} isn't an absolute path in the WSL distro ${target.distro}.`)
       const parts = targetPath.split('/').filter(Boolean)
-      if (parts[0] === 'mnt' && /^[a-z]$/i.test(parts[1] ?? '')) return `${parts[1].toUpperCase()}:\\${parts.slice(2).join('\\')}`
+      // drives are mounted lowercase; /mnt/C is an ordinary (case-sensitive) folder
+      if (parts[0] === 'mnt' && /^[a-z]$/.test(parts[1] ?? '')) return `${parts[1].toUpperCase()}:\\${parts.slice(2).join('\\')}`
       return `\\\\wsl.localhost\\${target.distro}\\${parts.join('\\')}`
     }
   }
@@ -115,11 +120,15 @@ export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string
 
 const wslExe = (opts: WrapOptions): string => opts.wslExe || 'wsl.exe'
 
+/** Without a folder, `--cd ~`: otherwise wsl.exe translates the app's own working directory, wherever it started. */
 function wslHead(target: { distro: string }, cwd: string | undefined): string[] {
-  return ['-d', target.distro, ...(cwd ? ['--cd', toTarget({ kind: 'wsl', distro: target.distro }, cwd)] : [])]
+  return ['-d', target.distro, '--cd', cwd ? toTarget({ kind: 'wsl', distro: target.distro }, cwd) : '~']
 }
 
-/** wsl.exe writes UTF-16LE (a BOM only sometimes) with NULs and CRLF; a string may still carry the NULs. */
+/**
+ * wsl.exe writes UTF-16LE (a BOM only sometimes) with NULs and CRLF. A string (exec()'s stdout, decoded as UTF-8)
+ * still carries the NULs, and its BOM came out as two U+FFFD, not U+FEFF.
+ */
 function decode(out: Buffer | string): string {
   if (typeof out !== 'string') {
     const bom = out[0] === 0xff && out[1] === 0xfe
@@ -127,7 +136,7 @@ function decode(out: Buffer | string): string {
     for (let i = 1; i < Math.min(out.length, 200); i += 2) if (out[i] === 0) zeros++
     out = bom || (out.length > 1 && zeros * 2 >= Math.min(out.length, 200) / 2) ? out.toString('utf16le') : out.toString('utf8')
   }
-  return out.replace(/^﻿/, '').replace(/\u0000/g, '')
+  return out.replace(/\u0000/g, '').replace(/^(\uFEFF|\uFFFD\uFFFD)/, '')
 }
 
 const lines = (out: Buffer | string): string[] =>
@@ -136,11 +145,14 @@ const lines = (out: Buffer | string): string[] =>
     .map((l) => l.trim())
     .filter(Boolean)
 
-/** `wsl.exe -l -q`: one distro name per line. */
+/**
+ * `wsl.exe -l -q`: one distro name per line. Distro names are letters, digits, `.`, `-` and `_`, so lines with spaces
+ * (the "has no installed distributions" message wsl.exe prints instead) are dropped.
+ */
 export function parseDistroList(out: Buffer | string): string[] {
   return lines(out)
     .map((l) => l.replace(/^\*\s*/, ''))
-    .filter(Boolean)
+    .filter((l) => /^[\w.-]+$/.test(l))
 }
 
 /**

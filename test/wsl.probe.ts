@@ -8,7 +8,7 @@
  *   set WSL_PROBE_DISTRO=Ubuntu-22.04 && npm run wsl:probe     (cmd.exe)
  *   $env:WSL_PROBE_DISTRO='Ubuntu-22.04'; npm run wsl:probe    (PowerShell)
  *
- * The distro needs bash, git and coreutils (printf, od). It prints a Markdown block and writes it to
+ * The distro needs bash, git and coreutils (printf, od). It takes a few minutes; one step waits 7 s on purpose. It prints a Markdown block and writes it to
  * .e2e-out/wsl-probe.md: paste that into docs/remote-workspaces.md under "Probe results".
  *
  * On Linux it runs against the fake (SLDEV_WSL_ON_LINUX=1 SLDEV_WSL_EXE=<abs>/scripts/e2e/fakebin/wsl.exe
@@ -18,8 +18,8 @@ import { execFile, type ExecFileOptions } from 'child_process'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { it } from 'vitest'
-import { parseDistroList } from '../src/shared/workspaceTarget'
-import { exec, ptyLaunch, ptySpawn } from '../src/main/exec'
+import { parseDistroList, toHost } from '../src/shared/workspaceTarget'
+import { exec, execShell, ptyLaunch, ptySpawn } from '../src/main/exec'
 import { run } from '../src/main/git'
 import { NASTY_PROMPTS } from './wslPrompts'
 
@@ -53,6 +53,8 @@ const label = (p: string): string => {
   const shown = p.length > 40 ? `${p.slice(0, 12)}… (${Buffer.byteLength(p)} bytes)` : p
   return '`' + JSON.stringify(shown).slice(1, -1).replace(/`/g, '\\`').replace(/\|/g, '\\|') + '`'
 }
+
+const bashQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 const hex = (s: string): string => Buffer.from(s, 'utf8').toString('hex')
 
@@ -106,6 +108,48 @@ it.runIf(onWindows || fake)('probes wsl.exe', { timeout: 15 * 60_000 }, async ()
   }
   say()
   say(allExec ? '`--exec` kept every prompt byte-exact, also through node-pty.' : '`--exec` changed at least one prompt: W2 needs the prompt-in-a-file fallback (plan, Risks).')
+  say()
+
+  say('**A folder in `--cd`** (`\\\\wsl.localhost\\…` with a space and non-ASCII, mapped by toTarget)')
+  say()
+  const odd = '/tmp/sldev wsl probé'
+  // the fake doesn't chroot: --cd lands under SLDEV_E2E_WSL_ROOT/<distro>, while a path in argv is the host's
+  const inFake = fake ? join(process.env.SLDEV_E2E_WSL_ROOT ?? '', distro, odd) : odd
+  if (fake) mkdirSync(inFake, { recursive: true })
+  else await exec(target, ['mkdir', '-p', odd], undefined)
+  const pwd = await exec(target, ['pwd'], toHost(target, odd))
+  const pwdOk = pwd.code === 0 && pwd.stdout === `${inFake}\n`
+  say(pwdOk ? `\`pwd\` in \`${toHost(target, odd)}\` gave \`${odd}\`: same.` : `**differs**: exit ${pwd.code}, \`${JSON.stringify(pwd.stdout)}\` ${pwd.stderr.trim()}`)
+  say()
+
+  say('**Typed command lines** (execShell: `printf \'%s\\0\' <prompt quoted for bash>` through `bash -lc`, in the folder above)')
+  say()
+  say('| Prompt | execShell |')
+  say('|---|---|')
+  let allShell = true
+  for (const p of NASTY_PROMPTS) {
+    const r = await execShell(target, `printf '%s\\0' ${bashQuote(p)}`, toHost(target, odd))
+    const ok = !r.error && r.stdout === `${p}\0`
+    allShell &&= ok
+    say(`| ${label(p)} | ${ok ? 'same' : `**differs**${r.error ? ` (exit ${r.error.code})` : ''}`} |`)
+  }
+  say()
+  say(allShell ? 'Every typed command line arrived as written.' : 'At least one typed command line changed on the way: check the quoting before W1 runs tasks in WSL.')
+  say()
+
+  say('**A timeout** (exec() with `timeout: 500` kills wsl.exe; does the program in the distro die too?)')
+  say()
+  const marker = '/tmp/sldev-wsl-probe/survived'
+  await exec(target, ['rm', '-f', marker], undefined)
+  const killed = await exec(target, ['sh', '-c', `sleep 5; touch ${marker}`], undefined, { timeout: 500 })
+  await new Promise((r) => setTimeout(r, 7000))
+  const survived = (await exec(target, ['test', '-e', marker], undefined)).code === 0
+  say(
+    `wsl.exe was ${killed.killed ? 'killed' : `**not killed** (exit ${killed.code})`}; ` +
+      (survived
+        ? '**the program in the distro kept running** (the marker appeared): W1 needs to kill it inside the distro (a git left running keeps index.lock).'
+        : 'the program in the distro stopped with it (no marker after 7 s).')
+  )
   say()
 
   say('**Login-shell PATH** (`bash -lc`, what sldev runs, against `bash -lic`, which also reads .bashrc)')

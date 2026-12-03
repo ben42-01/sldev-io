@@ -49,6 +49,26 @@ function hostCommand(target: WorkspaceTarget, argv: string[], cwd: string | unde
   return target.kind === 'local' ? wrapArgv(target, argv, cwd) : wrapArgv(target, argv, cwd, wslOptions())
 }
 
+/** Host variables that must not replace the distro's own (WSL builds its PATH itself), or that only mean something on Windows. */
+const HOST_ONLY = new Set(['PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'WSLENV'])
+
+/**
+ * The env for a process started through wsl.exe. wsl.exe passes only the variables WSLENV names into the distro, so
+ * every variable the caller set on top of the app's own environment (GIT_TERMINAL_PROMPT, CI, a mission's hook
+ * port…) is added to WSLENV with `/u` (Windows → Linux only), next to whatever WSLENV already lists. Values go
+ * across as they are: translating host paths in them (`/p`) is for whoever sets them. Undefined stays undefined.
+ */
+export function wslEnv<T extends NodeJS.ProcessEnv>(env: T | undefined): T | undefined {
+  if (!env) return env
+  const listed = (env.WSLENV ?? process.env.WSLENV ?? '').split(':').filter(Boolean)
+  const names = new Set(listed.map((e) => e.split('/')[0].toUpperCase()))
+  const added = Object.keys(env).filter((k) => env[k] !== undefined && env[k] !== process.env[k] && !HOST_ONLY.has(k.toUpperCase()) && !names.has(k.toUpperCase()))
+  if (!added.length) return env
+  return { ...env, WSLENV: [...listed, ...added.map((k) => `${k}/u`)].join(':') }
+}
+
+const targetEnv = <T extends NodeJS.ProcessEnv>(target: WorkspaceTarget, env: T | undefined): T | undefined => (target.kind === 'local' ? env : wslEnv(env))
+
 /** Drops undefined options, so Node's own defaults apply exactly as when a caller left them out. */
 function defined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
@@ -86,7 +106,7 @@ export function exec(target: WorkspaceTarget, argv: string[], cwd: string | unde
   return new Promise((resolve) => {
     // windowsHide: from a process without a console (the CLI daemon, the app) every call would otherwise flash a
     // console window of its own on Windows
-    const options = defined({ cwd: cmd.cwd, timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: opts.env })
+    const options = defined({ cwd: cmd.cwd, timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: targetEnv(target, opts.env) })
     childProcess.execFile(cmd.file, cmd.args, options, (err, stdout, stderr) => {
       const e = err as ExecError | null
       resolve({
@@ -104,7 +124,7 @@ export function exec(target: WorkspaceTarget, argv: string[], cwd: string | unde
 /** A program whose output is read as it comes (progress, counting). Throws when the target can't run here. */
 export function spawnProcess(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: Omit<SpawnOptionsWithoutStdio, 'cwd'> = {}): ChildProcessWithoutNullStreams {
   const cmd = hostCommand(target, argv, cwd)
-  return childProcess.spawn(cmd.file, cmd.args, defined({ ...opts, cwd: cmd.cwd }))
+  return childProcess.spawn(cmd.file, cmd.args, defined({ ...opts, cwd: cmd.cwd, env: targetEnv(target, opts.env) }))
 }
 
 export interface ShellOptions {
@@ -123,7 +143,7 @@ export function execShell(target: WorkspaceTarget, command: string, cwd: string,
   }
   return new Promise((resolve) => {
     const done = (error: childProcess.ExecException | null, stdout: string, stderr: string): void => resolve({ error, stdout, stderr })
-    const options = defined({ timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: opts.env })
+    const options = defined({ timeout: opts.timeout, maxBuffer: opts.maxBuffer, windowsHide: true, env: targetEnv(target, opts.env) })
     if (!wsl) childProcess.exec(command, { cwd, ...options }, done)
     else childProcess.execFile(wsl[0], wsl.slice(1), options, done)
   })
@@ -136,7 +156,7 @@ export function execShell(target: WorkspaceTarget, command: string, cwd: string,
 export function spawnShell(target: WorkspaceTarget, command: string, cwd: string, opts: { env?: NodeJS.ProcessEnv; detached?: boolean } = {}): ChildProcessWithoutNullStreams {
   const wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions())
   if (!wsl) return childProcess.spawn(command, defined({ cwd, shell: true, detached: opts.detached, env: opts.env, windowsHide: true }))
-  return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: opts.env, windowsHide: true }))
+  return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: wslEnv(opts.env), windowsHide: true }))
 }
 
 /**
@@ -179,8 +199,14 @@ export function loginShellOutput(shell: string, args: string[], env: NodeJS.Proc
   })
 }
 
-/** child_process as node-pty sees it, for pty.ts's hideForkedWindows patch (it isn't a spawn site). */
-export const childProcessModule = (childProcess as { default?: typeof childProcess }).default ?? childProcess
+/**
+ * Replaces child_process.fork on the module object node-pty reads at call time (pty.ts's hideForkedWindows). Only
+ * the wrap is handed out, never the module, so nothing else can start a process past the guard.
+ */
+export function patchFork(wrap: (fork: ForkFn) => ForkFn): void {
+  const cp = (childProcess as { default?: typeof childProcess }).default ?? childProcess
+  cp.fork = wrap(cp.fork)
+}
 export type ForkFn = typeof childProcess.fork
 export type { ChildProcess }
 
@@ -208,6 +234,8 @@ export interface LaunchSystem {
 
 export interface PtyLaunch extends Launch {
   cwd: string
+  /** set for a WSL target: the env with WSLENV naming what crosses into the distro; spawn with it */
+  env?: Record<string, string>
 }
 
 /**
@@ -227,7 +255,7 @@ export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: 
       // no command: the distro user's own shell, as a login shell
       argv = shellArgv(target, opts.command || 'exec "${SHELL:-bash}" -l', opts.cwd, wslOpts)!
     }
-    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir() }
+    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir(), env: wslEnv(env) }
   }
   const def = defaultShell(platform)
   let file = opts.shell ?? def.shell

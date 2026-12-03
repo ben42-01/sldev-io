@@ -123,14 +123,18 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 for it). Target resolution has one seam: `targetFor(cwd)` asks the resolver set with `setTargetResolver`; in W0 the
 app's resolver returns local for every folder, so W1 changes only the resolver. The CLI never sets one and stays
 local. `SLDEV_WSL_EXE` (absolute path) replaces `wsl.exe`; off Windows the WSL path also needs
-`SLDEV_WSL_ON_LINUX=1`, which only tests set (fake: `scripts/e2e/fakebin/wsl.exe`). Not yet carried into the
-distro: the env additions (`GIT_TERMINAL_PROMPT`, `CI`, …) need `WSLENV` (W2).
+`SLDEV_WSL_ON_LINUX=1`, which only tests set (fake: `scripts/e2e/fakebin/wsl.exe`, which like the real one passes
+only the variables `WSLENV` names). wsl.exe passes only `WSLENV`'s variables into the distro, so exec.ts (`wslEnv`) adds
+every variable a caller set on top of the app's env (`GIT_TERMINAL_PROMPT`, `CI`, a mission's hook port…) to `WSLENV`
+with `/u`; values cross as they are, so translating host paths in them (`/p`, hook settings) is still W2's.
 
 ### W0 probe results
 
 `npm run wsl:probe` on Windows 11 with WSL 2 (see the header of `test/wsl.probe.ts`): `wsl.exe` startup per call
 (median/p90 over 20 calls), the nasty-prompt matrix through `--exec` and `--` (also through node-pty) and the
-login-shell PATH. It writes `.e2e-out/wsl-probe.md`; paste it here.
+login-shell PATH, a `--cd` folder with a space and non-ASCII, typed command lines through `execShell`, and whether a
+timeout that kills `wsl.exe` also stops the program in the distro (a git left running would keep `index.lock`). It
+writes `.e2e-out/wsl-probe.md`; paste it here.
 
 _Not run yet: waiting for a real Windows machine (owner). W0 is done once these numbers are in._
 

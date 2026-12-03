@@ -4,7 +4,8 @@
 //   -d <distro> [--cd <dir>] --exec <prog> args…   runs <prog> with the args as an argv (no shell)
 //   -d <distro> [--cd <dir>] -- <words…>            joins the words and runs `$SHELL -c`, as the real one hands them
 //                                                   to the distro's default shell (why sldev uses --exec)
-// A distro's root is $SLDEV_E2E_WSL_ROOT/<distro>; `--cd /x/y` runs in <root>/x/y and HOME is <root>/root. No chroot.
+// A distro's root is $SLDEV_E2E_WSL_ROOT/<distro>; `--cd /x/y` runs in <root>/x/y (`--cd ~` in HOME), HOME is
+// <root>/root. No chroot. Like the real one, only the variables WSLENV names cross, plus a base set the distro has anyway.
 'use strict'
 const { spawn } = require('child_process')
 const fs = require('fs')
@@ -57,13 +58,16 @@ if (!rootDir) {
 const root = path.join(rootDir, distro)
 const home = path.join(root, 'root')
 fs.mkdirSync(home, { recursive: true })
-const cwd = cd ? path.join(root, cd.startsWith('/') ? cd : `/root/${cd}`) : process.cwd()
+const cwd = !cd ? process.cwd() : cd === '~' ? home : path.join(root, cd.startsWith('/') ? cd : `/root/${cd}`)
 const rest = args.slice(i)
 if (!mode || !rest.length) {
   process.stderr.write('fake wsl.exe: give --exec <prog> or -- <command>\n')
   process.exit(2)
 }
-const env = { ...process.env, HOME: home, WSL_DISTRO_NAME: distro }
+const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
+for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
+const env = { HOME: home, WSL_DISTRO_NAME: distro }
+for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
 const [file, ...argv] = mode === 'exec' ? rest : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
 const child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig))
@@ -71,4 +75,4 @@ child.on('error', (e) => {
   process.stderr.write(`fake wsl.exe: ${e.message}\n`)
   process.exit(1)
 })
-child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 : 1)))
+child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 + (require('os').constants.signals[signal] || 0) : 1)))

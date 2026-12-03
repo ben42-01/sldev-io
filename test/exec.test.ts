@@ -4,8 +4,8 @@ import { homedir, tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { PtyCreateOptions } from '../src/shared/types'
-import { isWslPath, type WorkspaceTarget } from '../src/shared/workspaceTarget'
-import { defaultShell, exec, ptyLaunch, ptySpawn, setTargetResolver, spawnProcess, spawnShell, execShell, targetFor, type LaunchSystem } from '../src/main/exec'
+import { isWslPath, parseDistroList, type WorkspaceTarget } from '../src/shared/workspaceTarget'
+import { defaultShell, exec, ptyLaunch, wslEnv, ptySpawn, setTargetResolver, spawnProcess, spawnShell, execShell, targetFor, type LaunchSystem } from '../src/main/exec'
 import { resolveLaunch, windowsShellLaunch, type LaunchFs } from '../src/main/launch'
 import { run } from '../src/main/git'
 import { NASTY_PROMPTS } from './wslPrompts'
@@ -117,6 +117,12 @@ describe('local parity: run()', () => {
     }
     expect(await run('sldev-no-such-program', [], dir)).toEqual({ code: 1, stdout: '', stderr: 'spawn sldev-no-such-program ENOENT' })
     expect((await run('sleep', ['5'], dir, 300)).stderr).toBe('sleep 5 timed out after 0 s')
+  })
+
+  it.skipIf(process.platform === 'win32')("resolves (no longer rejects) when the program can't be started at all", async () => {
+    // before exec.ts, execFile's own throw (an argument with a NUL) rejected run(); now it is an ordinary failure
+    await expect(legacyRun('git', ['a\0b'], dir)).rejects.toThrow(/null bytes/)
+    expect(await run('git', ['a\0b'], dir)).toEqual({ code: 1, stdout: '', stderr: expect.stringMatching(/null bytes/) })
   })
 
   it.skipIf(process.platform === 'win32')('tells a timeout and too much output apart from an exit code', async () => {
@@ -260,10 +266,43 @@ describe.skipIf(process.platform === 'win32')('WSL through the fake wsl.exe', ()
     expect(viaExec.stdout).toBe('$HOME\0')
   })
 
-  it('lists the fake distros in UTF-16LE', async () => {
+  it('lists the fake distros in UTF-16LE, and exec()\'s UTF-8 string of that still parses', async () => {
     on()
     const out = execFileSync(FAKE_WSL, ['-l', '-v'])
     expect([out[0], out[1]]).toEqual([0xff, 0xfe])
+    const r = await exec(local, [FAKE_WSL, '-l', '-q'], undefined)
+    expect(parseDistroList(r.stdout)).toEqual(['Ubuntu', 'Ubuntu-22.04', 'Legacy'])
+  })
+
+  it('passes only the variables WSLENV names into the distro, and names what the caller added', async () => {
+    on()
+    set('QA_HOST_ONLY', 'host')
+    const show = ['sh', '-c', 'printf "%s|%s|%s|%s" "$QA_HOST_ONLY" "$QA_ADDED" "$GIT_TERMINAL_PROMPT" "$WSL_DISTRO_NAME"']
+    // the fake, like wsl.exe, drops what WSLENV doesn't list
+    expect((await exec(ubuntu, show, repoHost)).stdout).toBe('|||Ubuntu')
+    expect((await exec(ubuntu, show, repoHost, { env: { ...process.env, QA_ADDED: 'a b' } })).stdout).toBe('|a b||Ubuntu')
+    setTargetResolver(() => ubuntu)
+    expect((await run('sh', show.slice(1), repoHost)).stdout).toBe('||0|Ubuntu')
+    const child = spawnShell(ubuntu, 'printf %s "$QA_ADDED"', repoHost, { env: { ...process.env, QA_ADDED: 'x' } })
+    let out = ''
+    child.stdout.on('data', (c: Buffer) => (out += c))
+    await new Promise((resolve) => child.on('close', resolve))
+    expect(out).toBe('x')
+    expect((await execShell(ubuntu, 'printf %s "$QA_ADDED"', repoHost, { env: { ...process.env, QA_ADDED: 'y' } })).stdout).toBe('y')
+  })
+
+  it('builds WSLENV from the additions only, keeping what it already lists', () => {
+    on()
+    set('WSLENV', 'USERPROFILE/p')
+    set('QA_SAME', 'same')
+    expect(wslEnv(undefined)).toBeUndefined()
+    const plain = { ...process.env }
+    expect(wslEnv(plain)).toBe(plain)
+    const env = wslEnv({ ...process.env, QA_SAME: 'same', CI: '1', PATH: '/elsewhere', HOME: '/h', MISSION: 'm1' })!
+    expect(env.WSLENV).toBe('USERPROFILE/p:CI/u:MISSION/u')
+    expect(wslEnv({ ...process.env, WSLENV: 'CI/u', CI: '1' })!.WSLENV).toBe('CI/u')
+    const l = ptyLaunch(ubuntu, { cols: 80, rows: 24, command: ['true'] }, { ...(process.env as Record<string, string>), SLDEV_MISSION_ID: 'm1' }, {})
+    expect(l.env?.WSLENV).toBe('USERPROFILE/p:SLDEV_MISSION_ID/u')
   })
 
   it('refuses a WSL target on Linux without SLDEV_WSL_ON_LINUX, before running anything', async () => {
