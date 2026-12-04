@@ -36,6 +36,9 @@ src/main/       Electron main process (Node): everything privileged
   exec.ts         the only module that starts processes (child_process, node-pty): exec/spawnProcess (argv), execShell/
                   spawnShell (typed command lines), spawnDetached (editors), ptyLaunch/ptySpawn, the login-shell probe; each
                   call names its WorkspaceTarget, `targetFor(cwd)` resolves one (local unless index.ts's resolver says otherwise)
+  wsl.ts          WSL distros for main (no electron): `wsl.exe -l -v` versions read once, each distro's PATH from `bash -lic`
+                  (handed to spawns by exec.ts as SLDEV_WSL_PATH), its $HOME, and `project:target` (the Explorer hint); the
+                  resolver (`pathResolver`) runs a WSL 2 distro's folder there, everything else locally
   ssh.ts          ssh2 shells, SFTP, port forwards, host-key TOFU (known_hosts.json)
   vault.ts        credentials encrypted with safeStorage async APIs; secrets never reach the renderer (also named
                   secrets: setSecret/getSecret, the phone channel's bot token and URLs)

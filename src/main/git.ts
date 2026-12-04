@@ -1,15 +1,28 @@
 import { existsSync, mkdirSync, promises as fsp } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
-import { BRANCH_LIST_FORMAT, parseBranchList, parseRemoteBranches, parseStatus, parseWorktrees } from '@shared/git'
+import {
+  BRANCH_LIST_FORMAT,
+  hostBranches,
+  hostWorktrees,
+  parseBranchList,
+  parseRemoteBranches,
+  parseSections,
+  parseStatus,
+  parseWorktrees,
+  SNAPSHOT_SCRIPT,
+  snapshotFromSections,
+  WORKTREE_STATUS_SCRIPT,
+  worktreeStatusArgs,
+  worktreeStatusesFromSections
+} from '@shared/git'
 import { COMMIT_LOG_FORMAT, parseCommitLog, sinceArg } from '@shared/gitStats'
 import { GRAPH_LOG_FORMAT, githubWebUrl, parseGraphLog, type GraphLog } from '@shared/gitGraph'
 import { parseGrep, type Use } from '@shared/review'
 import type { BaseMoved } from '@shared/ship'
 import { cloneError, folderNameProblem } from '@shared/newProject'
 import { checkPrNumber, planPrWorktree, prFolder, prRef, progressPercent, type PrProgress, type PrWorktree } from '@shared/prs'
-import type { ActivityCommit, DiffStat, GitBranchList, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
-import { toTarget } from '@shared/workspaceTarget'
+import type { ActivityCommit, DiffStat, GitBranchList, GitSnapshot, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
 import * as proc from './exec'
 
 interface ExecResult {
@@ -38,6 +51,23 @@ export async function run(cmd: string, args: string[], cwd: string, timeout = 30
 const CHECKOUT_MS = 30 * 60 * 1000
 
 const git = (args: string[], cwd: string, timeout?: number): Promise<ExecResult> => run('git', args, cwd, timeout)
+
+/**
+ * Paths cross into git and back here, and nowhere else: a path argument goes as the target of `cwd` sees it, a path
+ * git printed comes back as the host's. Both are identity for a local project, so the rest of this module and every
+ * caller keep working with host paths, in the form `cwd` has: a project opened as `\\wsl$\…` gets `\\wsl$\…` back,
+ * never a second spelling of its own folder.
+ */
+const toGit = (cwd: string, p: string): string => proc.targetPath(proc.targetFor(cwd), p)
+const fromGit = (cwd: string, p: string): string => (p ? proc.hostPath(proc.targetFor(cwd), p, cwd) : p)
+
+/** The working tree's top folder, as a host path. */
+async function toplevel(cwd: string): Promise<string> {
+  return fromGit(cwd, (await ok(['rev-parse', '--show-toplevel'], cwd)).trim())
+}
+
+/** /dev/null as the git that runs for `cwd` names it */
+const nullFile = (cwd: string): string => (proc.targetFor(cwd).kind === 'local' && process.platform === 'win32' ? 'NUL' : '/dev/null')
 
 /**
  * git with `--progress` output read as it comes: `onProgress` gets each new percentage (git writes them to stderr
@@ -130,7 +160,9 @@ export async function switchBranch(cwd: string, branch: string): Promise<void> {
 /** Local and remote-tracking branches with their last commit, most recent first. */
 export async function branchList(cwd: string): Promise<GitBranchList> {
   const root = (await git(['rev-parse', '--show-toplevel'], cwd)).stdout.trim()
-  return parseBranchList(await ok(['for-each-ref', '--sort=-committerdate', `--format=${BRANCH_LIST_FORMAT}`, 'refs/heads', 'refs/remotes'], cwd), root || cwd)
+  // compared with the worktree paths git prints, so both as git prints them; turned into host paths after
+  const list = parseBranchList(await ok(['for-each-ref', '--sort=-committerdate', `--format=${BRANCH_LIST_FORMAT}`, 'refs/heads', 'refs/remotes'], cwd), root || toGit(cwd, cwd))
+  return hostBranches(list, (p) => fromGit(cwd, p))
 }
 
 /** Branch, upstream, ahead/behind and counts of staged, unstaged, untracked and conflicted files. */
@@ -192,7 +224,60 @@ const branchExists = async (repo: string, branch: string): Promise<boolean> => (
 export async function listWorktrees(cwd: string): Promise<GitWorktree[]> {
   // -z (git 2.36+) keeps paths with newlines whole; older git gets the line form
   const z = await git(['worktree', 'list', '--porcelain', '-z'], cwd)
-  return parseWorktrees(z.code === 0 ? z.stdout : await ok(['worktree', 'list', '--porcelain'], cwd))
+  return hostWorktrees(parseWorktrees(z.code === 0 ? z.stdout : await ok(['worktree', 'list', '--porcelain'], cwd)), (p) => fromGit(cwd, p))
+}
+
+/**
+ * Everything the Git view shows for `root` in one call: whether it's a repository, its status, branches and
+ * worktrees. Locally these are the usual commands (status and branches in parallel); in WSL one script in the
+ * distro prints them all, so a refresh costs one wsl.exe start, not five.
+ */
+export async function snapshot(root: string): Promise<GitSnapshot> {
+  if (proc.targetFor(root).kind === 'local') {
+    if (!(await isRepo(root))) return { repo: false, status: null, branches: null, worktrees: null, worktreesError: '' }
+    const [st, branches] = await Promise.all([status(root), branchList(root).catch(() => null)])
+    try {
+      return { repo: true, status: st, branches, worktrees: await listWorktrees(root), worktreesError: '' }
+    } catch (e) {
+      return { repo: true, status: st, branches, worktrees: null, worktreesError: (e as Error).message }
+    }
+  }
+  const r = await run('bash', ['-c', SNAPSHOT_SCRIPT, 'sldev', BRANCH_LIST_FORMAT], root)
+  const sections = parseSections(r.stdout)
+  if (!sections.repo) throw new Error(r.stderr.trim() || 'git produced no output')
+  return snapshotFromSections(sections, (p) => fromGit(root, p))
+}
+
+/**
+ * The status of every worktree, by path (what removing one would lose). Locally one worktreeStatus each, in
+ * parallel; in WSL one script in the distro for all of them. A worktree whose status couldn't be read is left out.
+ */
+export async function worktreeStatuses(infos: WorktreeInfo[]): Promise<Record<string, WorktreeStatus>> {
+  const out: Record<string, WorktreeStatus> = {}
+  const remote = new Map<string, WorktreeInfo[]>()
+  const local: WorktreeInfo[] = []
+  for (const w of infos) {
+    const t = proc.targetFor(w.repo)
+    if (t.kind === 'wsl') remote.set(t.distro.toLowerCase(), [...(remote.get(t.distro.toLowerCase()) ?? []), w])
+    else local.push(w)
+  }
+  await Promise.all([
+    ...local.map(async (w) => {
+      const st = await worktreeStatus(w).catch(() => null)
+      if (st) out[w.path] = st
+    }),
+    ...[...remote.values()].map(async (group) => {
+      // a base or branch starting with a dash would be an option to rev-list: such a worktree gets no status
+      group = group.filter((w) => !w.base.startsWith('-') && !w.branch.startsWith('-'))
+      // one stale worktree's repo that's gone would fail the whole distro's call before the script starts
+      const cwd = group.find((w) => existsSync(w.repo))?.repo
+      if (!cwd) return
+      const args = worktreeStatusArgs(group, (p) => toGit(cwd, p))
+      const r = await run('bash', ['-c', WORKTREE_STATUS_SCRIPT, 'sldev', ...args], cwd, 120000)
+      Object.assign(out, worktreeStatusesFromSections(parseSections(r.stdout), group))
+    })
+  ])
+  return out
 }
 
 /** Remote-tracking branches ("origin/main"), most recent commit first. */
@@ -259,7 +344,7 @@ export interface AddWorktreeOptions {
  * The folder is the name with its slashes turned into dashes. `base` '' is the current branch.
  */
 export async function addWorktree(root: string, name: string, base: string, opts: AddWorktreeOptions = {}): Promise<WorktreeInfo> {
-  const top = (await ok(['rev-parse', '--show-toplevel'], root)).trim()
+  const top = await toplevel(root)
   if (base.trim().startsWith('-')) throw new Error(`Not a valid base: "${base}"`)
   // record a name or commit as the base, never "HEAD", which moves on
   const start = base.trim() || (await currentRef(top))
@@ -277,8 +362,8 @@ export async function addWorktree(root: string, name: string, base: string, opts
     path = join(dir, `${folder}-${i}`)
     if (!byHand) branch = `${wanted}-${i}`
   }
-  if (opts.existing) await ok(['worktree', 'add', path, branch], top, CHECKOUT_MS)
-  else await ok(['worktree', 'add', '-b', branch, path, start], top, CHECKOUT_MS)
+  if (opts.existing) await ok(['worktree', 'add', toGit(top, path), branch], top, CHECKOUT_MS)
+  else await ok(['worktree', 'add', '-b', branch, toGit(top, path), start], top, CHECKOUT_MS)
   return { path, branch, base: start, repo: top }
 }
 
@@ -336,7 +421,7 @@ export async function worktreeStatus(wt: WorktreeInfo): Promise<WorktreeStatus> 
  * untracked files, so work is never thrown away unless the user acknowledged exactly that.
  */
 export async function removeWorktree(wt: WorktreeInfo, opts: { deleteBranch: boolean; discard: boolean }): Promise<void> {
-  if (existsSync(wt.path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), wt.path], wt.repo)
+  if (existsSync(wt.path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), toGit(wt.repo, wt.path)], wt.repo)
   else await git(['worktree', 'prune'], wt.repo)
   if (opts.deleteBranch) await ok(['branch', '-D', wt.branch], wt.repo)
 }
@@ -346,7 +431,7 @@ export async function diff(cwd: string, base: string): Promise<string> {
   const mergeBase = (await git(['merge-base', base, 'HEAD'], cwd)).stdout.trim() || base
   const tracked = await ok(['diff', '--no-color', '--no-ext-diff', mergeBase], cwd)
   const untracked = (await git(['ls-files', '--others', '--exclude-standard'], cwd)).stdout.split('\n').filter(Boolean).slice(0, 100)
-  const nul = process.platform === 'win32' ? 'NUL' : '/dev/null'
+  const nul = nullFile(cwd)
   const parts = await Promise.all(untracked.map((f) => git(['diff', '--no-color', '--no-index', '--', nul, f], cwd).then((r) => r.stdout)))
   return tracked + parts.join('')
 }
@@ -371,7 +456,7 @@ export async function diffStat(cwd: string, base: string): Promise<DiffStat> {
   const mergeBase = (await git(['merge-base', base, 'HEAD'], cwd)).stdout.trim() || base
   const r = await git(['diff', '--shortstat', mergeBase], cwd)
   const untracked = (await git(['ls-files', '--others', '--exclude-standard'], cwd)).stdout.split('\n').filter(Boolean)
-  const nul = process.platform === 'win32' ? 'NUL' : '/dev/null'
+  const nul = nullFile(cwd)
   const added = await Promise.all(
     untracked.slice(0, 100).map((f) => git(['diff', '--numstat', '--no-index', '--', nul, f], cwd).then((x) => Number(x.stdout.split('\t')[0]) || 0))
   )
@@ -499,7 +584,7 @@ export async function baseMoved(cwd: string, base: string): Promise<BaseMoved> {
   if (!base || base.startsWith('-')) throw new Error(`Not a valid base: "${base}"`)
   const remote = (await git(['config', '--get', `branch.${base}.remote`], cwd)).stdout.trim()
   if (remote && remote !== '.') {
-    const key = `${(await git(['rev-parse', '--git-common-dir'], cwd)).stdout.trim()}\0${remote}`
+    const key = `${fromGit(cwd, (await git(['rev-parse', '--git-common-dir'], cwd)).stdout.trim())}\0${remote}`
     if (Date.now() - (lastFetch.get(key) ?? 0) > FETCH_EVERY_MS) {
       lastFetch.set(key, Date.now())
       await git(['fetch', '--quiet', '--prune', remote], cwd, 60000)
@@ -564,7 +649,7 @@ export async function mergeBaseInto(cwd: string, ref: string): Promise<{ merged:
 /** The main checkout of the repository `cwd` belongs to (also from inside one of its worktrees). */
 async function mainCheckout(cwd: string): Promise<string> {
   const main = (await listWorktrees(cwd)).find((w) => w.isMain && !w.bare)
-  return main?.path ?? (await ok(['rev-parse', '--show-toplevel'], cwd)).trim()
+  return main?.path ?? (await toplevel(cwd))
 }
 
 const prWorktreePath = (top: string, n: number): string => join(dirname(top), '.sldev-worktrees', basename(top), prFolder(n))
@@ -600,7 +685,7 @@ function onePerPr<T>(top: string, n: number, f: () => Promise<T>): Promise<T> {
 
 /** Remove a PR review worktree that never finished (`--force` twice also removes a locked one), and its record. */
 async function dropPrWorktree(top: string, path: string): Promise<void> {
-  await git(['worktree', 'remove', '--force', '--force', path], top, CHECKOUT_MS)
+  await git(['worktree', 'remove', '--force', '--force', toGit(top, path)], top, CHECKOUT_MS)
   if (existsSync(path)) await fsp.rm(path, { recursive: true, force: true }).catch(() => undefined)
   await git(['worktree', 'prune'], top)
 }
@@ -635,14 +720,14 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
     mkdirSync(dirname(path), { recursive: true })
     // `worktree add` shows progress only to a terminal: make it empty, then fill it with `checkout --progress`. It stays
     // locked until it is full, so one cut short (the app quit) is recognised above and started again, never reused
-    const add = await git(['worktree', 'add', '--no-checkout', '--lock', '--reason', 'initializing', '--detach', path, sha], top)
+    const add = await git(['worktree', 'add', '--no-checkout', '--lock', '--reason', 'initializing', '--detach', toGit(top, path), sha], top)
     const fill = add.code === 0 ? await gitProgress(['checkout', '--progress', '--force', '--detach', sha], path, CHECKOUT_MS, onProgress, 'checkout') : add
     if (fill.code !== 0) {
       // leave nothing half-made behind: the next try would find it and stumble over the missing files
       await dropPrWorktree(top, path)
       throw new Error(fill.stderr.trim() || 'git worktree add failed')
     }
-    await ok(['worktree', 'unlock', path], top)
+    await ok(['worktree', 'unlock', toGit(top, path)], top)
     return { number: n, path, head: sha, repo: top, action: 'created', listedOther }
   }
   if (plan.do === 'move') {
@@ -675,7 +760,7 @@ export async function removePrWorktree(root: string, n: number, opts: { discard:
   const path = prWorktreePath(top, n)
   return onePerPr(top, n, async () => {
     const listed = (await listWorktrees(top)).some((w) => w.path === path)
-    if (listed && existsSync(path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), path], top)
+    if (listed && existsSync(path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), toGit(top, path)], top)
     else await git(['worktree', 'prune'], top)
     await git(['update-ref', '-d', prRef(n)], top)
   })
@@ -716,7 +801,7 @@ export async function cloneRepo(url: string, dest: string, onOutput: (text: stri
   const code = await new Promise<number | 'aborted'>((resolve) => {
     // `--` so a URL can't be read as an option
     const where = proc.targetFor(dirname(dest))
-    const child = proc.spawnProcess(where, ['git', 'clone', '--progress', '--', url, toTarget(where, dest)], dirname(dest), {
+    const child = proc.spawnProcess(where, ['git', 'clone', '--progress', '--', url, proc.targetPath(where, dest)], dirname(dest), {
       windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })

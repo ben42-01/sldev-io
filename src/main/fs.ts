@@ -49,11 +49,54 @@ export async function walkFiles(root: string, limit = 20000): Promise<string[]> 
   return out
 }
 
-/** Ref-counted, debounced, non-recursive directory watchers (one per expanded folder in the tree). */
-export class DirWatchers {
-  private watchers = new Map<string, { w: FSWatcher; refs: number; timer: NodeJS.Timeout | null }>()
+/** How often a folder `fs.watch` can't see (a WSL distro's, over the 9P share) is read again while it's watched. */
+export const POLL_MS = 2000
 
-  constructor(private owner: () => WebContents | null) {}
+/** Past this many entries a polled folder is signed by names and types alone (each lstat is a 9P round trip). */
+export const STAT_CAP = 500
+
+/**
+ * Names and types of a folder's entries, plus each file's size and mtime while there are at most STAT_CAP: it changes
+ * when something in the folder does. Subfolders aren't stat'ed: their mtime changes with what's inside them, which
+ * their own watcher reports, and the tree only shows them by name.
+ */
+export async function dirSignature(dir: string, cap = STAT_CAP): Promise<string> {
+  const dirents = await fsp.readdir(dir, { withFileTypes: true })
+  const stat = dirents.length <= cap
+  const parts = await Promise.all(
+    dirents.map(async (d) => {
+      const type = d.isDirectory() ? 'd' : d.isSymbolicLink() ? 'l' : 'f'
+      if (!stat || type === 'd') return `${d.name}\0${type}`
+      const s = await fsp.lstat(join(dir, d.name)).catch(() => null)
+      return `${d.name}\0${type}\0${s ? `${s.size}:${s.mtimeMs}` : '?'}`
+    })
+  )
+  return parts.sort().join('\n')
+}
+
+interface Watched {
+  refs: number
+  timer: NodeJS.Timeout | null
+  close: () => void
+}
+
+/**
+ * Ref-counted, debounced, non-recursive directory watchers (one per expanded folder in the tree). `polled(dir)` says
+ * which folders `fs.watch` can't see (a WSL project's): those are read every POLL_MS instead, and a change sends the
+ * same `fs:changed`.
+ */
+export class DirWatchers {
+  private watchers = new Map<string, Watched>()
+
+  constructor(
+    private owner: () => WebContents | null,
+    private polled: (dir: string) => boolean = () => false
+  ) {}
+
+  private changed(dir: string): void {
+    const wc = this.owner()
+    if (wc && !wc.isDestroyed()) wc.send('fs:changed', dir)
+  }
 
   watch(dir: string): void {
     const existing = this.watchers.get(dir)
@@ -61,20 +104,40 @@ export class DirWatchers {
       existing.refs++
       return
     }
+    if (this.polled(dir)) {
+      this.poll(dir)
+      return
+    }
     try {
-      const entry = { w: null as unknown as FSWatcher, refs: 1, timer: null as NodeJS.Timeout | null }
-      entry.w = watch(dir, { persistent: false }, () => {
+      const entry: Watched = { refs: 1, timer: null, close: () => undefined }
+      const w: FSWatcher = watch(dir, { persistent: false }, () => {
         if (entry.timer) clearTimeout(entry.timer)
-        entry.timer = setTimeout(() => {
-          const wc = this.owner()
-          if (wc && !wc.isDestroyed()) wc.send('fs:changed', dir)
-        }, 150)
+        entry.timer = setTimeout(() => this.changed(dir), 150)
       })
-      entry.w.on('error', () => this.unwatch(dir, true))
+      entry.close = () => w.close()
+      w.on('error', () => this.unwatch(dir, true))
       this.watchers.set(dir, entry)
     } catch {
       // unreadable dir or watcher limit reached: tree still works, just without live refresh
     }
+  }
+
+  private poll(dir: string): void {
+    let last: string | null = null
+    let busy = false
+    const read = async (): Promise<void> => {
+      if (busy) return
+      busy = true
+      const sig = await dirSignature(dir).catch(() => '')
+      busy = false
+      if (!this.watchers.has(dir)) return
+      if (last !== null && sig !== last) this.changed(dir)
+      last = sig
+    }
+    const interval = setInterval(() => void read(), POLL_MS)
+    interval.unref?.()
+    this.watchers.set(dir, { refs: 1, timer: null, close: () => clearInterval(interval) })
+    void read()
   }
 
   unwatch(dir: string, force = false): void {
@@ -82,7 +145,7 @@ export class DirWatchers {
     if (!e) return
     if (--e.refs > 0 && !force) return
     if (e.timer) clearTimeout(e.timer)
-    e.w.close()
+    e.close()
     this.watchers.delete(dir)
   }
 

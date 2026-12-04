@@ -5,7 +5,7 @@ import { existsSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute } from 'path'
 import type { PtyCreateOptions } from '@shared/types'
-import { shellArgv, wrapArgv, type HostCommand, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { shellArgv, targetForPath, toHost, toTarget, wrapArgv, WSL_PATH_VAR, type HostCommand, type PathOptions, type WorkspaceTarget, type WrapOptions } from '@shared/workspaceTarget'
 import { resolveLaunch, windowsShellLaunch, type Launch, type LaunchFs } from './launch'
 
 /**
@@ -32,16 +32,65 @@ export function targetFor(cwd: string | undefined): WorkspaceTarget {
   return resolver(cwd)
 }
 
+/** WSL can run here: on Windows, or on Linux/macOS only with the test switch SLDEV_WSL_ON_LINUX=1. */
+export function wslAvailable(): boolean {
+  return process.platform === 'win32' || process.env.SLDEV_WSL_ON_LINUX === '1'
+}
+
+/**
+ * The test host root (SLDEV_E2E_WSL_ROOT) under the Linux switch only: `<root>/<distro>/…` stands for
+ * `\\wsl.localhost\<distro>\…`. On Windows, and without the switch, real UNC handling alone.
+ */
+export function pathOptions(): PathOptions {
+  if (process.platform === 'win32' || process.env.SLDEV_WSL_ON_LINUX !== '1') return {}
+  const root = process.env.SLDEV_E2E_WSL_ROOT
+  return root && isAbsolute(root) ? { testRoot: root } : {}
+}
+
 /**
  * wsl.exe, or the stand-in SLDEV_WSL_EXE names. Off the WSL path entirely outside Windows unless a test also sets
  * SLDEV_WSL_ON_LINUX=1, so a stray variable can't send a Linux user's commands anywhere.
  */
-function wslOptions(): { wslExe: string } {
+function wslOptions(): WrapOptions & { wslExe: string } {
   const exe = process.env.SLDEV_WSL_EXE
   if (process.platform === 'win32') return { wslExe: exe && isAbsolute(exe) ? exe : 'wsl.exe' }
   if (process.env.SLDEV_WSL_ON_LINUX !== '1') throw new Error(`WSL projects need Windows; this is ${process.platform}.`)
   if (!exe || !isAbsolute(exe)) throw new Error('SLDEV_WSL_ON_LINUX needs SLDEV_WSL_EXE: the absolute path of a wsl.exe stand-in.')
-  return { wslExe: exe }
+  return { wslExe: exe, ...pathOptions() }
+}
+
+/** The wsl.exe to run for distro-wide calls (`-l -v`); throws where WSL can't run. */
+export function wslExe(): string {
+  return wslOptions().wslExe
+}
+
+/** A host path as the target sees it (toTarget with the test root). */
+export function targetPath(target: WorkspaceTarget, hostPath: string): string {
+  return toTarget(target, hostPath, pathOptions())
+}
+
+/**
+ * A path the target printed → the host's (toHost with the test root). A relative path is left as it is. `like`: a
+ * host path whose UNC form (`\\wsl$\…`) the result keeps, usually the folder the command ran in.
+ */
+export function hostPath(target: WorkspaceTarget, p: string, like?: string): string {
+  return target.kind === 'local' || !p.startsWith('/') ? p : toHost(target, p, { ...pathOptions(), like })
+}
+
+/**
+ * The resolver the app sets: a folder in a WSL distro runs there (a WSL 1 distro stays local), anything else is
+ * local. Without Windows or the test switch every folder is local, so a stray UNC-looking string never throws.
+ */
+export function pathResolver(versions: () => ReadonlyMap<string, 1 | 2> | undefined): Resolver {
+  return (cwd) => targetForPath(cwd, { wsl: wslAvailable(), versions: versions(), ...pathOptions() })
+}
+
+/** each distro's PATH as its interactive login shell has it (src/main/wsl.ts reads it once); passed to non-interactive spawns */
+const distroPaths = new Map<string, string>()
+
+export function setDistroPath(distro: string, path: string | null): void {
+  if (path) distroPaths.set(distro.toLowerCase(), path)
+  else distroPaths.delete(distro.toLowerCase())
 }
 
 /** The host-side program, arguments and folder for an argv in a target. */
@@ -67,7 +116,12 @@ export function wslEnv<T extends NodeJS.ProcessEnv>(env: T | undefined): T | und
   return { ...env, WSLENV: [...listed, ...added.map((k) => `${k}/u`)].join(':') }
 }
 
-const targetEnv = <T extends NodeJS.ProcessEnv>(target: WorkspaceTarget, env: T | undefined): T | undefined => (target.kind === 'local' ? env : wslEnv(env))
+/** The env for a spawn in `target`: as given locally; in WSL with the distro's PATH (when read) and WSLENV naming what crosses. */
+function targetEnv<T extends NodeJS.ProcessEnv>(target: WorkspaceTarget, env: T | undefined): T | undefined {
+  if (target.kind !== 'wsl') return env
+  const path = distroPaths.get(target.distro.toLowerCase())
+  return wslEnv(path ? ({ ...(env ?? process.env), [WSL_PATH_VAR]: path } as unknown as T) : env)
+}
 
 /** Drops undefined options, so Node's own defaults apply exactly as when a caller left them out. */
 function defined<T extends object>(o: T): T {
@@ -156,7 +210,7 @@ export function execShell(target: WorkspaceTarget, command: string, cwd: string,
 export function spawnShell(target: WorkspaceTarget, command: string, cwd: string, opts: { env?: NodeJS.ProcessEnv; detached?: boolean } = {}): ChildProcessWithoutNullStreams {
   const wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions())
   if (!wsl) return childProcess.spawn(command, defined({ cwd, shell: true, detached: opts.detached, env: opts.env, windowsHide: true }))
-  return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: wslEnv(opts.env), windowsHide: true }))
+  return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: targetEnv(target, opts.env), windowsHide: true }))
 }
 
 /**
@@ -255,7 +309,8 @@ export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: 
       // no command: the distro user's own shell, as a login shell
       argv = shellArgv(target, opts.command || 'exec "${SHELL:-bash}" -l', opts.cwd, wslOpts)!
     }
-    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir(), env: wslEnv(env) }
+    // an interactive shell builds its own PATH from .bashrc; a command gets the distro's PATH read at the start
+    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir(), env: opts.command ? targetEnv(target, env) : wslEnv(env) }
   }
   const def = defaultShell(platform)
   let file = opts.shell ?? def.shell
