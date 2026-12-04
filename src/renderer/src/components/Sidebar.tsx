@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ChevronsDownUp, ExternalLink, FolderOpen, Network, RefreshCw, SquareTerminal } from 'lucide-react'
 import { openTerminal } from '../dock/dockApi'
 import { openDiagrams } from '../dock/DiagramPanel'
@@ -6,6 +6,7 @@ import { openInEditor } from '../lib/actions'
 import { basename, tildify } from '../lib/paths'
 import { pickRootFolder, preferredEditor, setRootFolder, updateSettings, workspace } from '../state/workspace'
 import { useStore } from '../state/store'
+import { targetHint, useProjectTarget } from '../state/project'
 import { FileTree, type FileTreeHandle } from './FileTree'
 import { RuntimesView } from './RuntimesView'
 import { TasksView } from './TasksView'
@@ -106,7 +107,41 @@ function Explorer({ home }: { home: string }): React.JSX.Element {
           </button>
         </div>
       </div>
+      <ProjectHint root={root} />
       <FileTree root={root} handle={tree} open={open} />
+    </div>
+  )
+}
+
+/** One muted line under the project's name when it doesn't run on this computer as is (a WSL distro). */
+function ProjectHint({ root }: { root: string }): React.JSX.Element | null {
+  const state = useProjectTarget(root)
+  // the answer is usually there at once: say it's checking only when it takes a moment (a distro's first start)
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    const t = setTimeout(() => setSlow(true), 400)
+    return () => clearTimeout(t)
+  }, [root])
+  if (state.loading) return slow ? <div className="project-hint" role="status">Checking where this project runs…</div> : null
+  if (state.error) {
+    return (
+      <div className="project-hint" role="status" title={state.error}>
+        Couldn’t tell where this project runs: {state.error}
+      </div>
+    )
+  }
+  const hint = state.target ? targetHint(state.target) : null
+  if (!hint) return null
+  return (
+    <div className="project-hint" role="status" title={hint.title} data-target={state.target?.kind === 'wsl' ? `wsl${state.target.version}` : undefined}>
+      {hint.text}
+      {hint.command && (
+        <>
+          {' '}
+          <code>{hint.command}</code>
+        </>
+      )}
     </div>
   )
 }

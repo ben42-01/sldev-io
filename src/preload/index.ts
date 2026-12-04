@@ -54,7 +54,10 @@ import type {
   WorktreeStatus,
   GitStatus,
   GitWorktree,
-  GitBranchList
+  GitBranchList,
+  GitSnapshot,
+  ProjectTarget,
+  WslDistro
 } from '../shared/types'
 
 import { themeFromArgv, type ResolvedTheme } from '../shared/theme'
@@ -163,6 +166,10 @@ const api = {
     /** git worktree prune: forget worktrees whose folders are gone */
     pruneWorktrees: (cwd: string): Promise<void> => ipcRenderer.invoke('git:pruneWorktrees', cwd),
     worktreeStatus: (wt: WorktreeInfo): Promise<WorktreeStatus> => ipcRenderer.invoke('git:worktreeStatus', wt),
+    /** what the Git view shows (repo?, status, branches, worktrees) in one call: one wsl.exe start in a WSL project */
+    snapshot: (root: string): Promise<GitSnapshot> => ipcRenderer.invoke('git:snapshot', root),
+    /** every worktree's status by path, in one call; one that couldn't be read is left out */
+    worktreeStatuses: (infos: WorktreeInfo[]): Promise<Record<string, WorktreeStatus>> => ipcRenderer.invoke('git:worktreeStatuses', infos),
     /** fetch pull/<n>/head into refs/sldev/pr/<n> and check it out detached in its own worktree (reused, or moved to new commits) */
     prWorktree: (root: string, n: number, headSha?: string, remote?: string): Promise<PrWorktree> => ipcRenderer.invoke('git:prWorktree', root, n, headSha, remote),
     /** how far a prWorktree call got (fetch, then checkout), for the button that waits on it */
@@ -196,6 +203,16 @@ const api = {
     clone: (id: string, url: string, dest: string): Promise<void> => ipcRenderer.invoke('git:clone', id, url, dest),
     cloneCancel: (id: string): Promise<void> => ipcRenderer.invoke('git:cloneCancel', id),
     onCloneOutput: (cb: (id: string, text: string) => void): Unsubscribe => on('git:cloneOutput', cb)
+  },
+  project: {
+    /** where a folder's processes run (local, or a WSL distro and its version), for the hint under the project's name */
+    target: (folder: string): Promise<ProjectTarget> => ipcRenderer.invoke('project:target', folder)
+  },
+  wsl: {
+    /** the WSL 2 distros a project can be cloned into; empty where WSL can't run */
+    distros: (): Promise<WslDistro[]> => ipcRenderer.invoke('wsl:distros'),
+    /** the distro user's home as a host path (\\wsl.localhost\<distro>\home\…) */
+    home: (distro: string): Promise<string> => ipcRenderer.invoke('wsl:home', distro)
   },
   newProject: {
     /** creates the empty folder of a project started from scratch (refused when it exists and isn't empty); returns it */

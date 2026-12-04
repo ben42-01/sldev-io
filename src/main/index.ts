@@ -37,7 +37,8 @@ import type { CreateRepoRequest } from '@shared/newProject'
 import { JsonStore } from './store'
 import { detectRuntimes, detectScripts } from './runtimes'
 import { loadShellEnv } from './shellEnv'
-import { setTargetResolver } from './exec'
+import { pathResolver, setTargetResolver, targetFor } from './exec'
+import * as wsl from './wsl'
 import { checkSetup } from './setup'
 import { containerAction, listContainers } from './docker'
 import { checkForUpdates, installUpdate, startUpdateChecks, updateStatus } from './updater'
@@ -63,7 +64,8 @@ let win: BrowserWindow | null = null
 let blurredAt = 0
 const ptys = new PtyManager()
 const ssh = new SshManager(() => stores.connections.get().connections)
-const watchers = new DirWatchers(() => win?.webContents ?? null)
+// fs.watch sees nothing on a WSL distro's share: those folders are polled
+const watchers = new DirWatchers(() => win?.webContents ?? null, (dir) => targetFor(dir).kind !== 'local')
 let settings: JsonStore<AppSettings>
 let layout: JsonStore<{ layout: unknown }>
 let stores: { [K in keyof StoreFiles]: JsonStore<StoreFiles[K]> }
@@ -265,6 +267,11 @@ function registerIpc(): void {
   ipcMain.handle('git:addWorktree', (_e, root: string, slug: string, base: string, opts?: git.AddWorktreeOptions) => git.addWorktree(root, slug, base, opts))
   ipcMain.handle('git:pruneWorktrees', (_e, cwd: string) => git.pruneWorktrees(cwd))
   ipcMain.handle('git:worktreeStatus', (_e, wt: WorktreeInfo) => git.worktreeStatus(wt))
+  ipcMain.handle('git:snapshot', (_e, root: string) => git.snapshot(String(root)))
+  ipcMain.handle('git:worktreeStatuses', (_e, infos: WorktreeInfo[]) => git.worktreeStatuses(Array.isArray(infos) ? infos : []))
+  ipcMain.handle('wsl:distros', () => wsl.cloneDistros())
+  ipcMain.handle('wsl:home', (_e, distro: string) => wsl.distroHome(String(distro)))
+  ipcMain.handle('project:target', (_e, folder: string) => wsl.projectTarget(String(folder ?? '')))
   ipcMain.handle('git:prWorktree', (e, root: string, n: number, headSha?: string, remote?: string) =>
     git.prWorktree(root, Number(n), headSha ? String(headSha) : undefined, remote ? String(remote) : undefined, (p) => {
       if (!e.sender.isDestroyed()) e.sender.send('git:prProgress', { root, number: Number(n), ...p })
@@ -510,8 +517,8 @@ app.whenReady().then(async () => {
   vault.initVault()
   context.initContext(app.getPath('userData'))
   setShellOverride(settings.get().shell)
-  // which target each folder's processes run in; every folder is local until WSL projects (W1) resolve theirs here
-  setTargetResolver(() => ({ kind: 'local' }))
+  // which target each folder's processes run in, from its path: a WSL 2 distro's folder runs there, the rest locally
+  setTargetResolver(pathResolver(wsl.knownVersions))
   startUpdateChecks((s) => win?.webContents.send('update:changed', s))
   // Lead tools start and watch missions, which the window owns: ask it and wait for the answer
   const leadAsks = new Map<string, (r: { text?: string; error?: string }) => void>()

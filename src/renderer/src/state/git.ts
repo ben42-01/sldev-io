@@ -62,13 +62,15 @@ export async function refreshGit(): Promise<void> {
   if (!root) return
   gitState.set({ loading: true })
   try {
-    const repo = await window.api.git.isRepo(root)
-    const [status, branches] = repo
-      ? await Promise.all([window.api.git.status(root), window.api.git.branchList(root).catch(() => null)])
-      : [null, null]
+    // one call: in a WSL project main reads all of it in one wsl.exe start
+    const snap = await window.api.git.snapshot(root)
     if (workspace.get().rootFolder !== root) return
-    gitState.set({ repo, status, branches, error: '', loading: false })
-    if (repo) await refreshWorktrees(root)
+    gitState.set({ repo: snap.repo, status: snap.status, branches: snap.branches, error: '', loading: false })
+    if (!snap.repo) return
+    if (snap.worktrees) {
+      gitState.set({ worktrees: snap.worktrees, worktreesError: '' })
+      await refreshStatuses(root, snap.worktrees)
+    } else gitState.set({ worktreesError: snap.worktreesError })
   } catch (e) {
     if (workspace.get().rootFolder !== root) return
     gitState.set({ error: errText(e), loading: false })
@@ -174,20 +176,12 @@ export function worktreeInfo(wt: GitWorktree, list: GitWorktree[] = gitState.get
   return { path: wt.path, branch: wt.branch ?? wt.head ?? '', base, repo: main?.path ?? wt.path }
 }
 
-async function refreshWorktrees(root: string): Promise<void> {
-  try {
-    const list = await window.api.git.worktrees(root)
-    if (workspace.get().rootFolder !== root) return
-    gitState.set({ worktrees: list, worktreesError: '' })
-    const entries = await Promise.all(
-      list.filter((w) => !w.prunable && !w.bare).map(async (w) => [w.path, await window.api.git.worktreeStatus(worktreeInfo(w, list)).catch(() => null)] as const)
-    )
-    if (workspace.get().rootFolder !== root) return
-    gitState.set({ wtStatus: Object.fromEntries(entries.filter((e): e is readonly [string, WorktreeStatus] => !!e[1])) })
-  } catch (e) {
-    if (workspace.get().rootFolder !== root) return
-    gitState.set({ worktreesError: errText(e) })
-  }
+/** Every worktree's status in one call (one wsl.exe start for a WSL project, whatever the number of worktrees). */
+async function refreshStatuses(root: string, list: GitWorktree[]): Promise<void> {
+  const infos = list.filter((w) => !w.prunable && !w.bare).map((w) => worktreeInfo(w, list))
+  const wtStatus: Record<string, WorktreeStatus> = infos.length ? await window.api.git.worktreeStatuses(infos).catch(() => ({})) : {}
+  if (workspace.get().rootFolder !== root) return
+  gitState.set({ wtStatus })
 }
 
 /** Forget worktrees whose folders are gone (`git worktree prune`); their branches stay. */

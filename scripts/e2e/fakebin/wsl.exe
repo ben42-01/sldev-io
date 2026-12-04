@@ -6,10 +6,22 @@
 //                                                   to the distro's default shell (why sldev uses --exec)
 // A distro's root is $SLDEV_E2E_WSL_ROOT/<distro>; `--cd /x/y` runs in <root>/x/y (`--cd ~` in HOME), HOME is
 // <root>/root. No chroot. Like the real one, only the variables WSLENV names cross, plus a base set the distro has anyway.
+// Without a chroot, an absolute path in the argv (`git worktree add /home/ann/…`, `git -C /home/ann/shop`) is taken as
+// the distro's when its first folder exists in the distro root (<root>/home, <root>/root…), and mapped under it; paths
+// already under SLDEV_E2E_WSL_ROOT are left alone. FAKE_WSL_LOG=<file> appends one line per call: its argv as JSON.
 'use strict'
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+
+const args = process.argv.slice(2)
+if (process.env.FAKE_WSL_LOG) {
+  try {
+    fs.appendFileSync(process.env.FAKE_WSL_LOG, JSON.stringify(args) + '\n')
+  } catch {
+    // a log that can't be written doesn't change what the call does
+  }
+}
 
 const DISTROS = [
   { name: 'Ubuntu', version: 2, isDefault: true },
@@ -19,7 +31,6 @@ const DISTROS = [
 
 const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
 
-const args = process.argv.slice(2)
 if (args[0] === '-l' || args[0] === '--list') {
   const rest = args.slice(1)
   if (rest.includes('-v') || rest.includes('--verbose')) {
@@ -68,7 +79,12 @@ const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
 for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
 const env = { HOME: home, WSL_DISTRO_NAME: distro }
 for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
-const [file, ...argv] = mode === 'exec' ? rest : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
+const inRoot = (a) => {
+  if (typeof a !== 'string' || !a.startsWith('/') || a.startsWith(rootDir.replace(/\/+$/, '') + '/')) return a
+  const first = a.split('/')[1]
+  return first && fs.existsSync(path.join(root, first)) ? path.join(root, a) : a
+}
+const [file, ...argv] = mode === 'exec' ? rest.map(inRoot) : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
 const child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig))
 child.on('error', (e) => {

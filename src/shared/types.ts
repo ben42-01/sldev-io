@@ -322,6 +322,31 @@ export interface WorktreeStatus {
   unmerged: number
 }
 
+/** One read of the Git view: what refreshGit shows (one call locally, one wsl.exe call in a WSL project). */
+export interface GitSnapshot {
+  /** false: the folder isn't a git repository (the rest is null) */
+  repo: boolean
+  status: GitStatus | null
+  /** null when reading them failed */
+  branches: GitBranchList | null
+  worktrees: GitWorktree[] | null
+  /** listing the worktrees failed */
+  worktreesError: string
+}
+
+/** A WSL distro as `wsl.exe -l -v` lists it. */
+export interface WslDistro {
+  name: string
+  version: 1 | 2
+  isDefault: boolean
+}
+
+/**
+ * Where a project's processes run, for the hint under its name. A WSL 1 distro's folder runs on Windows (`local`
+ * to the resolver) and says how to convert it; `pathNote` says the distro's PATH couldn't be read.
+ */
+export type ProjectTarget = { kind: 'local' } | { kind: 'wsl'; distro: string; version: 1 | 2; pathNote?: string }
+
 /** `git status --porcelain=v2 --branch` of one working tree (parsed in src/shared/git.ts) */
 export interface GitStatus {
   /** short branch name; null when HEAD is detached */

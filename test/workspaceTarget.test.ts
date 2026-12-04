@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXEC_ARGS, isWslPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
+import { EXEC_ARGS, isWslPath, PATH_PRELUDE, targetForPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
 import { NASTY_PROMPTS } from './wslPrompts'
 
 const local: WorkspaceTarget = { kind: 'local' }
@@ -105,7 +105,7 @@ describe('wrapArgv', () => {
   it('runs a WSL argv through wsl.exe --exec, with the folder in --cd', () => {
     expect(wrapArgv(ubuntu, ['git', 'status', '--porcelain'], '\\\\wsl.localhost\\Ubuntu\\home\\ann\\repo')).toEqual({
       file: 'wsl.exe',
-      args: ['-d', 'Ubuntu', '--cd', '/home/ann/repo', '--exec', 'bash', '-lc', 'exec "$@"', 'sldev', 'git', 'status', '--porcelain'],
+      args: ['-d', 'Ubuntu', '--cd', '/home/ann/repo', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'git', 'status', '--porcelain'],
       cwd: undefined
     })
     // no folder: home, never wherever the app itself was started
@@ -137,9 +137,9 @@ describe('shellArgv', () => {
 
   it('hands a typed command line to bash -lc in the distro', () => {
     expect(shellArgv(ubuntu, 'npm run dev && echo "$PORT"', '\\\\wsl$\\Ubuntu\\srv\\app')).toEqual([
-      'wsl.exe', '-d', 'Ubuntu', '--cd', '/srv/app', '--exec', 'bash', '-lc', 'npm run dev && echo "$PORT"'
+      'wsl.exe', '-d', 'Ubuntu', '--cd', '/srv/app', '--exec', 'bash', '-lc', `${PATH_PRELUDE}\nnpm run dev && echo "$PORT"`
     ])
-    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc', 'make'])
+    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc', `${PATH_PRELUDE}\nmake`])
   })
 })
 
@@ -193,5 +193,81 @@ describe('wsl.exe list output', () => {
     ])
     const ja = '  名前            状態            バージョン\r\n* Ubuntu          Running         2\r\n'
     expect(parseDistroVersions(utf16(ja))).toEqual([{ name: 'Ubuntu', version: 2, isDefault: true }])
+  })
+})
+
+describe('test host root (the fake distro on Linux)', () => {
+  const root = '/tmp/wsl-root'
+  const opts = { testRoot: root }
+
+  it('reads <root>/<distro>/<path> as a distro path, only with the option', () => {
+    expect(isWslPath('/tmp/wsl-root/Ubuntu/home/ann/shop', opts)).toEqual({ distro: 'Ubuntu', path: '/home/ann/shop' })
+    expect(isWslPath('/tmp/wsl-root/Ubuntu', opts)).toEqual({ distro: 'Ubuntu', path: '/' })
+    expect(isWslPath('/tmp/wsl-root/Ubuntu/home/ann/shop')).toBeNull()
+    expect(isWslPath('/tmp/wsl-root', opts)).toBeNull()
+    expect(isWslPath('/tmp/wsl-rootX/Ubuntu/x', opts)).toBeNull()
+    expect(isWslPath('/home/ann/shop', opts)).toBeNull()
+    // a trailing slash on the root changes nothing
+    expect(isWslPath('/tmp/wsl-root/Legacy/srv', { testRoot: '/tmp/wsl-root/' })).toEqual({ distro: 'Legacy', path: '/srv' })
+  })
+
+  it('maps both ways, and leaves a path already under the root as it is', () => {
+    expect(toTarget(ubuntu, '/tmp/wsl-root/Ubuntu/home/ann/a b', opts)).toBe('/home/ann/a b')
+    expect(toHost(ubuntu, '/home/ann/.sldev-worktrees/shop/x', opts)).toBe('/tmp/wsl-root/Ubuntu/home/ann/.sldev-worktrees/shop/x')
+    // the fake doesn't chroot, so git in it prints host paths
+    expect(toHost(ubuntu, '/tmp/wsl-root/Ubuntu/home/ann/shop', opts)).toBe('/tmp/wsl-root/Ubuntu/home/ann/shop')
+    expect(toTarget(ubuntu, toHost(ubuntu, '/home/ann/café', opts), opts)).toBe('/home/ann/café')
+    expect(() => toTarget(ubuntu, '/tmp/wsl-root/Legacy/x', opts)).toThrow(/Legacy/)
+  })
+
+  it('keeps real UNC handling byte for byte with or without the option', () => {
+    for (const p of ['\\\\wsl.localhost\\Ubuntu\\home\\ann', '\\\\wsl$\\Ubuntu\\x y', 'C:\\work\\app']) expect(toTarget(ubuntu, p, opts)).toBe(toTarget(ubuntu, p))
+    expect(toHost(ubuntu, '/home/ann')).toBe('\\\\wsl.localhost\\Ubuntu\\home\\ann')
+    expect(toHost(ubuntu, '/mnt/c/x')).toBe('C:\\x')
+    expect(wrapArgv(ubuntu, ['ls'], '/tmp/wsl-root/Ubuntu/home/ann', { ...opts, wslExe: '/f/wsl.exe' }).args.slice(0, 4)).toEqual(['-d', 'Ubuntu', '--cd', '/home/ann'])
+  })
+})
+
+describe('PATH prelude', () => {
+  it('keeps every argv element its own, after the fixed script', () => {
+    const w = wrapArgv(ubuntu, ['claude', '-p', ...NASTY_PROMPTS], '\\\\wsl$\\Ubuntu\\repo')
+    expect(w.args.slice(5, 9)).toEqual(['bash', '-lc', EXEC_ARGS, 'sldev'])
+    expect(w.args.slice(9)).toEqual(['claude', '-p', ...NASTY_PROMPTS])
+    expect(EXEC_ARGS).toBe(`${PATH_PRELUDE}; exec "$@"`)
+    // the PATH comes in through the environment, never quoted into the script
+    expect(PATH_PRELUDE).toBe('[ -n "$SLDEV_WSL_PATH" ] && PATH="$SLDEV_WSL_PATH"')
+  })
+})
+
+describe('targetForPath (the resolver)', () => {
+  const versions = new Map<string, 1 | 2>([
+    ['ubuntu', 2],
+    ['legacy', 1]
+  ])
+  const on = { wsl: true, versions }
+
+  it('runs a WSL 2 folder in its distro and keeps a WSL 1 folder local', () => {
+    expect(targetForPath('\\\\wsl.localhost\\Ubuntu\\home\\ann\\shop', on)).toEqual(ubuntu)
+    expect(targetForPath('\\\\wsl$\\UBUNTU\\x', on)).toEqual({ kind: 'wsl', distro: 'UBUNTU' })
+    expect(targetForPath('\\\\wsl.localhost\\Legacy\\srv', on)).toEqual(local)
+  })
+
+  it('counts an unknown version (not loaded yet, or not listed) as WSL 2, its default', () => {
+    expect(targetForPath('\\\\wsl.localhost\\Debian\\x', on)).toEqual({ kind: 'wsl', distro: 'Debian' })
+    expect(targetForPath('\\\\wsl.localhost\\Legacy\\x', { wsl: true })).toEqual({ kind: 'wsl', distro: 'Legacy' })
+  })
+
+  it('is local for every folder where WSL cannot run, so nothing throws for a Linux user', () => {
+    expect(targetForPath('\\\\wsl.localhost\\Ubuntu\\x', { wsl: false, versions })).toEqual(local)
+    expect(targetForPath('/tmp/wsl-root/Ubuntu/x', { wsl: false, testRoot: '/tmp/wsl-root' })).toEqual(local)
+    expect(targetForPath(undefined, on)).toEqual(local)
+    expect(targetForPath('/home/ann/shop', on)).toEqual(local)
+    expect(targetForPath('C:\\work', on)).toEqual(local)
+  })
+
+  it('reads the test root only when given', () => {
+    expect(targetForPath('/tmp/wsl-root/Ubuntu/home/ann/shop', { ...on, testRoot: '/tmp/wsl-root' })).toEqual(ubuntu)
+    expect(targetForPath('/tmp/wsl-root/Legacy/srv', { ...on, testRoot: '/tmp/wsl-root' })).toEqual(local)
+    expect(targetForPath('/tmp/wsl-root/Ubuntu/home/ann/shop', on)).toEqual(local)
   })
 })

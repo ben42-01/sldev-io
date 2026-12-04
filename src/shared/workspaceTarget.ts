@@ -9,7 +9,15 @@ export type WorkspaceTarget =
   | { kind: 'wsl'; distro: string }
   | { kind: 'docker'; container: string; mounts: { host: string; inside: string }[] }
 
-export interface WrapOptions {
+export interface PathOptions {
+  /**
+   * Tests only (main passes it when SLDEV_WSL_ON_LINUX=1): `<testRoot>/<distro>/<linux path>` is the host form of a
+   * distro path, as `\\wsl.localhost\<distro>\…` is on Windows. Absent, UNC handling is exactly as without it.
+   */
+  testRoot?: string
+}
+
+export interface WrapOptions extends PathOptions {
   /** the wsl.exe to run (tests point it at a fake); main reads it from SLDEV_WSL_EXE */
   wslExe?: string
 }
@@ -23,20 +31,47 @@ export interface HostCommand {
 
 const DOCKER = "Docker projects aren't supported yet"
 
+/** The variable main passes the distro's interactive PATH in (read once with `bash -lic`, see src/main/wsl.ts). */
+export const WSL_PATH_VAR = 'SLDEV_WSL_PATH'
+
+/**
+ * Sets PATH from SLDEV_WSL_PATH when main passed one: nvm puts node on PATH in .bashrc, which `bash -lc` skips. The
+ * value comes in through the environment, never quoted into the script.
+ */
+export const PATH_PRELUDE = `[ -n "$${WSL_PATH_VAR}" ] && PATH="$${WSL_PATH_VAR}"`
+
 /**
  * The script `bash -lc` runs: it execs its own arguments, so the program gets them exactly as given (no shell
- * parses them) and still starts with the login shell's PATH. `sldev` is only $0, the name in error messages.
+ * parses them) and still starts with the login shell's PATH (or the distro's PATH, above). `sldev` is only $0,
+ * the name in error messages.
  */
-export const EXEC_ARGS = 'exec "$@"'
+export const EXEC_ARGS = `${PATH_PRELUDE}; exec "$@"`
 
 // `\\?\UNC\` is the long-path form Node gives for long paths and some realpath results
 const UNC = /^(?:[\\/]{2}\?[\\/]UNC[\\/]|[\\/]{2})(wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i
 const DRIVE = /^([A-Za-z]):(?:[\\/](.*))?$/
 
-/** `\\wsl.localhost\Ubuntu\home\ann` (or `\\wsl$\…`, `\\?\UNC\wsl.localhost\…`, any case, either slash) → its distro and Linux path. */
-export function isWslPath(hostPath: string): { distro: string; path: string } | null {
+/**
+ * `\\wsl.localhost\Ubuntu\home\ann` (or `\\wsl$\…`, `\\?\UNC\wsl.localhost\…`, any case, either slash) → its distro
+ * and Linux path. With a test root, `<root>/Ubuntu/home/ann` too.
+ */
+export function isWslPath(hostPath: string, opts: PathOptions = {}): { distro: string; path: string } | null {
   const m = UNC.exec(hostPath)
-  return m ? { distro: m[2], path: linuxPath(m[3] ?? '') } : null
+  if (m) return { distro: m[2], path: linuxPath(m[3] ?? '') }
+  const under = underRoot(hostPath, opts)
+  if (under === null) return null
+  const [distro, ...rest] = under.split('/').filter(Boolean)
+  return distro && /^[\w.-]+$/.test(distro) ? { distro, path: linuxPath(rest.join('/')) } : null
+}
+
+const trimRoot = (root: string): string => root.replace(/\/+$/, '')
+
+/** what follows the test root in `p` ('' for the root itself), or null when there's no test root or p isn't under it */
+function underRoot(p: string, opts: PathOptions): string | null {
+  if (!opts.testRoot) return null
+  const root = trimRoot(opts.testRoot)
+  if (p === root) return ''
+  return p.startsWith(`${root}/`) ? p.slice(root.length + 1) : null
 }
 
 /** `a\b/c\` → `/a/b/c`; the root stays `/` */
@@ -46,14 +81,14 @@ function linuxPath(rest: string): string {
 }
 
 /** A host path → the same folder or file as the target sees it. Identity for local. */
-export function toTarget(target: WorkspaceTarget, hostPath: string): string {
+export function toTarget(target: WorkspaceTarget, hostPath: string, opts: PathOptions = {}): string {
   switch (target.kind) {
     case 'local':
       return hostPath
     case 'docker':
       throw new Error(DOCKER)
     case 'wsl': {
-      const unc = isWslPath(hostPath)
+      const unc = isWslPath(hostPath, opts)
       if (unc) {
         if (unc.distro.toLowerCase() !== target.distro.toLowerCase()) throw new Error(`${hostPath} is in the WSL distro ${unc.distro}, not ${target.distro}.`)
         return unc.path
@@ -68,8 +103,11 @@ export function toTarget(target: WorkspaceTarget, hostPath: string): string {
   }
 }
 
-/** A path inside the target → where the host finds it. Identity for local. */
-export function toHost(target: WorkspaceTarget, targetPath: string): string {
+/**
+ * A path inside the target → where the host finds it. Identity for local. With a test root, a path already under it
+ * is left as it is: the fake wsl.exe doesn't chroot, so git in it prints host paths.
+ */
+export function toHost(target: WorkspaceTarget, targetPath: string, opts: PathOptions = {}): string {
   switch (target.kind) {
     case 'local':
       return targetPath
@@ -77,7 +115,9 @@ export function toHost(target: WorkspaceTarget, targetPath: string): string {
       throw new Error(DOCKER)
     case 'wsl': {
       if (!targetPath.startsWith('/')) throw new Error(`${targetPath} isn't an absolute path in the WSL distro ${target.distro}.`)
+      if (underRoot(targetPath, opts) !== null) return targetPath
       const parts = targetPath.split('/').filter(Boolean)
+      if (opts.testRoot) return [trimRoot(opts.testRoot), target.distro, ...parts].join('/')
       // drives are mounted lowercase; /mnt/C is an ordinary (case-sensitive) folder
       if (parts[0] === 'mnt' && /^[a-z]$/.test(parts[1] ?? '')) return `${parts[1].toUpperCase()}:\\${parts.slice(2).join('\\')}`
       return `\\\\wsl.localhost\\${target.distro}\\${parts.join('\\')}`
@@ -99,13 +139,14 @@ export function wrapArgv(target: WorkspaceTarget, argv: string[], cwd: string | 
     case 'docker':
       throw new Error(DOCKER)
     case 'wsl':
-      return { file: wslExe(opts), args: [...wslHead(target, cwd), '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', ...argv], cwd: undefined }
+      return { file: wslExe(opts), args: [...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', ...argv], cwd: undefined }
   }
 }
 
 /**
  * A typed command line (runtime, task, setup) for a target: the one place a string is a shell command, as it is
- * for local ones. Null for local: callers keep today's platform shell.
+ * for local ones. Null for local: callers keep today's platform shell. In WSL the PATH prelude goes on a line of
+ * its own before the command, so the command itself is parsed exactly as typed.
  */
 export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string, opts: WrapOptions = {}): string[] | null {
   switch (target.kind) {
@@ -114,15 +155,33 @@ export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string
     case 'docker':
       throw new Error(DOCKER)
     case 'wsl':
-      return [wslExe(opts), ...wslHead(target, cwd), '--exec', 'bash', '-lc', command]
+      return [wslExe(opts), ...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', `${PATH_PRELUDE}\n${command}`]
   }
+}
+
+export interface ResolveOptions extends PathOptions {
+  /** WSL can run here: Windows, or the test switch on Linux. Off, every folder is local. */
+  wsl: boolean
+  /** distro versions from `wsl.exe -l -v` by lowercase name; a distro not in it (not loaded yet) counts as WSL 2 */
+  versions?: ReadonlyMap<string, 1 | 2>
+}
+
+/**
+ * Where a folder's processes run, from its path alone: in its distro for a WSL path, except a WSL 1 distro, which
+ * stays local (Windows git on the UNC path, as before W1). Everything else is local.
+ */
+export function targetForPath(path: string | undefined, opts: ResolveOptions): WorkspaceTarget {
+  if (!path || !opts.wsl) return { kind: 'local' }
+  const w = isWslPath(path, opts)
+  if (!w) return { kind: 'local' }
+  return opts.versions?.get(w.distro.toLowerCase()) === 1 ? { kind: 'local' } : { kind: 'wsl', distro: w.distro }
 }
 
 const wslExe = (opts: WrapOptions): string => opts.wslExe || 'wsl.exe'
 
 /** Without a folder, `--cd ~`: otherwise wsl.exe translates the app's own working directory, wherever it started. */
-function wslHead(target: { distro: string }, cwd: string | undefined): string[] {
-  return ['-d', target.distro, '--cd', cwd ? toTarget({ kind: 'wsl', distro: target.distro }, cwd) : '~']
+function wslHead(target: { distro: string }, cwd: string | undefined, opts: PathOptions): string[] {
+  return ['-d', target.distro, '--cd', cwd ? toTarget({ kind: 'wsl', distro: target.distro }, cwd, opts) : '~']
 }
 
 /**

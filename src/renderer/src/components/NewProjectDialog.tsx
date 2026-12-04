@@ -13,6 +13,7 @@ import {
   type GhRepoList,
   type NewProjectLicense
 } from '@shared/newProject'
+import type { WslDistro } from '@shared/types'
 import { renderKind } from '@shared/missionKinds'
 import { cheapModelOf } from '../lib/agents'
 import { getAgent, useAgents } from '../state/agents'
@@ -42,6 +43,7 @@ export function NewProjectHost(): React.JSX.Element | null {
 }
 
 type ListState = { loading: true } | ({ loading: false } & GhRepoList)
+type DistroState = { loading: true } | { loading: false; list: WslDistro[]; error: string }
 
 const ago = (iso: string): string => {
   const t = Date.parse(iso)
@@ -64,6 +66,32 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
   const [cloning, setCloning] = useState<{ id: string; output: string } | null>(null)
   const [error, setError] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
+  // Clone → Where: this computer, or a WSL 2 distro (its home becomes the parent folder; still editable)
+  const [distros, setDistros] = useState<DistroState>({ loading: true })
+  const [where, setWhere] = useState('')
+  const [home, setHome] = useState<{ loading: boolean; error: string }>({ loading: false, error: '' })
+  const loadDistros = (): void => {
+    setDistros({ loading: true })
+    window.api.wsl.distros().then(
+      (list) => setDistros({ loading: false, list, error: '' }),
+      (e) => setDistros({ loading: false, list: [], error: errText(e) })
+    )
+  }
+  useEffect(loadDistros, [])
+  // only where WSL can be: Windows (main lists nothing elsewhere, except under the test switch)
+  const showWhere = mode === 'clone' && (window.api.platform === 'win32' || (!distros.loading && (distros.list.length > 0 || !!distros.error)))
+  const pickWhere = async (distro: string): Promise<void> => {
+    setWhere(distro)
+    setHome({ loading: !!distro, error: '' })
+    if (!distro) return
+    try {
+      const h = await window.api.wsl.home(distro)
+      setParent(h)
+      setHome({ loading: false, error: '' })
+    } catch (e) {
+      setHome({ loading: false, error: errText(e) })
+    }
+  }
 
   const loadList = (): void => {
     setList({ loading: true })
@@ -361,6 +389,39 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
       </div>
 
         </>
+      )}
+
+      {showWhere && (
+        <label className="field np-where">
+          <span>Where</span>
+          <select value={where} disabled={!!cloning || distros.loading || home.loading} onChange={(e) => void pickWhere(e.target.value)}>
+            <option value="">This computer</option>
+            {distros.loading ? (
+              <option value="" disabled>Looking for WSL distros…</option>
+            ) : (
+              distros.list.map((d) => (
+                <option key={d.name} value={d.name}>
+                  WSL: {d.name}
+                </option>
+              ))
+            )}
+          </select>
+          <span className="field-hint">
+            {distros.loading
+              ? 'Looking for WSL distros…'
+              : distros.error
+                ? <>Couldn’t list the WSL distros: {distros.error} <button type="button" className="btn ghost sm" onClick={loadDistros}>Retry</button></>
+                : home.loading
+                  ? `Reading ${where}’s home folder…`
+                  : home.error
+                    ? `Couldn’t read ${where}’s home folder: ${home.error}. Type the parent folder instead.`
+                    : where
+                      ? `Clones with ${where}’s own git, into the distro. Its git, terminals and scripts run there too.`
+                      : distros.list.length
+                        ? 'Or clone into a WSL 2 distro, where the project’s git and scripts then run.'
+                        : 'No WSL 2 distro is installed, so it clones on this computer.'}
+          </span>
+        </label>
       )}
 
       <div className="field-row">

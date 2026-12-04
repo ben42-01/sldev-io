@@ -111,7 +111,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
-| W1 | **WSL projects.** Detect from the path, store the target, git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Not started |
+| W1 | **WSL projects.** Detect from the path, store the target, git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done on Linux with the fake wsl.exe (`wsl-project` e2e); the real-Windows checks wait for W4 |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Not started |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
@@ -127,6 +127,37 @@ local. `SLDEV_WSL_EXE` (absolute path) replaces `wsl.exe`; off Windows the WSL p
 only the variables `WSLENV` names). wsl.exe passes only `WSLENV`'s variables into the distro, so exec.ts (`wslEnv`) adds
 every variable a caller set on top of the app's env (`GIT_TERMINAL_PROMPT`, `CI`, a mission's hook port…) to `WSLENV`
 with `/u`; values cross as they are, so translating host paths in them (`/p`, hook settings) is still W2's.
+
+### W1: where it landed
+
+- **Resolver.** `setTargetResolver(pathResolver(wsl.knownVersions))` in `src/main/index.ts`: a folder `isWslPath` recognises
+  runs in its distro, except a WSL 1 distro's, which stays local (Windows git on the UNC path, as before). The target
+  comes from the path only, so worktrees and PR worktrees in the distro need nothing more; nothing is stored, and
+  `projectTargets` waits for Docker. The pure part is `targetForPath` in `workspaceTarget.ts`. Without Windows or
+  `SLDEV_WSL_ON_LINUX=1` every folder resolves local, so a stray UNC-looking string never makes `exec` throw.
+- **Test root.** Under the Linux switch only, `<SLDEV_E2E_WSL_ROOT>/<distro>/<linux path>` is the host form of a distro
+  path (`PathOptions.testRoot`, passed in by `exec.ts`'s `pathOptions()`; the shared module reads no env). `toHost` leaves
+  a path already under the root as it is, because the fake doesn't chroot. The fake wsl.exe maps an absolute argv path
+  whose first folder exists in the distro root (`/home/…`, `/root/…`) under it, and logs each call to `FAKE_WSL_LOG`.
+- **Distro caches** (`src/main/wsl.ts`, no electron): `wsl.exe -l -v` is read once on first need (the resolver counts an
+  unknown distro as WSL 2 until then; `project:target` loads it first). The distro's PATH is read once per distro with
+  `bash -lic` between marks (8 s timeout) and handed to every non-interactive wsl spawn as `SLDEV_WSL_PATH` (WSLENV `/u`);
+  the fixed prelude `[ -n "$SLDEV_WSL_PATH" ] && PATH="$SLDEV_WSL_PATH"` in front of `exec "$@"` (and on its own line
+  before a typed command) sets it. Interactive terminals build their own. A failed read leaves `bash -lc`'s PATH and
+  the hint says node may not be found.
+- **Git view.** `git:snapshot` (repo?, status, branches, worktrees) and `git:worktreeStatuses` (all worktrees) are one
+  call each for every project. Locally they run the same commands as before; in WSL each is one `bash -c` script in the
+  distro printing marked sections (`src/shared/git.ts`), with the branch format, paths and branches as positional
+  arguments. A refresh is 2 wsl.exe calls whatever the number of worktrees (checked in `test/gitSnapshot.test.ts` and
+  the e2e). git.ts turns path arguments into the distro's (`toGit`) and paths git prints into host paths (`fromGit`):
+  `--show-toplevel`, `worktree list`, `%(worktreepath)`, `--git-common-dir`.
+- **Explorer.** `DirWatchers` polls a WSL folder every 2 s (names, types, sizes, mtimes) instead of `fs.watch`.
+- **Hint and clone.** `project:target` answers the hint under the project's name ("Runs in WSL · Ubuntu", or the WSL 1
+  convert command). New project → Clone has Where: this computer or a WSL 2 distro (`wsl:distros`), whose `$HOME`
+  (`wsl:home`) becomes the parent folder. Start from scratch in WSL waits for W2.
+- `just --summary` gets 8 s in a distro (3 s locally). gh calls on a WSL project run in the distro (`run()` resolves by
+  `cwd`) and fail with gh's error when it's missing there; making them work is W3. `git diff --no-index` uses `/dev/null`
+  for a distro project on Windows, not `NUL`.
 
 ### W0 probe results
 

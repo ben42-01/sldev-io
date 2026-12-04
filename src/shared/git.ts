@@ -1,7 +1,7 @@
 /**
  * Parsers for git's porcelain output, kept pure so they are unit-tested; src/main/git.ts runs the commands.
  */
-import type { GitBranchList, GitBranchRef, GitStatus, GitWorktree } from './types'
+import type { GitBranchList, GitBranchRef, GitSnapshot, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from './types'
 
 /** `git status --porcelain=v2 --branch` (without -z): branch headers, then one line per changed path. */
 export function parseStatus(out: string): GitStatus {
@@ -160,4 +160,134 @@ export function branchSlice(list: GitBranchRef[], query: string, limit = BRANCH_
   const current = matches.find((b) => b.current)
   if (current && !shown.includes(current)) shown.push(current)
   return { shown, matched: matches.length }
+}
+
+// ── one wsl.exe call per Git view refresh ───────────────────────────
+// In a WSL project every wsl.exe call costs about a second, so the Git view's commands run as one `bash -lc` script
+// in the distro. Each command's output goes between marks; variable data (the branch format, paths, branches) is
+// passed as positional arguments, never spliced into the script.
+
+/** Marks a section's start and end; exported for tests that build script output by hand. */
+export const SECTION = '\u001fSLDEV-SECTION-7c1e'
+
+/**
+ * `sec <name> <command…>`: the command's stdout as it is (NULs included), then its exit code and stderr. fd 3 is
+ * the script's stdout, so the command's own stdout bypasses the `$(…)` that catches its stderr.
+ */
+const SECTION_FN = `exec 3>&1
+sec() { n=$1; shift; printf '${SECTION}<%s>' "$n"; e=$("$@" 2>&1 1>&3); c=$?; printf '${SECTION}</%s %s>%s${SECTION}.' "$n" "$c" "$e"; }`
+
+/** The Git view's snapshot as one script; $1 is BRANCH_LIST_FORMAT. Stops after `repo` when it isn't a repository. */
+export const SNAPSHOT_SCRIPT = `${SECTION_FN}
+sec repo git rev-parse --is-inside-work-tree
+[ "$c" = 0 ] || exit 0
+sec status git status --porcelain=v2 --branch --untracked-files=all
+sec toplevel git rev-parse --show-toplevel
+sec branches git for-each-ref --sort=-committerdate "--format=$1" refs/heads refs/remotes
+sec worktrees git worktree list --porcelain -z
+[ "$c" = 0 ] || sec worktrees-lines git worktree list --porcelain
+true`
+
+/**
+ * Every worktree's status as one script; the arguments come in fours: path, repo, base, branch (paths as the
+ * distro sees them). A folder that's gone gets a `gone<i>` section.
+ */
+export const WORKTREE_STATUS_SCRIPT = `${SECTION_FN}
+i=0
+while [ $# -ge 4 ]; do
+  p=$1; r=$2; b=$3; h=$4; shift 4
+  if [ -d "$p" ]; then
+    sec "status$i" git -C "$p" status --porcelain --untracked-files=all
+    sec "ahead$i" git -C "$r" rev-list --count "$b..$h"
+  else
+    sec "gone$i" true
+  fi
+  i=$((i+1))
+done
+true`
+
+export interface Section {
+  out: string
+  code: number
+  err: string
+}
+
+/** The sections a SNAPSHOT_SCRIPT or WORKTREE_STATUS_SCRIPT printed, by name. A section cut short is left out. */
+export function parseSections(text: string): Record<string, Section> {
+  const found: Record<string, Section> = {}
+  let at = 0
+  for (;;) {
+    const open = text.indexOf(`${SECTION}<`, at)
+    if (open < 0) break
+    const nameEnd = text.indexOf('>', open + SECTION.length + 1)
+    if (nameEnd < 0) break
+    const name = text.slice(open + SECTION.length + 1, nameEnd)
+    const closeMark = `${SECTION}</${name} `
+    const close = text.indexOf(closeMark, nameEnd + 1)
+    if (close < 0) break
+    const codeEnd = text.indexOf('>', close + closeMark.length)
+    const errEnd = codeEnd < 0 ? -1 : text.indexOf(`${SECTION}.`, codeEnd + 1)
+    if (errEnd < 0) break
+    found[name] = { out: text.slice(nameEnd + 1, close), code: Number(text.slice(close + closeMark.length, codeEnd)), err: text.slice(codeEnd + 1, errEnd) }
+    at = errEnd + SECTION.length + 1
+  }
+  return found
+}
+
+/**
+ * The snapshot from SNAPSHOT_SCRIPT's sections, through the same parsers as the local commands. `host` turns a path
+ * git printed into the host's. A failed status throws its message, as the local `git status` does.
+ */
+export function snapshotFromSections(s: Record<string, Section>, host: (p: string) => string): GitSnapshot {
+  const repo = s.repo
+  if (!repo || repo.code !== 0 || repo.out.trim() !== 'true') {
+    if (!repo) throw new Error('git produced no output')
+    return { repo: false, status: null, branches: null, worktrees: null, worktreesError: '' }
+  }
+  if (!s.status || s.status.code !== 0) throw new Error(s.status?.err.trim() || 'git status failed')
+  const status = parseStatus(s.status.out)
+  const top = s.toplevel?.code === 0 ? s.toplevel.out.trim() : ''
+  const branches = s.branches?.code === 0 ? hostBranches(parseBranchList(s.branches.out, top || undefined), host) : null
+  const wt = s.worktrees?.code === 0 ? s.worktrees : s['worktrees-lines']
+  if (!wt || wt.code !== 0) return { repo: true, status, branches, worktrees: null, worktreesError: (wt?.err || s.worktrees?.err || '').trim() || 'git worktree list failed' }
+  return { repo: true, status, branches, worktrees: hostWorktrees(parseWorktrees(wt.out), host), worktreesError: '' }
+}
+
+/** Worktree paths git printed, as host paths. */
+export const hostWorktrees = (list: GitWorktree[], host: (p: string) => string): GitWorktree[] => list.map((w) => ({ ...w, path: host(w.path) }))
+
+/** Branch-list worktree paths git printed, as host paths. */
+export function hostBranches(list: GitBranchList, host: (p: string) => string): GitBranchList {
+  const fix = (b: GitBranchRef): GitBranchRef => (b.worktree ? { ...b, worktree: host(b.worktree) } : b)
+  return { local: list.local.map(fix), remote: list.remote.map(fix) }
+}
+
+/** `git status --porcelain` lines counted: `??` is untracked, anything else a changed tracked file. */
+export function countPorcelain(out: string): { modified: number; untracked: number } {
+  let modified = 0
+  let untracked = 0
+  for (const line of out.split('\n')) {
+    if (line.length < 2) continue
+    if (line.startsWith('??')) untracked++
+    else modified++
+  }
+  return { modified, untracked }
+}
+
+/** The four arguments per worktree WORKTREE_STATUS_SCRIPT takes, paths turned into the distro's by `target`. */
+export function worktreeStatusArgs(infos: WorktreeInfo[], target: (p: string) => string): string[] {
+  return infos.flatMap((w) => [target(w.path), target(w.repo), w.base, w.branch])
+}
+
+/** WORKTREE_STATUS_SCRIPT's sections → each worktree's status, by its (host) path; a worktree with no answer is left out. */
+export function worktreeStatusesFromSections(s: Record<string, Section>, infos: WorktreeInfo[]): Record<string, WorktreeStatus> {
+  const out: Record<string, WorktreeStatus> = {}
+  infos.forEach((w, i) => {
+    if (s[`gone${i}`]) out[w.path] = { exists: false, modified: 0, untracked: 0, unmerged: 0 }
+    else if (s[`status${i}`]) {
+      const ahead = s[`ahead${i}`]
+      out[w.path] = { exists: true, ...countPorcelain(s[`status${i}`].out), unmerged: ahead?.code === 0 ? Number(ahead.out.trim()) || 0 : 0 }
+    }
+  })
+  return out
 }

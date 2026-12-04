@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { isWslPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
-import { defaultShell, exec, execShell, setShellOverride, setTargetResolver, spawnShell } from '../src/main/exec'
+import { EXEC_ARGS, isWslPath, parseDistroList, parseDistroVersions, PATH_PRELUDE, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
+import { defaultShell, exec, execShell, pathResolver, ptyLaunch, setShellOverride, setTargetResolver, spawnShell } from '../src/main/exec'
+import { cloneDistros, distroHome, distroPath, knownVersions, parseMarkedPath, projectTarget, resetWslCaches } from '../src/main/wsl'
 import { run, uses } from '../src/main/git'
 import { runCheck } from '../src/main/evals'
 import { runSetup } from '../src/main/factory'
@@ -82,7 +83,7 @@ describe('wrapArgv edges', () => {
   it("passes argv that looks like wsl.exe's own options through after --exec, untouched", () => {
     const argv = ['git', '--', '--exec', '-d', 'Debian', '--cd', '/etc', '-e', '-l', '-q', '--shutdown']
     const w = wrapArgv(ubuntu, argv, '\\\\wsl$\\Ubuntu\\repo')
-    expect(w.args.slice(0, 9)).toEqual(['-d', 'Ubuntu', '--cd', '/repo', '--exec', 'bash', '-lc', 'exec "$@"', 'sldev'])
+    expect(w.args.slice(0, 9)).toEqual(['-d', 'Ubuntu', '--cd', '/repo', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev'])
     expect(w.args.slice(9)).toEqual(argv)
   })
 
@@ -110,8 +111,8 @@ describe('wrapArgv edges', () => {
     expect(wrapArgv(ubuntu, ['ls'], 'D:\\My Work\\app').args.slice(0, 4)).toEqual(['-d', 'Ubuntu', '--cd', '/mnt/d/My Work/app'])
   })
 
-  it('keeps each nasty prompt one element in shellArgv too (the command is the last element, unchanged)', () => {
-    for (const p of NASTY_PROMPTS.filter(Boolean)) expect(shellArgv(ubuntu, p)!.at(-1)).toBe(p)
+  it('keeps each nasty prompt one element in shellArgv too (the last element: the PATH prelude line, then the command unchanged)', () => {
+    for (const p of NASTY_PROMPTS.filter(Boolean)) expect(shellArgv(ubuntu, p)!.at(-1)).toBe(`${PATH_PRELUDE}\n${p}`)
   })
 })
 
@@ -374,5 +375,122 @@ describe.skipIf(process.platform === 'win32')('WSL edges through the fake wsl.ex
     p.kill()
     await new Promise((r) => p.on('close', r))
     expect(Date.now() - started).toBeLessThan(3000)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('W1: the distro caches (PATH, $HOME, versions) through the fake wsl.exe', () => {
+  let root: string
+  let bin: string
+  const saved: Record<string, string | undefined> = {}
+  const set = (k: string, v: string | undefined): void => {
+    if (!(k in saved)) saved[k] = process.env[k]
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  const fakeHome = (): string => join(root, 'Ubuntu', 'root')
+  // like Ubuntu's: .profile sources .bashrc, which returns early unless interactive, so only `bash -lic` sees nvm's PATH
+  const bashrc = (body: string): void => {
+    mkdirSync(fakeHome(), { recursive: true })
+    writeFileSync(join(fakeHome(), '.profile'), '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n')
+    writeFileSync(join(fakeHome(), '.bashrc'), `case $- in *i*) ;; *) return ;; esac\n${body}\n`)
+  }
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'sldev-wsl-w1-'))
+    bin = join(root, 'nvm-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'sldev-only-on-nvm-path'), '#!/bin/sh\necho "found $1"\n', { mode: 0o755 })
+    mkdirSync(join(root, 'Ubuntu', 'repo'), { recursive: true })
+  })
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+      delete saved[k]
+    }
+    resetWslCaches()
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  const on = (): void => {
+    set('SLDEV_WSL_ON_LINUX', '1')
+    set('SLDEV_WSL_EXE', FAKE_WSL)
+    set('SLDEV_E2E_WSL_ROOT', root)
+  }
+  const repo = '\\\\wsl.localhost\\Ubuntu\\repo'
+
+  it('reads the PATH between its marks whatever the shell prints around it', () => {
+    expect(parseMarkedPath('Welcome to Ubuntu\n__SLDEV_PATH__/a/bin:/usr/bin__SLDEV_PATH__\nbye')).toBe('/a/bin:/usr/bin')
+    expect(parseMarkedPath('__SLDEV_PATH__/x__SLDEV_PATH__ __SLDEV_PATH__/y__SLDEV_PATH__')).toBe('/x')
+    expect(parseMarkedPath('__SLDEV_PATH__/half')).toBeNull()
+    expect(parseMarkedPath('__SLDEV_PATH__not a path__SLDEV_PATH__')).toBeNull()
+    expect(parseMarkedPath('')).toBeNull()
+  })
+
+  it("starts a program found only on the distro's interactive PATH once that PATH is read", async () => {
+    on()
+    bashrc(`echo "motd: have a nice day"\nexport PATH="${bin}:$PATH"`)
+    // bash -lc alone doesn't find it (nvm's case)
+    expect((await exec(ubuntu, ['sldev-only-on-nvm-path', 'x'], repo)).code).toBe(127)
+    const path = await distroPath('Ubuntu')
+    expect(path?.split(':')[0]).toBe(bin)
+    expect(await exec(ubuntu, ['sldev-only-on-nvm-path', 'a "b" $c'], repo)).toMatchObject({ code: 0, stdout: 'found a "b" $c\n' })
+    expect((await execShell(ubuntu, 'sldev-only-on-nvm-path typed', repo)).stdout).toBe('found typed\n')
+    const child = spawnShell(ubuntu, 'sldev-only-on-nvm-path spawned', repo)
+    let out = ''
+    child.stdout.on('data', (c: Buffer) => (out += c))
+    await new Promise((r) => child.on('close', r))
+    expect(out).toBe('found spawned\n')
+    // the prompts stay byte for byte through the prelude
+    const r = await exec(ubuntu, ['printf', '%s\\0', ...NASTY_PROMPTS], repo)
+    expect(r.stdout.split('\0').slice(0, -1)).toEqual(NASTY_PROMPTS)
+    // a typed pty command gets it too; an interactive shell builds its own
+    const env = { ...(process.env as Record<string, string>) }
+    expect(ptyLaunch(ubuntu, { cols: 80, rows: 24, cwd: repo, command: 'npm run dev' }, env).env?.SLDEV_WSL_PATH).toBe(path)
+    expect(ptyLaunch(ubuntu, { cols: 80, rows: 24, cwd: repo }, env).env?.SLDEV_WSL_PATH).toBeUndefined()
+    // read once
+    expect(await distroPath('ubuntu')).toBe(path)
+  })
+
+  it('carries on without it when the read times out, and the project hint says so', async () => {
+    on()
+    bashrc('exec sleep 30')
+    const started = Date.now()
+    expect(await distroPath('Ubuntu', 500)).toBeNull()
+    expect(Date.now() - started).toBeLessThan(5000)
+    expect((await exec(ubuntu, ['sh', '-c', 'echo still runs'], repo)).stdout).toBe('still runs\n')
+    expect(await projectTarget(join(root, 'Ubuntu', 'repo'))).toEqual({ kind: 'wsl', distro: 'Ubuntu', version: 2, pathNote: expect.stringMatching(/node, npm/) })
+  })
+
+  it("reads the distro user's $HOME as a host path", async () => {
+    on()
+    expect(await distroHome('Ubuntu')).toBe(fakeHome())
+    await expect(distroHome('Debian')).rejects.toThrow(/Debian/)
+  })
+
+  it('lists only WSL 2 distros to clone into, and keeps a WSL 1 folder local with its hint', async () => {
+    on()
+    expect((await cloneDistros()).map((d) => d.name)).toEqual(['Ubuntu', 'Ubuntu-22.04'])
+    expect(knownVersions()?.get('legacy')).toBe(1)
+    const legacy = join(root, 'Legacy', 'srv', 'app')
+    expect(await projectTarget(legacy)).toEqual({ kind: 'wsl', distro: 'Legacy', version: 1 })
+    const resolve = pathResolver(knownVersions)
+    expect(resolve(legacy)).toEqual(local)
+    expect(resolve(join(root, 'Ubuntu', 'repo'))).toEqual(ubuntu)
+    expect(await projectTarget('/home/ann/elsewhere')).toEqual({ kind: 'local' })
+  })
+
+  it('has no distros and resolves every folder local off Windows without the switch, and nothing throws', async () => {
+    set('SLDEV_WSL_ON_LINUX', undefined)
+    set('SLDEV_WSL_EXE', FAKE_WSL)
+    set('SLDEV_E2E_WSL_ROOT', root)
+    expect(await cloneDistros()).toEqual([])
+    const resolve = pathResolver(knownVersions)
+    expect(resolve('\\\\wsl.localhost\\Ubuntu\\home\\ann')).toEqual(local)
+    expect(resolve(join(root, 'Ubuntu', 'repo'))).toEqual(local)
+    expect(await projectTarget('\\\\wsl.localhost\\Ubuntu\\home\\ann')).toEqual({ kind: 'local' })
+    setTargetResolver(resolve)
+    expect((await run('git', ['--version'], '\\\\wsl.localhost\\Ubuntu\\home\\ann')).stderr).not.toMatch(/WSL projects need Windows/)
+    setTargetResolver(null)
   })
 })
