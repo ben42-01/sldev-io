@@ -375,7 +375,8 @@ describe.skipIf(process.platform === 'win32')('WSL edges through the fake wsl.ex
     p.kill()
     await new Promise((r) => p.on('close', r))
     expect(Date.now() - started).toBeLessThan(3000)
-  })
+    // node's start-up for the fake wsl.exe takes seconds when the whole suite loads every core; the kill is what's timed
+  }, 20_000)
 })
 
 describe.skipIf(process.platform === 'win32')('W1: the distro caches (PATH, $HOME, versions) through the fake wsl.exe', () => {
