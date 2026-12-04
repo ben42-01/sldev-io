@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// Fake wsl.exe for Linux (tests, and W1's e2e scenarios): it checks how sldev wraps and maps a command, not WSL.
+//   -l -q / -l -v               fixed distros, in UTF-16LE with a BOM like the real one
+//   -d <distro> [--cd <dir>] --exec <prog> args…   runs <prog> with the args as an argv (no shell)
+//   -d <distro> [--cd <dir>] -- <words…>            joins the words and runs `$SHELL -c`, as the real one hands them
+//                                                   to the distro's default shell (why sldev uses --exec)
+// A distro's root is $SLDEV_E2E_WSL_ROOT/<distro>; `--cd /x/y` runs in <root>/x/y (`--cd ~` in HOME), HOME is
+// <root>/root. No chroot. Like the real one, only the variables WSLENV names cross, plus a base set the distro has anyway.
+'use strict'
+const { spawn } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+
+const DISTROS = [
+  { name: 'Ubuntu', version: 2, isDefault: true },
+  { name: 'Ubuntu-22.04', version: 2 },
+  { name: 'Legacy', version: 1 }
+]
+
+const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
+
+const args = process.argv.slice(2)
+if (args[0] === '-l' || args[0] === '--list') {
+  const rest = args.slice(1)
+  if (rest.includes('-v') || rest.includes('--verbose')) {
+    const rows = DISTROS.map((d) => `${d.isDefault ? '*' : ' '} ${d.name.padEnd(16)}Stopped         ${d.version}`)
+    process.stdout.write(utf16(['  NAME            STATE           VERSION', ...rows].join('\r\n') + '\r\n'))
+  } else {
+    process.stdout.write(utf16(DISTROS.map((d) => d.name).join('\r\n') + '\r\n'))
+  }
+  process.exit(0)
+}
+
+let distro = DISTROS.find((d) => d.isDefault).name
+let cd = null
+let mode = null
+let i = 0
+for (; i < args.length && !mode; i++) {
+  const a = args[i]
+  if (a === '-d' || a === '--distribution') distro = args[++i]
+  else if (a === '--cd') cd = args[++i]
+  else if (a === '-e' || a === '--exec') mode = 'exec'
+  else if (a === '--') mode = 'shell'
+  else {
+    process.stderr.write(`fake wsl.exe: unexpected argument ${a}\n`)
+    process.exit(2)
+  }
+}
+if (!DISTROS.some((d) => d.name.toLowerCase() === String(distro).toLowerCase())) {
+  process.stderr.write('There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n')
+  process.exit(1)
+}
+const rootDir = process.env.SLDEV_E2E_WSL_ROOT
+if (!rootDir) {
+  process.stderr.write('fake wsl.exe: set SLDEV_E2E_WSL_ROOT\n')
+  process.exit(2)
+}
+const root = path.join(rootDir, distro)
+const home = path.join(root, 'root')
+fs.mkdirSync(home, { recursive: true })
+const cwd = !cd ? process.cwd() : cd === '~' ? home : path.join(root, cd.startsWith('/') ? cd : `/root/${cd}`)
+const rest = args.slice(i)
+if (!mode || !rest.length) {
+  process.stderr.write('fake wsl.exe: give --exec <prog> or -- <command>\n')
+  process.exit(2)
+}
+const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
+for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
+const env = { HOME: home, WSL_DISTRO_NAME: distro }
+for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
+const [file, ...argv] = mode === 'exec' ? rest : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
+const child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig))
+child.on('error', (e) => {
+  process.stderr.write(`fake wsl.exe: ${e.message}\n`)
+  process.exit(1)
+})
+child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 + (require('os').constants.signals[signal] || 0) : 1)))

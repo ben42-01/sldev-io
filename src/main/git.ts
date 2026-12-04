@@ -1,4 +1,3 @@
-import { execFile, spawn } from 'child_process'
 import { existsSync, mkdirSync, promises as fsp } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
@@ -10,6 +9,8 @@ import type { BaseMoved } from '@shared/ship'
 import { cloneError, folderNameProblem } from '@shared/newProject'
 import { checkPrNumber, planPrWorktree, prFolder, prRef, progressPercent, type PrProgress, type PrWorktree } from '@shared/prs'
 import type { ActivityCommit, DiffStat, GitBranchList, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
+import { toTarget } from '@shared/workspaceTarget'
+import * as proc from './exec'
 
 interface ExecResult {
   code: number
@@ -17,19 +18,20 @@ interface ExecResult {
   stderr: string
 }
 
-export function run(cmd: string, args: string[], cwd: string, timeout = 30000): Promise<ExecResult> {
-  return new Promise((resolve) => {
-    // windowsHide: from a process without a console (the CLI daemon, the app) every git/gh/docker call
-    // would otherwise flash a console window of its own on Windows
-    execFile(cmd, args, { cwd, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' } }, (err, stdout, stderr) =>
-      resolve({
-        code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-        stdout,
-        // a timeout kills git mid-way, and its last line ("Updating files: 30%") alone reads like a git error
-        stderr: err?.killed ? `${cmd} ${args[0] ?? ''} timed out after ${Math.round(timeout / 1000)} s${stderr.trim() ? `\n${stderr}` : ''}` : stderr || (err ? String(err.message) : '')
-      })
-    )
-  })
+export async function run(cmd: string, args: string[], cwd: string, timeout = 30000): Promise<ExecResult> {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }
+  try {
+    const r = await proc.exec(proc.targetFor(cwd), [cmd, ...args], cwd, { timeout, maxBuffer: 64 * 1024 * 1024, env })
+    return {
+      code: r.code,
+      stdout: r.stdout,
+      // a timeout kills git mid-way, and its last line ("Updating files: 30%") alone reads like a git error
+      stderr: r.killed ? `${cmd} ${args[0] ?? ''} timed out after ${Math.round(timeout / 1000)} s${r.stderr.trim() ? `\n${r.stderr}` : ''}` : r.stderr || (r.error ? String(r.error.message) : '')
+    }
+  } catch (e) {
+    // a target that can't run here (WSL off Windows): an error like any other, run() never rejects
+    return { code: 1, stdout: '', stderr: (e as Error).message }
+  }
 }
 
 /** A big repository's checkout takes minutes; run's 30 s default killed git at "Updating files: 30%". */
@@ -47,7 +49,7 @@ function gitProgress(args: string[], cwd: string, timeout: number, onProgress: (
     let stderr = ''
     let last = -1
     let killed = false
-    const p = spawn('git', args, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PROGRESS_DELAY: '0' } })
+    const p = proc.spawnProcess(proc.targetFor(cwd), ['git', ...args], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PROGRESS_DELAY: '0' } })
     const timer = setTimeout(() => {
       killed = true
       p.kill()
@@ -295,7 +297,7 @@ function countStatus(cwd: string, timeout = 120000): Promise<{ modified: number;
     let untracked = 0
     let atLineStart = true
     let first = ''
-    const p = spawn('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    const p = proc.spawnProcess(proc.targetFor(cwd), ['git', 'status', '--porcelain', '--untracked-files=all'], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     const timer = setTimeout(() => p.kill(), timeout)
     p.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('latin1')
@@ -429,16 +431,17 @@ export function uses(cwd: string, names: string[]): Promise<{ uses: Use[]; cappe
   if (!words.length) return Promise.resolve({ uses: [], capped: false })
   const args = ['grep', '-z', '-n', '-I', '-w', '-F', '--untracked', '--no-color', ...words.flatMap((w) => ['-e', w]), '--', '.', ...SKIP_DIRS.map((d) => `:(exclude,glob)**/${d}/**`)]
   const MAX = 2000
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: 8000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout) => {
-      const e = err as { code?: string | number; killed?: boolean } | null
+  return proc.exec(proc.targetFor(cwd), ['git', ...args], cwd, { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).then(
+    (r) => {
+      const e = r.error
       // 1 is "nothing found"; a timeout or too much output keeps what came so far
-      const cut = !!e && (e.killed || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
-      if (e && !cut && e.code !== 1) return resolve({ uses: [], capped: false })
-      const found = parseGrep(String(stdout ?? ''), MAX)
-      resolve({ uses: found, capped: cut || found.length >= MAX })
-    })
-  })
+      const cut = !!e && (r.killed || r.overflow)
+      if (e && !cut && e.code !== 1) return { uses: [], capped: false }
+      const found = parseGrep(String(r.stdout ?? ''), MAX)
+      return { uses: found, capped: cut || found.length >= MAX }
+    },
+    () => ({ uses: [], capped: false })
+  )
 }
 
 export async function listFiles(cwd: string): Promise<string[]> {
@@ -712,8 +715,8 @@ export async function cloneRepo(url: string, dest: string, onOutput: (text: stri
   let output = ''
   const code = await new Promise<number | 'aborted'>((resolve) => {
     // `--` so a URL can't be read as an option
-    const child = spawn('git', ['clone', '--progress', '--', url, dest], {
-      cwd: dirname(dest),
+    const where = proc.targetFor(dirname(dest))
+    const child = proc.spawnProcess(where, ['git', 'clone', '--progress', '--', url, toTarget(where, dest)], dirname(dest), {
       windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })
