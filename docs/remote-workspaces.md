@@ -112,7 +112,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 |---|---|---|---|---|
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
 | W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (PR #51) |
-| W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (this PR) |
+| W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (PR #52) |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`; agent tasks name the alias installed in the distro (`state/tasks.ts` passes no `target` to `agentCommand` yet). | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
 
@@ -219,6 +219,20 @@ with `/u`; values cross as they are, so translating host paths in them (`/p`, ho
   fake claude names transcript and tool paths as the distro would and starts without `--settings`.
 - **Open (from the spec):** the long-brief file stays in userData, read through `/mnt/c`; move it to the project's
   `.sldev/runs/` if the real-Windows check finds that slow.
+
+### Before W3: W2 on real Windows
+
+W3 builds on missions, so W2's interop assumptions get a short check in the Windows VM first (the rest of the
+checklist under "Testing" waits for W4). Record what was found here; a fix goes in its own PR before W3 starts.
+
+- [ ] The MCP server over interop stdio, started through `sldev-io.exe` (GUI subsystem), answers its tools. If not:
+      node in the distro runs the script, and `hookInfoFor` changes.
+- [ ] A Linux Claude's hook command runs `sldev-io.exe` through interop and the port, token and mission id cross back;
+      hooks finish within their 10 s timeout on a cold distro (`wsl --shutdown` first).
+- [ ] A multi-line prompt with quotes reaches a real Claude in the distro intact; a long brief is read from `/mnt/c/…`.
+- [ ] Transcript paths come back as `\\wsl$` or `\\wsl.localhost` and usage is counted; Codex's session logs are found
+      under the distro's home.
+- [ ] With WSLENV naming a variable twice, the hook env still crosses.
 
 ### W0 probe results
 
