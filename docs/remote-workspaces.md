@@ -111,8 +111,8 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
-| W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (this PR) |
-| W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Not started |
+| W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (PR #51) |
+| W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (this PR; real-Windows checks in W4) |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
 
@@ -159,10 +159,62 @@ with `/u`; values cross as they are, so translating host paths in them (`/p`, ho
 - **Hint and clone.** `project:target` answers the hint under the project's name ("Runs in WSL · Ubuntu", or the WSL 1
   convert command). New project → Clone has Where: this computer or a WSL 2 distro (`wsl:distros`), whose `$HOME`
   (`wsl:home`) becomes the parent folder; "This computer" puts the parent from before back. Windows without WSL, or
-  with no distro, lists none (not an error). Start from scratch in WSL waits for W2.
+  with no distro, lists none (not an error). Start from scratch in WSL came in W2.
 - `just --summary` gets 8 s in a distro (3 s locally). gh calls on a WSL project run in the distro (`run()` resolves by
   `cwd`) and fail with gh's error when it's missing there; making them work is W3. `git diff --no-index` uses `/dev/null`
   for a distro project on Windows, not `NUL`.
+
+### W2: where it landed
+
+- **One place knows how an agent reaches the app.** `hookInfoFor(target, access)` in `src/main/hooks.ts` (electron-free; the
+  CLI never calls it) answers `missions:hookInfo(folder)`, through `src/main/missionTargets.ts`, which also answers
+  `agents:installed(bins, folder)`, `project:targetPaths` and the path mapping for hooks, MCP and usage. Local: exactly
+  `hookInfo()`. WSL: `claude-hooks-wsl.json` (written once, next to `claude-hooks.json`) whose hook command is
+  `interopHookCommand` (`src/shared/workspaceTarget.ts`): `ELECTRON_RUN_AS_NODE=1 WSLENV=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID${WSLENV:+:$WSLENV} '<exe /mnt/c/…>' '<relay, Windows path>' <Event>`,
+  each path `sh`-quoted. `settingsPath` and the MCP command are the distro's paths (`toTarget`), the MCP script keeps its
+  Windows path, and the MCP env is `{ ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' }`. `wslEnv` is unchanged:
+  the hook command is the one place that sends variables back. Docker throws "not supported yet" there, for D2.
+- **Interop** is read in the PATH read: the same `bash -lic` prints the PATH, `interop=1|0` (any
+  `/proc/sys/fs/binfmt_misc/WSLInterop*`) and `${CODEX_HOME:-$HOME/.codex}`, each closed by the mark (`parseDistroEnv`). No
+  answer counts as on. With interop off, `hookInfo` has `noHooks` (why, and `[interop] enabled=true` in `/etc/wsl.conf`,
+  then `wsl --shutdown`) and neither settings nor MCP: every agent starts without them, the mission stores `noHooks`, is
+  tracked from its terminal (`usesHooks(m)` in `state/missions.ts` replaces `agent.hooks` for tracking), and its details
+  (`statusSource(agent, m.noHooks)`) and the project hint (`ProjectTarget.interop: false`) say so.
+- **Availability per target.** `setInstalledBins(bins, key)`/`installedBin(agent, key)` in `src/shared/agents.ts` keep a
+  list per target key (`targetKey`: `local`, `wsl:<distro>`); `agentCommand` renames argv[0] to the alias installed in
+  `extra.target`. For a WSL folder main runs one `sh -c 'for b; do command -v …'` in the distro for every bin, after the
+  PATH read (`installedIn`), never cached in main: the renderer asks again when a form opens. `useAgents(folder)` (New
+  mission form, Start from scratch) shows the folder's list and "isn't installed in the WSL distro Ubuntu"; the renderer
+  learns a folder's key from `project:target` (`projectTargetKey`, `targetKeyFor`/`knownTargetKey` in `state/project.ts`).
+  Failover (`failoverAgent(current, cwd)`) and a Lead's `installed` list read the mission folder's key. Settings → Agents
+  stays this computer's.
+- **Paths in prompts.** The renderer maps the root and memory file through `project:targetPaths` before
+  `contextPointer` (so local prompts are byte-identical: no call is made for a local folder), and `missions:briefFile`
+  returns the brief's path as the agent sees it (the file stays in userData, read through `/mnt/c`). Mission-kind
+  closings and handoffs carry no absolute host paths (checked; the New project skill path is relative).
+- **Paths coming back.** `HookServerOptions.mapPath` (optional; the CLI passes none) turns a payload's `transcript_path`
+  into a host path for the mission's folder (`toHost` with `like`, so `\\wsl$` projects stay `\\wsl$`) before
+  `knownTranscripts`, the Stop report and `Mission.transcriptPath`, so Claude's usage works unchanged. `McpDeps.paths`
+  (optional) lets `sldev_check` read a Linux absolute path, compares `sldev_remember`/`sldev_recall` paths with the
+  folder's distro path (canonical whatever the UNC head), and `recallText`, the check text and the drafts note name the
+  distro's paths. The MCP request's `cwd` is not compared anywhere, so nothing needed canonicalising there.
+- **Usage.** Codex: `missionTokens(reqs, codexWhere)` reads sessions under the distro's `CODEX_HOME` (from the PATH
+  read, as a host path) and compares their `cwd` with the folder's distro path; unknown → null.
+- **Resume after restart.** `missionResumeCommand` uses the hook info and target key of the mission's folder, which
+  `loadMissions` fetches after setting the list. A restored panel's command is set at mount, so `resumeWhenKnown`
+  replaces it (`setPendingCommand` in `lib/terminals.ts`, only while it still waits for Enter) once the targets are known;
+  this also closes an older race where a panel restored before the missions loaded showed the first prompt.
+- **Start from scratch** has the same Where as Clone; the folder is created on the UNC path and the New project mission
+  starts there like any other.
+- **Tests.** `test/wslMissions.test.ts` (hook command quoting run through `sh`, hook info per target, payload mapping
+  with `\\wsl$`/`\\wsl.localhost`, the PATH read's parser and the fake's one-call reads, per-target agents, prompt
+  paths, MCP paths, Codex usage). `npm run e2e -- wsl-missions`: agents only on the fake distro's PATH (its `.bashrc`),
+  Claude through every status with its report and tools, Codex from the terminal, a restart resuming with `--resume` and
+  the WSL settings, interop off (`FAKE_WSL_INTEROP=0`, the fake's `WSLInterop` binfmt file), Start from scratch in
+  Ubuntu. The fake wsl.exe now gives programs `TMPDIR` under the distro's root, `FAKE_WSL_ROOT` and `FAKE_WSL_CWD`, and the
+  fake claude names transcript and tool paths as the distro would and starts without `--settings`.
+- **Open (from the spec):** the long-brief file stays in userData, read through `/mnt/c`; move it to the project's
+  `.sldev/runs/` if the real-Windows check finds that slow.
 
 ### W0 probe results
 
@@ -265,7 +317,14 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
   `\\wsl$\…` (worktree paths and mission folders in the same form), a task timeout on a bash 5.0 distro (Ubuntu
   20.04) leaving no process in the distro, cancelling a clone into WSL (does the distro's git die with wsl.exe before
   the cleanup deletes over 9P?), a cold start (`wsl --shutdown`, then open the project: is the PATH read in 8 s?),
-  Explorer polling with a big folder expanded, and Clone on Windows without WSL installed.
+  Explorer polling with a big folder expanded, and Clone on Windows without WSL installed. From W2: Linux Claude's `sh`
+  really runs `sldev-io.exe` through interop with the hook command and the env crosses back (port, token, mission); the
+  MCP server over interop stdio with the Electron (GUI-subsystem) executable answers its tools (if not, fall back to node
+  in the distro running the script, and record it here); the cwd the MCP server sees and `\\wsl$` vs
+  `\\wsl.localhost` in transcript paths; interop really off (`/etc/wsl.conf`, `wsl --shutdown`) and the binfmt check
+  right; per-hook cost (100–300 ms expected) and hooks within their 10 s timeout on a cold distro; a multi-line prompt
+  with quotes to a real Claude in the distro and a long brief read from `/mnt/c/…`; Codex's session logs found under
+  the distro's home; a restored WSL mission resuming with the WSL settings.
 - **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
   with node and the fake agents copied in), with the project mounted.
 

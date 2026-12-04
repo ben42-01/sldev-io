@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ProjectTarget } from '@shared/types'
+import { projectTargetKey } from '@shared/workspaceTarget'
 
 /**
  * Where the open project's processes run, for the hint under its name. Asked once per folder (main warms its
@@ -19,6 +20,23 @@ export function projectTarget(folder: string): Promise<ProjectTarget> {
     known.set(folder, p)
   }
   return p
+}
+
+const keys = new Map<string, string>()
+
+/**
+ * The target key (`local`, `wsl:<distro>`) of a folder, for what's kept per target: installed agents, hook info.
+ * A folder whose target couldn't be read counts as local, as main's resolver would run it.
+ */
+export async function targetKeyFor(folder: string): Promise<string> {
+  const key = await projectTarget(folder).then(projectTargetKey, () => 'local')
+  keys.set(folder, key)
+  return key
+}
+
+/** The key targetKeyFor last found for a folder, for synchronous callers (failover, a card's menu); undefined until asked. */
+export function knownTargetKey(folder: string | undefined): string | undefined {
+  return folder ? keys.get(folder) : undefined
 }
 
 export function useProjectTarget(folder: string | null): TargetState {
@@ -48,6 +66,13 @@ export function targetHint(t: ProjectTarget): { text: string; command?: string; 
       title: `${t.distro} is a WSL 1 distro, so this project's git, terminals and scripts run on Windows, through the network share. sldev runs projects in WSL 2 distros only. Convert it in PowerShell: wsl --set-version ${t.distro} 2`
     }
   }
-  const base = `Git, terminals, scripts and tasks run in the WSL distro ${t.distro}.`
+  const base = `Git, terminals, scripts, tasks and agents run in the WSL distro ${t.distro}.`
+  if (t.interop === false) {
+    return {
+      text: `Runs in WSL · ${t.distro} · interop off: agents can't report back. Set [interop] enabled=true in /etc/wsl.conf, then run`,
+      command: 'wsl --shutdown',
+      title: `${base} WSL interop is off there, so agents can't run the hooks and sldev tools that report back: missions are followed from their terminal. To turn it on, set [interop] enabled=true in ${t.distro}'s /etc/wsl.conf, then run wsl --shutdown.`
+    }
+  }
   return t.pathNote ? { text: `Runs in WSL · ${t.distro} · PATH not read`, title: `${base} ${t.pathNote}` } : { text: `Runs in WSL · ${t.distro}`, title: base }
 }

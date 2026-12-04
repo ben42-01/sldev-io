@@ -384,6 +384,24 @@ export function terminalInfo(id: string): { status: TerminalStatus; exitCode?: n
   return s && { status: s.status, exitCode: s.exitCode, ports: [...s.ports], command: s.command }
 }
 
+/**
+ * Replaces the command of a terminal that hasn't run yet (a restored panel waiting for Enter): what Enter will run.
+ * A terminal that started is left alone. True when it was replaced.
+ */
+export function setPendingCommand(id: string, command: string | string[]): boolean {
+  const s = sessions.get(id)
+  if (!s || s.status !== 'idle' || s.command === undefined) return false
+  if (JSON.stringify(command) === JSON.stringify(s.command)) return true
+  s.command = command
+  s.displayCommand = undefined
+  // nothing ran in it yet: the line that says what Enter runs is all it shows
+  if (s.opened) {
+    s.term.reset()
+    s.term.write(`\x1b[2m[${shownCommand(s, true)}] Press Enter to run\x1b[0m\r\n`)
+  }
+  return true
+}
+
 /** Kill whatever is running and start it again in the same panel (optionally with an updated command). */
 export function restartTerminal(id: string, command?: string | string[]): void {
   const s = sessions.get(id)

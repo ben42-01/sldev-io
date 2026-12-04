@@ -1,5 +1,5 @@
 import type { ProjectTarget, WslDistro } from '@shared/types'
-import { isWslPath, parseDistroVersions, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { COMMANDS_SCRIPT, isWslPath, parseDistroVersions, parseFoundCommands, type WorkspaceTarget } from '@shared/workspaceTarget'
 import * as proc from './exec'
 
 /**
@@ -51,32 +51,64 @@ export async function cloneDistros(): Promise<WslDistro[]> {
   return (await distros()).filter((d) => d.version === 2)
 }
 
-const paths = new Map<string, Promise<string | null>>()
+/** What one `bash -lic` tells about a distro. */
+export interface DistroEnv {
+  /** its interactive login PATH */
+  path: string
+  /** false when the distro can't start Windows programs ([interop] enabled=false); undefined when it didn't say */
+  interop?: boolean
+  /** where Codex keeps its sessions there: $CODEX_HOME, else $HOME/.codex (a distro path) */
+  codexHome?: string
+}
+
+const envs = new Map<string, Promise<DistroEnv | null>>()
 
 /**
- * The distro's PATH from `bash -lic` (nvm and the like set it in .bashrc, which `bash -lc` skips), between marks
- * so whatever the shell prints around it is ignored. Null when it fails or times out: spawns then keep `bash -lc`'s
- * PATH. Read once per distro (again after a failure); the script is fixed, nothing is quoted into it.
+ * The script: the PATH, whether interop is registered (WSL leaves the WSLInterop binfmt out when it's off; newer
+ * versions name it WSLInterop-late) and Codex's home, each followed by a mark so whatever the shell prints around
+ * them is ignored. Fixed: nothing is quoted into it.
  */
-export function distroPath(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise<string | null> {
+const ENV_SCRIPT = [
+  `printf '%s%s%s' ${MARK} "$PATH" ${MARK}`,
+  'i=0; for f in /proc/sys/fs/binfmt_misc/WSLInterop*; do [ -e "$f" ] && i=1; done',
+  `printf 'interop=%s%s' "$i" ${MARK}`,
+  `printf '%s%s' "\${CODEX_HOME:-$HOME/.codex}" ${MARK}`
+].join('; ')
+
+/**
+ * The distro's PATH from `bash -lic` (nvm and the like set it in .bashrc, which `bash -lc` skips), with its interop
+ * flag and Codex's home from the same call. Null when it fails or times out: spawns then keep `bash -lc`'s PATH.
+ * Read once per distro (again after a failure).
+ */
+export function distroEnv(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise<DistroEnv | null> {
   const key = distro.toLowerCase()
-  let p = paths.get(key)
+  let p = envs.get(key)
   if (!p) {
-    p = readPath(distro, timeoutMs).then((path) => {
-      proc.setDistroPath(distro, path)
+    p = readEnv(distro, timeoutMs).then((env) => {
+      proc.setDistroPath(distro, env?.path ?? null)
       // a failed read (a cold distro start with nvm in .bashrc can pass the timeout) is tried again next time
-      if (!path) paths.delete(key)
-      return path
+      if (!env) envs.delete(key)
+      return env
     })
-    paths.set(key, p)
+    envs.set(key, p)
   }
   return p
 }
 
-async function readPath(distro: string, timeoutMs: number): Promise<string | null> {
+/** The distro's PATH (see distroEnv), or null when it couldn't be read. */
+export async function distroPath(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise<string | null> {
+  return (await distroEnv(distro, timeoutMs))?.path ?? null
+}
+
+/** Whether the distro can run Windows programs; an unknown answer (a failed read, an old distro) counts as yes. */
+export async function distroInterop(distro: string): Promise<boolean> {
+  return (await distroEnv(distro))?.interop !== false
+}
+
+async function readEnv(distro: string, timeoutMs: number): Promise<DistroEnv | null> {
   try {
-    const r = await proc.exec({ kind: 'wsl', distro }, ['bash', '-lic', `printf '%s%s%s' ${MARK} "$PATH" ${MARK}`], undefined, { timeout: timeoutMs, maxBuffer: 1024 * 1024 })
-    return r.killed ? null : parseMarkedPath(r.stdout)
+    const r = await proc.exec({ kind: 'wsl', distro }, ['bash', '-lic', ENV_SCRIPT], undefined, { timeout: timeoutMs, maxBuffer: 1024 * 1024 })
+    return r.killed ? null : parseDistroEnv(r.stdout)
   } catch {
     return null
   }
@@ -88,6 +120,36 @@ export function parseMarkedPath(out: string): string | null {
   if (parts.length < 3) return null
   const path = parts[1].trim()
   return path.startsWith('/') && !/[\r\n\0]/.test(path) ? path : null
+}
+
+/**
+ * The PATH read's whole answer: the PATH, then `interop=1|0`, then Codex's home, each closed by a mark. A part that
+ * is missing or garbled is left out (unknown), never guessed: no interop flag counts as interop on.
+ */
+export function parseDistroEnv(out: string): DistroEnv | null {
+  const path = parseMarkedPath(out)
+  if (!path) return null
+  const parts = out.split(MARK)
+  const flag = /^interop=([01])$/.exec((parts[2] ?? '').trim())
+  const codex = parts.length > 4 ? parts[3].trim() : ''
+  return {
+    path,
+    ...(flag ? { interop: flag[1] === '1' } : {}),
+    ...(codex.startsWith('/') && !/[\r\n\0]/.test(codex) ? { codexHome: codex } : {})
+  }
+}
+
+/**
+ * Which of `bins` are commands in the distro, with its PATH from the PATH read: one wsl.exe call for all of them.
+ * Asked again each time the window asks (the Agents tab, the New mission form opening), never cached here.
+ */
+export async function installedIn(distro: string, bins: string[]): Promise<string[]> {
+  const asked = bins.filter((b) => typeof b === 'string' && b && !b.startsWith('-'))
+  if (!asked.length) return []
+  await distroEnv(distro)
+  const r = await proc.exec({ kind: 'wsl', distro }, ['sh', '-c', COMMANDS_SCRIPT, 'sh', ...asked], undefined, { timeout: 15000 })
+  if (r.code !== 0) throw new Error(`Couldn't check the agents in ${distro}: ${r.stderr.trim() || `exit ${r.code}`}`)
+  return parseFoundCommands(r.stdout, asked)
 }
 
 /** The distro user's home as a host path (`\\wsl.localhost\<distro>\home\ann`), for cloning into it. */
@@ -111,14 +173,20 @@ export async function projectTarget(folder: string): Promise<ProjectTarget> {
   const d = listed.find((x) => x.name.toLowerCase() === w.distro.toLowerCase())
   const distro = d?.name ?? w.distro
   if (d?.version === 1) return { kind: 'wsl', distro, version: 1 }
-  const path = await distroPath(distro)
-  return path ? { kind: 'wsl', distro, version: 2 } : { kind: 'wsl', distro, version: 2, pathNote: `Couldn't read ${distro}'s PATH from bash -lic: programs from nvm (node, npm) may not be found.` }
+  const env = await distroEnv(distro)
+  const interop = env?.interop === false ? { interop: false as const } : {}
+  return env ? { kind: 'wsl', distro, version: 2, ...interop } : { kind: 'wsl', distro, version: 2, pathNote: `Couldn't read ${distro}'s PATH from bash -lic: programs from nvm (node, npm) may not be found.` }
+}
+
+/** What to tell about a distro without interop: what it costs and how to turn it on. */
+export function interopOffNote(distro: string): string {
+  return `WSL interop is off in ${distro}, so agents there can't run the hooks and sldev tools that report back to sldev-io. To turn it on, set [interop] enabled=true in ${distro}'s /etc/wsl.conf, then run wsl --shutdown.`
 }
 
 /** Forget what was read (tests). */
 export function resetWslCaches(): void {
   list = null
   versions = undefined
-  for (const k of paths.keys()) proc.setDistroPath(k, null)
-  paths.clear()
+  for (const k of envs.keys()) proc.setDistroPath(k, null)
+  envs.clear()
 }

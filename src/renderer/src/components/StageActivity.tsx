@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getAgent } from '../state/agents'
 import { terminalTail } from '../lib/terminals'
-import { isLive, missions, useMission } from '../state/missions'
+import { isLive, missions, useMission, usesHooks } from '../state/missions'
 
 /**
  * What a running agent stage is doing right now. Print mode shows nothing in the terminal until the
@@ -17,7 +16,7 @@ export function StageActivity({ missionId, className = 'pn-activity' }: { missio
     return () => clearInterval(t)
   }, [])
   if (!m || !isLive(m.status)) return null
-  const hooks = getAgent(m.options.agent).hooks
+  const hooks = usesHooks(m)
   const panel = missions.get().panels[missionId]
   const text = hooks ? m.activity : panel ? terminalTail(panel, 20).split('\n').filter((l) => l.trim()).pop()?.trim() : undefined
   const at = m.activityAt

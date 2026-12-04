@@ -10,6 +10,10 @@
 // the distro's when its first folder exists in the distro root (<root>/home, <root>/root…), and mapped under it; paths
 // already under SLDEV_E2E_WSL_ROOT are left alone. FAKE_WSL_LOG=<file> appends one line per call: its argv as JSON.
 // FAKE_WSL_NONE=1: no distro installed; `-l` prints the real "no installed distributions" text and exits -1.
+// Interop: like a real distro, <root>/proc/sys/fs/binfmt_misc/WSLInterop exists (argv mentions of /proc/sys/fs/binfmt_misc/
+// are mapped under the root); FAKE_WSL_INTEROP=0 removes it, as `[interop] enabled=false` does. A program in the distro
+// gets TMPDIR=<root>/root/.tmp (so what it writes there is the distro's), FAKE_WSL_ROOT=<root> (for fakes that print
+// distro paths, as a real agent there would) and FAKE_WSL_CWD, the Linux folder it started in.
 'use strict'
 const { spawn } = require('child_process')
 const fs = require('fs')
@@ -75,6 +79,12 @@ if (!rootDir) {
 const root = path.join(rootDir, distro)
 const home = path.join(root, 'root')
 fs.mkdirSync(home, { recursive: true })
+const binfmt = path.join(root, 'proc', 'sys', 'fs', 'binfmt_misc')
+fs.mkdirSync(binfmt, { recursive: true })
+if (process.env.FAKE_WSL_INTEROP === '0') fs.rmSync(path.join(binfmt, 'WSLInterop'), { force: true })
+else fs.writeFileSync(path.join(binfmt, 'WSLInterop'), 'enabled\n')
+const tmp = path.join(home, '.tmp')
+fs.mkdirSync(tmp, { recursive: true })
 const cwd = !cd ? process.cwd() : cd === '~' ? home : path.join(root, cd.startsWith('/') ? cd : `/root/${cd}`)
 const rest = args.slice(i)
 if (!mode || !rest.length) {
@@ -83,9 +93,11 @@ if (!mode || !rest.length) {
 }
 const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
 for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
-const env = { HOME: home, WSL_DISTRO_NAME: distro }
+const linuxCwd = !cd ? null : cd === '~' ? '/root' : cd.startsWith('/') ? cd : `/root/${cd}`
+const env = { HOME: home, WSL_DISTRO_NAME: distro, TMPDIR: tmp, FAKE_WSL_ROOT: root, ...(linuxCwd ? { FAKE_WSL_CWD: linuxCwd } : {}) }
 for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
 const inRoot = (a) => {
+  if (typeof a === 'string' && a.includes('/proc/sys/fs/binfmt_misc/')) a = a.split('/proc/sys/fs/binfmt_misc/').join(binfmt + '/')
   if (typeof a !== 'string' || !a.startsWith('/') || a.startsWith(rootDir.replace(/\/+$/, '') + '/')) return a
   const first = a.split('/')[1]
   return first && fs.existsSync(path.join(root, first)) ? path.join(root, a) : a

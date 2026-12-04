@@ -673,7 +673,7 @@ async function stageHitLimit(runId: string, nodeId: string, missionId: string): 
   if (failingOver.has(missionId)) return
   failingOver.add(missionId)
   const m = getMission(missionId)!
-  const to = workspace.get().failoverAuto ? failoverAgent(m.options.agent) : undefined
+  const to = workspace.get().failoverAuto ? failoverAgent(m.options.agent, m.cwd) : undefined
   if (to) return continueStage(runId, nodeId, to)
   const prev = getAgent(m.options.agent).name
   await complete(runId, nodeId, { ok: false, reason: `${prev} hit its usage limit`, log: `${prev} stopped at its usage limit (${m.limited?.text ?? 'limit reached'}).` })

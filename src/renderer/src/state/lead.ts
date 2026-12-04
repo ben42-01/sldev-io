@@ -77,9 +77,10 @@ async function delegate(lead: Mission, args: Record<string, unknown>): Promise<A
   const no = canDelegate(limits, views)
   if (no) return { error: no }
 
-  await refreshInstalledAgents().catch(() => undefined)
+  // workers run where the Lead does: a WSL Lead's in its distro, so those are the agents it can pick
+  const key = await refreshInstalledAgents(lead.cwd).catch(() => 'local')
   const agents = allAgents(workspace.get().customAgents)
-  const installed = agents.filter((a) => installedBin(a)).map((a) => a.id)
+  const installed = agents.filter((a) => installedBin(a, key)).map((a) => a.id)
   const asked = str(args.agent).trim().toLowerCase()
   const named = asked && asked !== 'auto' ? agents.find((a) => a.id === asked || a.name.toLowerCase() === asked) : undefined
   if (asked && asked !== 'auto' && !named) return { error: `No agent called "${asked}". Use auto, or one of: ${installed.join(', ')}.` }

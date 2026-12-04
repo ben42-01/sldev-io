@@ -1,0 +1,62 @@
+import type { HookInfo } from '@shared/types'
+import type { WorkspaceTarget } from '@shared/workspaceTarget'
+import * as proc from './exec'
+import { hookInfo, hookInfoFor } from './hooks'
+import { whichAsync } from './editors'
+import { localCodex, type CodexWhere } from './usage'
+import * as wsl from './wsl'
+
+/**
+ * What a mission needs from its folder's target, for index.ts's handlers: the hook info its agent starts with, which
+ * agents are installed there, and paths both ways. A local folder gets exactly what it got before targets existed.
+ * No electron import.
+ */
+
+/** The target of a folder, with the distro versions loaded first (a WSL 1 distro's folder stays local). */
+async function targetOf(folder: string | undefined): Promise<WorkspaceTarget> {
+  if (!folder || proc.targetFor(folder).kind === 'local') return { kind: 'local' }
+  await wsl.distros().catch(() => [])
+  return proc.targetFor(folder)
+}
+
+/** missions:hookInfo. Without a folder (Settings), or for a local one: this machine's. */
+export async function missionHookInfo(folder?: string): Promise<HookInfo | null> {
+  const target = await targetOf(folder)
+  if (target.kind !== 'wsl') return target.kind === 'local' ? hookInfo() : hookInfoFor(target, { toTarget: (p) => p })
+  const interop = await wsl.distroInterop(target.distro)
+  return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), interop, interopOff: wsl.interopOffNote(target.distro) })
+}
+
+/** agents:installed: which of `bins` are on PATH here, or in the folder's distro (one wsl.exe call). */
+export async function installedAgents(bins: string[], folder?: string): Promise<string[]> {
+  const target = await targetOf(folder)
+  if (target.kind === 'wsl') return wsl.installedIn(target.distro, bins)
+  const found = await Promise.all(bins.map((b) => (b ? whichAsync(b) : null)))
+  return bins.filter((_b, i) => !!found[i])
+}
+
+/** Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder. */
+export async function targetPaths(folder: string, paths: string[]): Promise<string[]> {
+  const target = await targetOf(folder)
+  return paths.map((p) => (target.kind === 'local' ? p : proc.targetPath(target, p)))
+}
+
+/** A path the folder's agent gave (a hook's transcript_path, a tool's argument) → the host's; keeps the folder's UNC head. */
+export function hostPathFor(folder: string, p: string): string {
+  return proc.hostPath(proc.targetFor(folder), p, folder)
+}
+
+/** A host path as the folder's agent sees it. */
+export function targetPathFor(folder: string, p: string): string {
+  return proc.targetPath(proc.targetFor(folder), p)
+}
+
+/** Codex's sessions for a mission's folder: this machine's, or the distro's (unknown when its home wasn't read). */
+export const codexWhere: CodexWhere = async (cwd) => {
+  const target = proc.targetFor(cwd)
+  if (target.kind === 'local') return localCodex(cwd)
+  if (target.kind !== 'wsl') return null
+  const env = await wsl.distroEnv(target.distro)
+  if (!env?.codexHome) return null
+  return { home: proc.hostPath(target, env.codexHome, cwd), cwd: proc.targetPath(target, cwd) }
+}

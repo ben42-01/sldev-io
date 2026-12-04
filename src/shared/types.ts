@@ -345,7 +345,23 @@ export interface WslDistro {
  * Where a project's processes run, for the hint under its name. A WSL 1 distro's folder runs on Windows (`local`
  * to the resolver) and says how to convert it; `pathNote` says the distro's PATH couldn't be read.
  */
-export type ProjectTarget = { kind: 'local' } | { kind: 'wsl'; distro: string; version: 1 | 2; pathNote?: string }
+/** `interop: false`: the distro can't start Windows programs, so agents' hooks and sldev tools can't reach the app */
+export type ProjectTarget = { kind: 'local' } | { kind: 'wsl'; distro: string; version: 1 | 2; pathNote?: string; interop?: false }
+
+/**
+ * How a mission's agent reaches the app (missions:hookInfo), as its folder's target sees it: Claude's hook settings
+ * file and the command that starts the sldev MCP server. Without `settingsPath` and `mcp` (`noHooks` says why) the
+ * agent starts with neither and is tracked from its terminal.
+ */
+export interface HookInfo {
+  port: number
+  token: string
+  settingsPath?: string
+  /** `<command> <script> --mission <id>`; env: ELECTRON_RUN_AS_NODE=1 when absent */
+  mcp?: { command: string; script: string; env?: Record<string, string> }
+  /** set when hooks and the sldev tools can't reach the app from this target: why, and how to fix it */
+  noHooks?: string
+}
 
 /** `git status --porcelain=v2 --branch` of one working tree (parsed in src/shared/git.ts) */
 export interface GitStatus {
@@ -504,8 +520,13 @@ export interface Mission {
   eval?: { run: string; attempt: string; judge?: boolean }
   /** a pass of a repeated mission (src/shared/repeat.ts): its automation (app) or loop (CLI), its number, the total (0 = open-ended) */
   repeat?: { loop: string; pass: number; of: number; accept?: boolean }
-  /** Claude Code transcript (from its hooks), for token usage */
+  /** Claude Code transcript (from its hooks), for token usage; a host path, also for a mission in a WSL distro */
   transcriptPath?: string
+  /**
+   * why its agent's hooks were left off (a WSL distro without interop can't reach the app): it's then tracked from
+   * its terminal like an agent without hooks
+   */
+  noHooks?: string
   /** the review cockpit on this mission's diff (src/shared/review.ts): the walkthrough, the reviewer's marks and questions */
   review?: ReviewState
   /** what was done to it from the phone channel (Approve, a reply, a stop…), newest last; shown on its card */
