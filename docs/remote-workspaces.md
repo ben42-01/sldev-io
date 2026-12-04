@@ -136,7 +136,29 @@ login-shell PATH, a `--cd` folder with a space and non-ASCII, typed command line
 timeout that kills `wsl.exe` also stops the program in the distro (a git left running would keep `index.lock`). It
 writes `.e2e-out/wsl-probe.md`; paste it here.
 
-_Not run yet: waiting for a real Windows machine (owner). W0 is done once these numbers are in._
+**Run 2026-12-04** by the owner: Windows 11 (Insider build 26300) in a KVM VM on Ubuntu, 4 cores, 7 GB, with WSL 2
+(Ubuntu) nested inside it; node 26.14 on Windows. Nesting slows every process start, so the times are an upper
+bound; on real hardware expect them well below this.
+
+| What | Result | Means |
+|---|---|---|
+| `wsl.exe -d X --exec true` | median 1080 ms, p90 1378 ms | A call costs about a second here, 3× a local `git status` on the same VM (375 ms) |
+| `exec()` (`--exec bash -lc 'exec "$@"' sldev true`) | median 1120 ms, p90 1443 ms | The login shell adds only about 40 ms on top of wsl.exe |
+| `git status --porcelain` through `exec()` | median 1176 ms, p90 1609 ms | **W1 must batch** the Git view's calls into one `bash -lc` per refresh (Risks), or a refresh takes seconds |
+| Prompt matrix, `--exec` (exec() and node-pty) | all 14 byte-exact | The riskiest item is retired: no prompt file needed in W2 |
+| Prompt matrix, `--` | `` $HOME ${PATH} $(id) `whoami` `` expanded | Confirms D5: never `--` |
+| `--cd` with a UNC path, a space and non-ASCII | same folder | toTarget's mapping holds through wsl.exe |
+| Typed command lines (`execShell`) | all 14 byte-exact | |
+| Timeout kills wsl.exe | the program in the distro stopped too | No leftover git holding `index.lock`; nothing to add in W1 |
+| Login-shell PATH (`bash -lc`) | `git` found, **`node` not found** (nvm) | nvm sets PATH in `.bashrc`, which a non-interactive login shell skips; `bash -lic` finds it |
+
+**For W1 (node not on `bash -lc`'s PATH).** nvm is the usual way to install node, and with it neither `npm run …`
+runtimes nor agents installed with npm (Claude Code, Codex) start through `bash -lc`. Don't switch to `bash -lic`
+for every call (an interactive shell prints, can prompt, and is slower): read the distro's PATH once with `bash -lic`,
+cache it per distro (like `shellEnv.ts` does for the local login shell), and pass it in. Agent availability (W2) uses
+the same PATH.
+
+The probe's full output is `.e2e-out/wsl-probe.md` of that run.
 
 ## Docker
 
@@ -214,4 +236,5 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 
 1. **Docker hook channel:** the mailbox in the mounted folder (A). Decided 2026-12-02.
 2. **WSL 1:** not supported, WSL 2 only. Decided 2026-12-02.
-3. **Still open:** who runs the real-Windows checklist before W4 ships (there's no WSL 2 on CI).
+3. **Real-Windows checks:** the owner runs them in a Windows 11 VM with nested WSL 2 on their Ubuntu machine (KVM,
+   host-passthrough CPU). Decided 2026-12-04.
