@@ -78,7 +78,13 @@ async function delegate(lead: Mission, args: Record<string, unknown>): Promise<A
   if (no) return { error: no }
 
   // workers run where the Lead does: a WSL Lead's in its distro, so those are the agents it can pick
-  const key = await refreshInstalledAgents(lead.cwd).catch(() => 'local')
+  // (never this computer's list for a distro's workers: a check that failed says so)
+  let key: string
+  try {
+    key = await refreshInstalledAgents(lead.cwd)
+  } catch (e) {
+    return { error: `Couldn't check which agents are installed where this Lead runs: ${String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')}` }
+  }
   const agents = allAgents(workspace.get().customAgents)
   const installed = agents.filter((a) => installedBin(a, key)).map((a) => a.id)
   const asked = str(args.agent).trim().toLowerCase()

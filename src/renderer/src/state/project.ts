@@ -71,7 +71,7 @@ export function targetHint(t: ProjectTarget): { text: string; command?: string; 
     return {
       text: `Runs in WSL · ${t.distro} · interop off: agents can't report back. Set [interop] enabled=true in /etc/wsl.conf, then run`,
       command: 'wsl --shutdown',
-      title: `${base} WSL interop is off there, so agents can't run the hooks and sldev tools that report back: missions are followed from their terminal. To turn it on, set [interop] enabled=true in ${t.distro}'s /etc/wsl.conf, then run wsl --shutdown.`
+      title: `${base} WSL interop is off there, so agents can't run the hooks and sldev tools that report back: missions are followed from their terminal. To turn it on, set [interop] enabled=true in ${t.distro}'s /etc/wsl.conf, run wsl --shutdown, then restart sldev-io.`
     }
   }
   return t.pathNote ? { text: `Runs in WSL · ${t.distro} · PATH not read`, title: `${base} ${t.pathNote}` } : { text: `Runs in WSL · ${t.distro}`, title: base }

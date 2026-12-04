@@ -17,7 +17,7 @@ import type { WslDistro } from '@shared/types'
 import { isWslPath } from '@shared/workspaceTarget'
 import { renderKind } from '@shared/missionKinds'
 import { cheapModelOf } from '../lib/agents'
-import { getAgent, useAgents } from '../state/agents'
+import { getAgent, useAgentCheckError, useAgents } from '../state/agents'
 import { getKind } from '../state/missionKinds'
 import { startMission } from '../state/missions'
 import { createStore, useStore } from '../state/store'
@@ -131,7 +131,9 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
 
   // ── Start from scratch ──
   // the agents installed where it starts: in the picked distro once its home is the parent
-  const agents = useAgents((where && !home.loading) || parentDistro ? parent : undefined)
+  const agentsFolder = (where && !home.loading) || parentDistro ? parent : undefined
+  const agents = useAgents(agentsFolder)
+  const agentCheckError = useAgentCheckError(agentsFolder)
   const cheapModels = useStore(workspace, (w) => w.cheapModels)
   const [description, setDescription] = useState('')
   const [agentId, setAgentId] = useState(() => workspace.get().defaultAgent || 'claude')
@@ -313,6 +315,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
                   </option>
                 ))}
               </select>
+              {agentCheckError && <span className="field-hint">Couldn't check which agents are installed: {agentCheckError}</span>}
             </label>
             <label className="field np-model">
               <span>Model</span>

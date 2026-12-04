@@ -273,11 +273,13 @@ export const HOOK_ENV = ['SLDEV_HOOK_PORT', 'SLDEV_HOOK_TOKEN', 'SLDEV_MISSION_I
  * The hook command Linux Claude runs (with `sh`) in a WSL distro: the app's own executable on Windows, through
  * interop, as node, running the relay. WSLENV names what crosses back to the Windows process, unflagged so the
  * values go as they are; interop doesn't translate arguments, so the relay is given as Windows sees it, the
- * executable as the distro does (`/mnt/c/…`).
+ * executable as the distro does (`/mnt/c/…`). The distro's own WSLENV is kept, but without our names: the mission's
+ * env lists them flagged `/u` (the way in), and which of two entries for one name WSL takes isn't documented.
  */
 export function interopHookCommand(exe: string, relay: string, event: string): string {
-  const crossing = ['ELECTRON_RUN_AS_NODE', ...HOOK_ENV].join(':')
-  return `ELECTRON_RUN_AS_NODE=1 WSLENV=${crossing}\${WSLENV:+:$WSLENV} ${shQuote(exe)} ${shQuote(relay)} ${event}`
+  const names = ['ELECTRON_RUN_AS_NODE', ...HOOK_ENV]
+  const keep = `set -f; w=${names.join(':')}; IFS=:; for v in $WSLENV; do case \${v%%/*} in ${names.join('|')}|'') ;; *) w=$w:$v ;; esac; done; unset IFS`
+  return `${keep}; ELECTRON_RUN_AS_NODE=1 WSLENV=$w ${shQuote(exe)} ${shQuote(relay)} ${event}`
 }
 
 /** The script that prints which of its arguments are commands in the target, one per line (`command -v`). */

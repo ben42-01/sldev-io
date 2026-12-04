@@ -9,9 +9,9 @@ import {
   detachTerminal,
   ensureTerminal,
   focusTerminal,
+  holdCommand,
   pasteIntoTerminal,
   selectAllInTerminal,
-  setPendingCommand,
   setTerminalListeners as setListeners,
   terminalHasSelection
 } from '../lib/terminals'
@@ -37,8 +37,8 @@ export function TerminalPanel(props: IDockviewPanelProps<TerminalPanelParams>): 
     ensureTerminal(id, { cwd, initialInput, command, displayCommand: command === props.params.command ? displayCommand : undefined, env: missionId ? missionEnv(missionId) : env, sshConnectionId, autostart: (!command && !sshConnectionId) || fresh })
     linkPanel(id, { runtimeId, taskId })
     if (missionId) linkMissionPanel(missionId, id)
-    // a mission in a WSL distro resumes with the distro's hook settings, known once its target is: still waiting for Enter
-    if (missionId && !fresh) void resumeWhenKnown(missionId).then((again) => again && setPendingCommand(id, again))
+    // a mission in a WSL distro resumes with the distro's hook settings, known once its target is: Enter waits for them
+    if (missionId && !fresh) holdCommand(id, () => resumeWhenKnown(missionId))
     const baseTitle = props.api.title ?? 'terminal'
     setTerminalListeners({ id, keepTitle: !!command || !!sshConnectionId, baseTitle, setTitle: (t) => !props.api.getParameters<TerminalPanelParams>().customTitle && props.api.setTitle(t) })
     attachTerminal(id, ref.current!)

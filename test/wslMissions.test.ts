@@ -23,7 +23,8 @@ describe('the interop hook command', () => {
   it('runs the exe by its /mnt/c path and the relay by its Windows path, quoted for sh', () => {
     expect(exe).toBe('/mnt/c/Program Files/sldev-io/sldev-io.exe')
     expect(interopHookCommand(exe, relay, 'Stop')).toBe(
-      `ELECTRON_RUN_AS_NODE=1 WSLENV=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID\${WSLENV:+:$WSLENV} '/mnt/c/Program Files/sldev-io/sldev-io.exe' 'C:/Users/O'\\''Brien/AppData/Roaming/sldev-io/hook-relay.cjs' Stop`
+      `set -f; w=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID; IFS=:; for v in $WSLENV; do case \${v%%/*} in ELECTRON_RUN_AS_NODE|SLDEV_HOOK_PORT|SLDEV_HOOK_TOKEN|SLDEV_MISSION_ID|'') ;; *) w=$w:$v ;; esac; done; unset IFS; ` +
+        `ELECTRON_RUN_AS_NODE=1 WSLENV=$w '/mnt/c/Program Files/sldev-io/sldev-io.exe' 'C:/Users/O'\\''Brien/AppData/Roaming/sldev-io/hook-relay.cjs' Stop`
     )
   })
 
@@ -34,8 +35,9 @@ describe('the interop hook command', () => {
       const fake = join(dir, 'sldev io.exe')
       writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$@" "run=$ELECTRON_RUN_AS_NODE" "wslenv=$WSLENV"\n')
       chmodSync(fake, 0o755)
-      const out = execFileSync('sh', ['-c', interopHookCommand(fake, relay, 'Notification')], { env: { PATH: process.env.PATH, WSLENV: 'SLDEV_HOOK_PORT/u' }, encoding: 'utf8' })
-      expect(out.trim().split('\n')).toEqual([relay, 'Notification', 'run=1', 'wslenv=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID:SLDEV_HOOK_PORT/u'])
+      const out = execFileSync('sh', ['-c', interopHookCommand(fake, relay, 'Notification')], { env: { PATH: process.env.PATH, WSLENV: 'SLDEV_HOOK_PORT/u:USERPROFILE/p::SLDEV_MISSION_ID:ELECTRON_RUN_AS_NODE/w:*' }, encoding: 'utf8' })
+      // the distro's own entries stay; ours appear once, unflagged (a second `SLDEV_HOOK_PORT/u` could win in WSL)
+      expect(out.trim().split('\n')).toEqual([relay, 'Notification', 'run=1', 'wslenv=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID:USERPROFILE/p:*'])
       // without a WSLENV of its own, no trailing colon
       const bare = execFileSync('sh', ['-c', interopHookCommand(fake, relay, 'Stop')], { env: { PATH: process.env.PATH }, encoding: 'utf8' })
       expect(bare).toContain('wslenv=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID\n')
@@ -89,6 +91,19 @@ describe('hook info per target', () => {
     expect(sldevMcp(info.mcp!, 'm-1').env).toEqual({ ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' })
     // the local file is untouched
     expect(readFileSync(join(dir, 'claude-hooks.json'), 'utf8')).not.toContain('WSLENV')
+  })
+
+  it("an executable the distro can't name degrades to no hooks instead of throwing", () => {
+    const share = hookInfoFor(ubuntu, {
+      toTarget: () => {
+        throw new Error('\\\\server\\share is in no distro')
+      },
+      interop: true
+    })!
+    expect(share.settingsPath).toBeUndefined()
+    expect(share.mcp).toBeUndefined()
+    expect(share.noHooks).toMatch(/no path inside this WSL distro/)
+    expect(share.port).toBe(hookInfo()!.port)
   })
 
   it('an unknown interop answer counts as on; interop off gives neither hooks nor tools, and says why', () => {

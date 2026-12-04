@@ -65,12 +65,13 @@ const envs = new Map<string, Promise<DistroEnv | null>>()
 
 /**
  * The script: the PATH, whether interop is registered (WSL leaves the WSLInterop binfmt out when it's off; newer
- * versions name it WSLInterop-late) and Codex's home, each followed by a mark so whatever the shell prints around
+ * versions name it WSLInterop-late; nothing when binfmt_misc isn't mounted at all) and Codex's home, each followed by a mark so whatever the shell prints around
  * them is ignored. Fixed: nothing is quoted into it.
  */
 const ENV_SCRIPT = [
   `printf '%s%s%s' ${MARK} "$PATH" ${MARK}`,
-  'i=0; for f in /proc/sys/fs/binfmt_misc/WSLInterop*; do [ -e "$f" ] && i=1; done',
+  // without binfmt_misc mounted nothing can be said (an old distro): no flag, which counts as on
+  'i=0; for f in /proc/sys/fs/binfmt_misc/WSLInterop*; do [ -e "$f" ] && i=1; done; [ -e /proc/sys/fs/binfmt_misc/register ] || i=',
   `printf 'interop=%s%s' "$i" ${MARK}`,
   `printf '%s%s' "\${CODEX_HOME:-$HOME/.codex}" ${MARK}`
 ].join('; ')
@@ -180,7 +181,7 @@ export async function projectTarget(folder: string): Promise<ProjectTarget> {
 
 /** What to tell about a distro without interop: what it costs and how to turn it on. */
 export function interopOffNote(distro: string): string {
-  return `WSL interop is off in ${distro}, so agents there can't run the hooks and sldev tools that report back to sldev-io. To turn it on, set [interop] enabled=true in ${distro}'s /etc/wsl.conf, then run wsl --shutdown.`
+  return `WSL interop is off in ${distro}, so agents there can't run the hooks and sldev tools that report back to sldev-io. To turn it on, set [interop] enabled=true in ${distro}'s /etc/wsl.conf, run wsl --shutdown, then restart sldev-io.`
 }
 
 /** Forget what was read (tests). */

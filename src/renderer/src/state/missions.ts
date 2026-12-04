@@ -35,6 +35,8 @@ export const missions = createStore<MissionsState>({ list: [], panels: {} })
 let hook: HookInfo | null = null
 /** hook info per target key (`local`, `wsl:<distro>`): a WSL mission's agent starts with the distro's paths */
 const hooks = new Map<string, HookInfo | null>()
+/** the asks in flight per key, so missions starting together ask main once */
+const hookAsks = new Map<string, Promise<HookInfo | null>>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The hook info for a mission's folder, asked once per target (main answers for a WSL distro what its agents can reach). */
@@ -44,26 +46,43 @@ async function hookFor(folder: string): Promise<{ key: string; info: HookInfo | 
     hook ??= await window.api.missions.hookInfo()
     return { key, info: hook }
   }
-  if (!hooks.has(key)) hooks.set(key, await window.api.missions.hookInfo(folder))
+  if (!hooks.has(key)) {
+    let p = hookAsks.get(key)
+    if (!p) {
+      p = window.api.missions.hookInfo(folder).finally(() => hookAsks.delete(key))
+      hookAsks.set(key, p)
+    }
+    hooks.set(key, await p)
+  }
   return { key, info: hooks.get(key) ?? null }
 }
 
-/** What hookFor found for a folder, for synchronous callers (a restored panel's resume); this computer's until then. */
+/**
+ * What hookFor found for a folder, for synchronous callers that have awaited it (resumeWhenKnown, focusOrResume).
+ * Before that it is this computer's, which is only fit for showing a command, never for running one in a distro.
+ */
 function hookNow(folder: string): { key: string; info: HookInfo | null } {
   const key = knownTargetKey(folder) ?? 'local'
   return key === 'local' || !hooks.has(key) ? { key: 'local', info: hook } : { key, info: hooks.get(key) ?? null }
 }
 
-let markTargetsKnown: () => void = () => undefined
-/** resolved once loadMissions has found every mission folder's target and hook info */
-const targetsKnown = new Promise<void>((resolve) => (markTargetsKnown = resolve))
+let markLoaded: () => void = () => undefined
+/** resolved once loadMissions has read the stored missions */
+const loaded = new Promise<void>((resolve) => (markLoaded = resolve))
 
 /**
- * The resume command of a restored mission panel once every mission's target is known (missionResumeCommand is
- * synchronous: until then it has only this computer's hook info). Undefined when there's nothing to resume.
+ * The resume command of a restored mission panel once its folder's target and hook info are known
+ * (missionResumeCommand is synchronous: until then it has only this computer's hook info, and a WSL mission would
+ * resume with settings the distro can't open). Undefined when there's nothing to resume; rejects when the target's
+ * hook info couldn't be read, so the panel says so instead of running this computer's command.
  */
 export async function resumeWhenKnown(id: string): Promise<string[] | undefined> {
-  await targetsKnown
+  await loaded
+  const m = getMission(id)
+  if (!m) return undefined
+  await hookFor(m.cwd).catch((e: unknown) => {
+    throw new Error(`Couldn't read where this mission runs (${m.cwd}): ${String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')}`)
+  })
   return missionResumeCommand(id)
 }
 
@@ -77,10 +96,10 @@ export async function loadMissions(): Promise<void> {
   const now = Date.now()
   const list = (store?.missions ?? []).map((m) => (isLive(m.status) ? patchMission(m, { status: 'ended' }, m.updatedAt || now) : m))
   missions.set({ list })
-  // each folder's target and hook info, for the resume of a restored panel (resumeWhenKnown): a WSL mission resumes
-  // with its distro's settings path
+  markLoaded()
+  // each folder's target and hook info, warmed for the resume of a restored panel (resumeWhenKnown asks again for its
+  // own folder, so a failure here is only a cold cache)
   await Promise.all([...new Set(list.map((m) => m.cwd).filter(Boolean))].map((cwd) => hookFor(cwd).catch(() => undefined)))
-  markTargetsKnown()
   // missions whose last reply was written after the Stop hook read the transcript (fixed since; this recovers older ones)
   for (const m of list) if (!m.report && m.transcriptPath && !m.factory && !m.eval && !m.explains) void rereadReply(m.id)
 }
@@ -142,7 +161,10 @@ export function missionResumeCommand(id: string): string[] | undefined {
   const options = { ...m.options, print: undefined }
   const { key, info } = hookNow(m.cwd)
   if (usesHooks(m) && m.sessionId) return agentCommand(agent, options, undefined, m.title, { settingsPath: info?.settingsPath, resume: m.sessionId, mcp: mcpFor(id, info), target: key })
-  if (!usesHooks(m) && agent.canResume && m.status !== 'starting') return agentCommand(agent, options, undefined, m.title, { resume: true, mcp: mcpFor(id, info), target: key })
+  // an agent with hooks that ran without them (WSL interop off) has no session id, and "continue latest" could pick
+  // up a session someone else started in the folder: nothing to resume, its prompt starts it again on a click
+  if (agent.hooks && m.noHooks) return undefined
+  if (!usesHooks(m) && agent.canResume && m.status !== 'starting') return agentCommand(agent, options, undefined, m.title, { resume: true, mcp: m.noHooks ? undefined : mcpFor(id, info), target: key })
   return undefined
 }
 
@@ -211,6 +233,8 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   const title = input.title?.trim() || input.prompt.trim().split('\n')[0].slice(0, 60) || `${agent.name} session`
   const id = `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   let cwd = input.cwd ?? input.root
+  // the target's hook info before anything is made: a mission that can't start leaves no worktree behind
+  await hookFor(cwd)
   let worktree: Mission['worktree']
   const repo = await window.api.git.isRepo(input.root)
   if (input.worktree && repo) {
@@ -284,7 +308,8 @@ export async function focusOrResume(id: string): Promise<void> {
   // its terminal is still open but the agent exited (a print-mode stage): continue the session right there,
   // instead of showing the old output, where Enter would run the whole prompt again
   if (panel && !isLive(m.status) && terminalStatus(panel) === 'exited') {
-    const again = missionResumeCommand(id)
+    // resumed with its target's settings, or (when they can't be read) not here
+    const again = (await hookFor(m.cwd).then(() => true, () => false)) ? missionResumeCommand(id) : undefined
     if (again && focusPanel(panel)) {
       restartTerminal(panel, again)
       update(id, { status: 'starting' })
@@ -298,7 +323,7 @@ export async function focusOrResume(id: string): Promise<void> {
   openTerminal({
     cwd: m.cwd,
     title: m.title,
-    command: resume ?? agentCommand(agent, m.options, await launchPrompt(id, m.prompt, m.cwd), m.title, { settingsPath: m.noHooks ? undefined : info?.settingsPath, role: roleFor(m.options), mcp: mcpFor(id, info), target: key }),
+    command: resume ?? agentCommand(agent, m.options, await launchPrompt(id, m.prompt, m.cwd), m.title, { settingsPath: m.noHooks ? undefined : info?.settingsPath, role: roleFor(m.options), mcp: m.noHooks ? undefined : mcpFor(id, info), target: key }),
     env: missionEnv(id),
     missionId: id
   })

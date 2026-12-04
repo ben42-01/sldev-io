@@ -171,21 +171,29 @@ export function hookInfoFor(target: WorkspaceTarget, access: TargetAccess): Targ
       throw new Error("Docker projects aren't supported yet")
     case 'wsl': {
       if (access.interop === false) return { port: info.port, token: info.token, noHooks: access.interopOff ?? 'WSL interop is off in this distro.' }
-      const exe = access.toTarget(written.node)
+      const file = join(written.dir, 'claude-hooks-wsl.json')
+      let exe: string, settingsPath: string
+      try {
+        exe = access.toTarget(written.node)
+        settingsPath = access.toTarget(file)
+      } catch {
+        // the executable or the app's data on a drive the distro can't name (a portable copy on a network share):
+        // the mission is followed from its terminal instead of failing to start
+        return { port: info.port, token: info.token, noHooks: `The app's files (${written.node}, ${written.dir}) have no path inside this WSL distro, so agents there can't run them to report back. Install sldev-io on a local drive (C:, D:…) to get hooks and the sldev tools.` }
+      }
       if (!written.wslSettings) {
         const hooks: Record<string, unknown> = {}
         for (const e of EVENTS) {
           const command = interopHookCommand(exe, written.relay, e)
           hooks[e] = [{ ...(e === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }]
         }
-        const file = join(written.dir, 'claude-hooks-wsl.json')
         writeFileSync(file, JSON.stringify({ hooks }, null, 2))
         written.wslSettings = file
       }
       return {
         port: info.port,
         token: info.token,
-        settingsPath: access.toTarget(written.wslSettings),
+        settingsPath,
         // the script is read by the Windows executable, so it keeps its Windows path; WSLENV carries the variable back
         mcp: { command: exe, script: written.script, env: { ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' } }
       }

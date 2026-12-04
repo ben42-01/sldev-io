@@ -233,6 +233,17 @@ describe.skipIf(process.platform === 'win32')('missions through the fake distro'
     }
   })
 
+  it("binfmt_misc not mounted at all: interop is unknown (counts as on), not off", async () => {
+    on()
+    set('FAKE_WSL_BINFMT', '0')
+    const env = await distroEnv('Ubuntu')
+    expect(env?.path).toBeTruthy()
+    expect(env?.interop).toBeUndefined()
+    const info = await missionHookInfo(shop)
+    expect(info?.noHooks).toBeUndefined()
+    expect(info?.settingsPath).toBeTruthy()
+  })
+
   it("a CODEX_HOME that isn't absolute is unknown: Codex usage is then not available, never guessed", async () => {
     on()
     bashrc('Ubuntu', 'export PATH=/usr/bin:/bin\nexport CODEX_HOME=relative/codex\n')

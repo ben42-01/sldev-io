@@ -135,6 +135,10 @@ interface Session {
   env?: Record<string, string>
   ssh?: string
   autostart: boolean
+  /** a restored panel's real command, known later (holdCommand): Enter waits for it, and asks again after a failure */
+  ready?: () => Promise<string | string[] | undefined>
+  /** that ask, while it's in flight */
+  waiting?: Promise<boolean>
   /** bumped on every (re)start so stale timers/events from an old process are ignored */
   gen: number
   exitCode?: number
@@ -252,6 +256,7 @@ export function ensureTerminal(id: string, opts: TerminalOptions = {}): void {
     if (s.status === 'running' && broadcast.has(id)) {
       for (const bid of broadcast) if (sessions.get(bid)?.status === 'running') window.api.pty.write(bid, d)
     } else if (s.status === 'running') window.api.pty.write(id, d)
+    else if (s.status === 'idle' && s.ready && d === '\r') void settleHold(s).then((ok) => (ok && s.status === 'idle' ? startPty(s) : undefined))
     else if ((s.status === 'exited' || s.status === 'idle') && d === '\r') void startPty(s)
   })
   term.onBinary((d) => s.status === 'running' && window.api.pty.write(id, d))
@@ -388,7 +393,7 @@ export function terminalInfo(id: string): { status: TerminalStatus; exitCode?: n
  * Replaces the command of a terminal that hasn't run yet (a restored panel waiting for Enter): what Enter will run.
  * A terminal that started is left alone. True when it was replaced.
  */
-export function setPendingCommand(id: string, command: string | string[]): boolean {
+function setPendingCommand(id: string, command: string | string[]): boolean {
   const s = sessions.get(id)
   if (!s || s.status !== 'idle' || s.command === undefined) return false
   if (JSON.stringify(command) === JSON.stringify(s.command)) return true
@@ -400,6 +405,39 @@ export function setPendingCommand(id: string, command: string | string[]): boole
     s.term.write(`\x1b[2m[${shownCommand(s, true)}] Press Enter to run\x1b[0m\r\n`)
   }
   return true
+}
+
+/**
+ * A terminal waiting for Enter whose command is known only later (a restored WSL mission resumes with its distro's
+ * hook settings, read after the panel opens): until `ready` answers, Enter waits for it instead of running the
+ * stand-in. A failure is shown in the terminal, and Enter asks again.
+ */
+export function holdCommand(id: string, ready: () => Promise<string | string[] | undefined>): void {
+  const s = sessions.get(id)
+  if (!s || s.status !== 'idle') return
+  s.ready = ready
+  void settleHold(s)
+}
+
+/** Waits for a held command: true once it's known (and set), false after showing why it couldn't be. */
+function settleHold(s: Session): Promise<boolean> {
+  const ready = s.ready
+  if (!ready) return Promise.resolve(true)
+  s.waiting ??= ready()
+    .then(
+      (command) => {
+        s.ready = undefined
+        if (command) setPendingCommand(s.id, command)
+        return true
+      },
+      (err: unknown) => {
+        const msg = String(err).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')
+        s.term.write(`\x1b[31m${msg}\x1b[0m\r\n\x1b[2m[Press Enter to try again]\x1b[0m\r\n`)
+        return false
+      }
+    )
+    .finally(() => (s.waiting = undefined))
+  return s.waiting
 }
 
 /** Kill whatever is running and start it again in the same panel (optionally with an updated command). */

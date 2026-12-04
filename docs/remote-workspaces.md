@@ -113,7 +113,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
 | W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (PR #51) |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (this PR; real-Windows checks in W4) |
-| W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
+| W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`; agent tasks name the alias installed in the distro (`state/tasks.ts` passes no `target` to `agentCommand` yet). | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
 
 ### W0: where it landed
@@ -170,13 +170,17 @@ with `/u`; values cross as they are, so translating host paths in them (`/p`, ho
   CLI never calls it) answers `missions:hookInfo(folder)`, through `src/main/missionTargets.ts`, which also answers
   `agents:installed(bins, folder)`, `project:targetPaths` and the path mapping for hooks, MCP and usage. Local: exactly
   `hookInfo()`. WSL: `claude-hooks-wsl.json` (written once, next to `claude-hooks.json`) whose hook command is
-  `interopHookCommand` (`src/shared/workspaceTarget.ts`): `ELECTRON_RUN_AS_NODE=1 WSLENV=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID${WSLENV:+:$WSLENV} '<exe /mnt/c/…>' '<relay, Windows path>' <Event>`,
-  each path `sh`-quoted. `settingsPath` and the MCP command are the distro's paths (`toTarget`), the MCP script keeps its
+  `interopHookCommand` (`src/shared/workspaceTarget.ts`): `ELECTRON_RUN_AS_NODE=1 WSLENV=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID[:<the distro's WSLENV without those names>] '<exe /mnt/c/…>' '<relay, Windows path>' <Event>`,
+  each path `sh`-quoted. The inherited WSLENV lists our names flagged `/u` (the way in); a short `sh` loop drops them, since
+  which of two entries for one name WSL takes isn't documented. When the app's executable or data folder has no path in
+  the distro (a portable copy on a share), `hookInfoFor` returns `noHooks` (tracked from the terminal) rather than throwing,
+  and `startMission` asks for the hook info before it makes the worktree. `settingsPath` and the MCP command are the distro's paths (`toTarget`), the MCP script keeps its
   Windows path, and the MCP env is `{ ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' }`. `wslEnv` is unchanged:
   the hook command is the one place that sends variables back. Docker throws "not supported yet" there, for D2.
 - **Interop** is read in the PATH read: the same `bash -lic` prints the PATH, `interop=1|0` (any
-  `/proc/sys/fs/binfmt_misc/WSLInterop*`) and `${CODEX_HOME:-$HOME/.codex}`, each closed by the mark (`parseDistroEnv`). No
-  answer counts as on. With interop off, `hookInfo` has `noHooks` (why, and `[interop] enabled=true` in `/etc/wsl.conf`,
+  `/proc/sys/fs/binfmt_misc/WSLInterop*`; nothing when binfmt_misc isn't mounted, no `register` there) and
+  `${CODEX_HOME:-$HOME/.codex}`, each closed by the mark (`parseDistroEnv`). No answer counts as on. The answer is kept for
+  the app's life, so turning interop on needs a restart of sldev-io (the hint says so). With interop off, `hookInfo` has `noHooks` (why, and `[interop] enabled=true` in `/etc/wsl.conf`,
   then `wsl --shutdown`) and neither settings nor MCP: every agent starts without them, the mission stores `noHooks`, is
   tracked from its terminal (`usesHooks(m)` in `state/missions.ts` replaces `agent.hooks` for tracking), and its details
   (`statusSource(agent, m.noHooks)`) and the project hint (`ProjectTarget.interop: false`) say so.
@@ -324,7 +328,11 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
   `\\wsl.localhost` in transcript paths; interop really off (`/etc/wsl.conf`, `wsl --shutdown`) and the binfmt check
   right; per-hook cost (100–300 ms expected) and hooks within their 10 s timeout on a cold distro; a multi-line prompt
   with quotes to a real Claude in the distro and a long brief read from `/mnt/c/…`; Codex's session logs found under
-  the distro's home; a restored WSL mission resuming with the WSL settings.
+  the distro's home; a restored WSL mission resuming with the WSL settings. From W2's review: which entry WSL takes when
+  WSLENV names a variable twice (the hook command now removes the duplicates, check the hook env still crosses);
+  a distro with a custom `[automount] root` (drives at `/c/…`): `toTarget` assumes `/mnt/<drive>` and
+  `claude-hooks-wsl.json` is one file for every distro (could come from `wslpath -u` in the PATH read); a binfmt_misc
+  that isn't mounted (interop reported unknown); the app run from a network share (missions start without hooks).
 - **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
   with node and the fake agents copied in), with the project mounted.
 

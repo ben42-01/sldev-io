@@ -61,11 +61,13 @@ module.exports = async (h) => {
   const pills = () =>
     h.js(`Object.fromEntries([...document.querySelectorAll('.mission-card')].map(c => [c.querySelector('.mission-title').textContent, c.querySelector('.mission-head .spill').textContent]))`)
   const mission = (title) => h.js(`window.api.store.get('missions').then(s => s.missions.find(m => m.title === ${JSON.stringify(title)}))`)
-  const launch = async (agent, prompt) => {
+  const launch = async (agent, prompt, { worktree } = {}) => {
     await h.click('.btn', 'New mission')
     h.expect(await h.until(() => h.js(`!!document.querySelector('.form select option[value=${agent}]')`), 4000), `the New mission form offers ${agent}`)
     await h.setValue('.form select', agent, `e.querySelector('option[value=${agent}]')`)
     await h.setValue('.form textarea', prompt)
+    // the form knows the folder is a repository only once it checked: wait for it, so the mission gets its worktree
+    if (worktree) h.expect(await h.until(() => h.js(`document.querySelector('.form').textContent.includes('new worktree from')`), 6000), 'the form will start it in a new worktree')
     await h.wait(300)
     await h.click('.form .btn.primary', 'Launch')
   }
@@ -102,7 +104,7 @@ module.exports = async (h) => {
 
   // ── a Claude mission in the distro ──
   let mark = calls().length
-  await launch('claude', 'Claude in WSL WSL_TOOLS')
+  await launch('claude', 'Claude in WSL WSL_TOOLS', { worktree: true })
   const claude = (want) => h.until(async () => (await pills())['Claude in WSL WSL_TOOLS'] === want, 15000)
   h.expect(await claude('Needs you'), 'claude: the permission hook → Needs you')
   h.expect(await claude('Ready for you'), 'claude: the Stop hook → Ready for you')
@@ -111,7 +113,7 @@ module.exports = async (h) => {
   h.expect(!!settings && settings === path.join(h.userData, 'claude-hooks-wsl.json'), `--settings names the WSL hook settings (${settings})`)
   const hooksFile = JSON.parse(fs.readFileSync(path.join(h.userData, 'claude-hooks-wsl.json'), 'utf8'))
   const cmd = hooksFile.hooks.Stop[0].hooks[0].command
-  h.expect(cmd.startsWith('ELECTRON_RUN_AS_NODE=1 WSLENV=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID') && cmd.includes("hook-relay.cjs' Stop"), `the hook command runs the app's executable with the relay (${cmd.slice(0, 90)}…)`)
+  h.expect(cmd.includes('w=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID;') && cmd.includes('ELECTRON_RUN_AS_NODE=1 WSLENV=$w ') && cmd.includes("hook-relay.cjs' Stop"), `the hook command runs the app's executable with the relay (${cmd.slice(0, 90)}…)`)
   const mcp = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.sldev
   h.expect(mcp.env.WSLENV === 'ELECTRON_RUN_AS_NODE' && mcp.env.ELECTRON_RUN_AS_NODE === '1', 'the MCP server starts the executable with ELECTRON_RUN_AS_NODE crossing via WSLENV')
   const prompt = argv[argv.length - 1]
@@ -130,7 +132,8 @@ module.exports = async (h) => {
   h.expect(tools[2].includes('/home/ann/shop/.sldev/memory.md') && !tools[2].includes(root), `sldev_recall names files by their distro paths (${tools[2].split('\n')[0]})`)
   h.expect(/^\/home\/ann\/\S+\/\.sldev\/drafts\/mission-wsl-check\.md: OK/.test(tools[3]) && !tools[3].includes(root), `sldev_check reads a file by its distro path (${tools[3].split('\n')[0]})`)
   // in a worktree, it says where the app reads drafts, as the distro sees it
-  if (m?.worktree) h.expect(tools[3].includes('reads drafts from /home/ann/shop/.sldev/drafts'), `and where drafts go (${tools[3].split('\n').pop()})`)
+  h.expect(!!m?.worktree, 'the Claude mission runs in its worktree')
+  h.expect(tools[3].includes('reads drafts from /home/ann/shop/.sldev/drafts'), `and where drafts go (${tools[3].split('\n').pop()})`)
   await h.click('.mission-title', 'Claude in WSL WSL_TOOLS')
   const dialog = () => h.js(`document.querySelector('dialog[open]')?.textContent ?? ''`)
   h.expect(await h.until(async () => (await dialog()).includes('its hooks report every prompt'), 3000), 'the details say its status comes from its hooks')
