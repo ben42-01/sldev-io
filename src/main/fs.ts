@@ -52,13 +52,23 @@ export async function walkFiles(root: string, limit = 20000): Promise<string[]> 
 /** How often a folder `fs.watch` can't see (a WSL distro's, over the 9P share) is read again while it's watched. */
 export const POLL_MS = 2000
 
-/** Names, types, sizes and mtimes of a folder's entries: it changes when something in the folder does. */
-export async function dirSignature(dir: string): Promise<string> {
+/** Past this many entries a polled folder is signed by names and types alone (each lstat is a 9P round trip). */
+export const STAT_CAP = 500
+
+/**
+ * Names and types of a folder's entries, plus each file's size and mtime while there are at most STAT_CAP: it changes
+ * when something in the folder does. Subfolders aren't stat'ed: their mtime changes with what's inside them, which
+ * their own watcher reports, and the tree only shows them by name.
+ */
+export async function dirSignature(dir: string, cap = STAT_CAP): Promise<string> {
   const dirents = await fsp.readdir(dir, { withFileTypes: true })
+  const stat = dirents.length <= cap
   const parts = await Promise.all(
     dirents.map(async (d) => {
+      const type = d.isDirectory() ? 'd' : d.isSymbolicLink() ? 'l' : 'f'
+      if (!stat || type === 'd') return `${d.name}\0${type}`
       const s = await fsp.lstat(join(dir, d.name)).catch(() => null)
-      return `${d.name}\0${d.isDirectory() ? 'd' : d.isSymbolicLink() ? 'l' : 'f'}\0${s ? `${s.size}:${s.mtimeMs}` : '?'}`
+      return `${d.name}\0${type}\0${s ? `${s.size}:${s.mtimeMs}` : '?'}`
     })
   )
   return parts.sort().join('\n')

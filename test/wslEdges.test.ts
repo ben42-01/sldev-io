@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { EXEC_ARGS, isWslPath, parseDistroList, parseDistroVersions, PATH_PRELUDE, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
+import { EXEC_ARGS, isWslPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
 import { defaultShell, exec, execShell, pathResolver, ptyLaunch, setShellOverride, setTargetResolver, spawnShell } from '../src/main/exec'
 import { cloneDistros, distroHome, distroPath, knownVersions, parseMarkedPath, projectTarget, resetWslCaches } from '../src/main/wsl'
 import { run, uses } from '../src/main/git'
@@ -111,8 +111,8 @@ describe('wrapArgv edges', () => {
     expect(wrapArgv(ubuntu, ['ls'], 'D:\\My Work\\app').args.slice(0, 4)).toEqual(['-d', 'Ubuntu', '--cd', '/mnt/d/My Work/app'])
   })
 
-  it('keeps each nasty prompt one element in shellArgv too (the last element: the PATH prelude line, then the command unchanged)', () => {
-    for (const p of NASTY_PROMPTS.filter(Boolean)) expect(shellArgv(ubuntu, p)!.at(-1)).toBe(`${PATH_PRELUDE}\n${p}`)
+  it('keeps each nasty prompt one element in shellArgv too (the last element, after bash -c, unchanged)', () => {
+    for (const p of NASTY_PROMPTS.filter(Boolean)) expect(shellArgv(ubuntu, p)!.slice(-4)).toEqual(['sldev', 'bash', '-c', p])
   })
 })
 
@@ -459,6 +459,8 @@ describe.skipIf(process.platform === 'win32')('W1: the distro caches (PATH, $HOM
     expect(await distroPath('Ubuntu', 500)).toBeNull()
     expect(Date.now() - started).toBeLessThan(5000)
     expect((await exec(ubuntu, ['sh', '-c', 'echo still runs'], repo)).stdout).toBe('still runs\n')
+    // a failed read isn't kept: the hint reads again (failing fast now, as a .bashrc that exits before the PATH)
+    bashrc('exit 0')
     expect(await projectTarget(join(root, 'Ubuntu', 'repo'))).toEqual({ kind: 'wsl', distro: 'Ubuntu', version: 2, pathNote: expect.stringMatching(/node, npm/) })
   })
 

@@ -33,8 +33,14 @@ export function distros(): Promise<WslDistro[]> {
 
 async function readDistros(): Promise<WslDistro[]> {
   const r = await proc.exec({ kind: 'local' }, [proc.wslExe(), '-l', '-v'], undefined, { timeout: 15000 })
-  if (r.code !== 0) throw new Error(`wsl.exe -l -v failed: ${r.stderr.replace(/\0/g, '').trim() || `exit ${r.code}`}`)
-  return parseDistroVersions(r.stdout)
+  if (r.code === 0) return parseDistroVersions(r.stdout)
+  // Windows without WSL (no wsl.exe), or WSL with no distro installed (exits non-zero with its "no installed
+  // distributions" text, Wsl/…DISTRO_NOT_FOUND, or the install help of an inbox wsl.exe): no distros, not an error.
+  // A timeout or another Wsl/ error code still is one.
+  if (r.error?.code === 'ENOENT') return []
+  const text = `${r.stdout}\n${r.stderr}`.replace(/\0/g, '')
+  if (!r.killed && !parseDistroVersions(r.stdout).length && (!/Wsl\//.test(text) || /DISTRO_NOT_FOUND/.test(text))) return []
+  throw new Error(`wsl.exe -l -v failed: ${r.stderr.replace(/\0/g, '').trim() || `exit ${r.code}`}`)
 }
 
 /** Versions by lowercase name for the synchronous resolver; undefined until loaded (a WSL path then counts as WSL 2). */
@@ -50,7 +56,7 @@ const paths = new Map<string, Promise<string | null>>()
 /**
  * The distro's PATH from `bash -lic` (nvm and the like set it in .bashrc, which `bash -lc` skips), between marks
  * so whatever the shell prints around it is ignored. Null when it fails or times out: spawns then keep `bash -lc`'s
- * PATH. Read once per distro; the script is fixed, nothing is quoted into it.
+ * PATH. Read once per distro (again after a failure); the script is fixed, nothing is quoted into it.
  */
 export function distroPath(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise<string | null> {
   const key = distro.toLowerCase()
@@ -58,6 +64,8 @@ export function distroPath(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise
   if (!p) {
     p = readPath(distro, timeoutMs).then((path) => {
       proc.setDistroPath(distro, path)
+      // a failed read (a cold distro start with nvm in .bashrc can pass the timeout) is tried again next time
+      if (!path) paths.delete(key)
       return path
     })
     paths.set(key, p)

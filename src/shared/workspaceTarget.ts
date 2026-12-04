@@ -48,7 +48,7 @@ export const PATH_PRELUDE = `[ -n "$${WSL_PATH_VAR}" ] && PATH="$${WSL_PATH_VAR}
 export const EXEC_ARGS = `${PATH_PRELUDE}; exec "$@"`
 
 // `\\?\UNC\` is the long-path form Node gives for long paths and some realpath results
-const UNC = /^(?:[\\/]{2}\?[\\/]UNC[\\/]|[\\/]{2})(wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i
+const UNC = /^((?:[\\/]{2}\?[\\/]UNC[\\/]|[\\/]{2})(?:wsl\.localhost|wsl\$)([\\/])([^\\/]+))(?:[\\/](.*))?$/i
 const DRIVE = /^([A-Za-z]):(?:[\\/](.*))?$/
 
 /**
@@ -57,7 +57,7 @@ const DRIVE = /^([A-Za-z]):(?:[\\/](.*))?$/
  */
 export function isWslPath(hostPath: string, opts: PathOptions = {}): { distro: string; path: string } | null {
   const m = UNC.exec(hostPath)
-  if (m) return { distro: m[2], path: linuxPath(m[3] ?? '') }
+  if (m) return { distro: m[3], path: linuxPath(m[4] ?? '') }
   const under = underRoot(hostPath, opts)
   if (under === null) return null
   const [distro, ...rest] = under.split('/').filter(Boolean)
@@ -103,11 +103,21 @@ export function toTarget(target: WorkspaceTarget, hostPath: string, opts: PathOp
   }
 }
 
+export interface HostOptions extends PathOptions {
+  /**
+   * A host path the result should look like: when it's a UNC path in the same distro, its head (`\\wsl$\Ubuntu`,
+   * `\\?\UNC\wsl.localhost\Ubuntu`, either slash) is kept, so a path git printed for a project opened as `\\wsl$\…`
+   * compares equal to the project's own folder. Without it, `\\wsl.localhost\<distro>\…`.
+   */
+  like?: string
+}
+
 /**
  * A path inside the target → where the host finds it. Identity for local. With a test root, a path already under it
- * is left as it is: the fake wsl.exe doesn't chroot, so git in it prints host paths.
+ * is left as it is: the fake wsl.exe doesn't chroot, so git in it prints host paths. A Linux name containing `\`
+ * (legal there) doesn't survive the trip: the host reads it as a separator.
  */
-export function toHost(target: WorkspaceTarget, targetPath: string, opts: PathOptions = {}): string {
+export function toHost(target: WorkspaceTarget, targetPath: string, opts: HostOptions = {}): string {
   switch (target.kind) {
     case 'local':
       return targetPath
@@ -120,6 +130,8 @@ export function toHost(target: WorkspaceTarget, targetPath: string, opts: PathOp
       if (opts.testRoot) return [trimRoot(opts.testRoot), target.distro, ...parts].join('/')
       // drives are mounted lowercase; /mnt/C is an ordinary (case-sensitive) folder
       if (parts[0] === 'mnt' && /^[a-z]$/.test(parts[1] ?? '')) return `${parts[1].toUpperCase()}:\\${parts.slice(2).join('\\')}`
+      const like = opts.like ? UNC.exec(opts.like) : null
+      if (like && like[3].toLowerCase() === target.distro.toLowerCase()) return [like[1], ...parts].join(like[2])
       return `\\\\wsl.localhost\\${target.distro}\\${parts.join('\\')}`
     }
   }
@@ -145,8 +157,10 @@ export function wrapArgv(target: WorkspaceTarget, argv: string[], cwd: string | 
 
 /**
  * A typed command line (runtime, task, setup) for a target: the one place a string is a shell command, as it is
- * for local ones. Null for local: callers keep today's platform shell. In WSL the PATH prelude goes on a line of
- * its own before the command, so the command itself is parsed exactly as typed.
+ * for local ones. Null for local: callers keep today's platform shell. In WSL it runs as the argv `bash -c
+ * <command>` through the same exec script as any argv: the command is parsed exactly as typed, and the inner bash
+ * gets one simple command to exec. A two-line script (prelude, then the command) made bash before 5.1 fork the
+ * command, so a kill reached bash and left the command running in the distro.
  */
 export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string, opts: WrapOptions = {}): string[] | null {
   switch (target.kind) {
@@ -155,7 +169,7 @@ export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string
     case 'docker':
       throw new Error(DOCKER)
     case 'wsl':
-      return [wslExe(opts), ...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', `${PATH_PRELUDE}\n${command}`]
+      return [wslExe(opts), ...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'bash', '-c', command]
   }
 }
 

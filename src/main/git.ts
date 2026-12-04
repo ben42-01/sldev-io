@@ -55,10 +55,11 @@ const git = (args: string[], cwd: string, timeout?: number): Promise<ExecResult>
 /**
  * Paths cross into git and back here, and nowhere else: a path argument goes as the target of `cwd` sees it, a path
  * git printed comes back as the host's. Both are identity for a local project, so the rest of this module and every
- * caller keep working with host paths.
+ * caller keep working with host paths, in the form `cwd` has: a project opened as `\\wsl$\…` gets `\\wsl$\…` back,
+ * never a second spelling of its own folder.
  */
 const toGit = (cwd: string, p: string): string => proc.targetPath(proc.targetFor(cwd), p)
-const fromGit = (cwd: string, p: string): string => (p ? proc.hostPath(proc.targetFor(cwd), p) : p)
+const fromGit = (cwd: string, p: string): string => (p ? proc.hostPath(proc.targetFor(cwd), p, cwd) : p)
 
 /** The working tree's top folder, as a host path. */
 async function toplevel(cwd: string): Promise<string> {
@@ -268,8 +269,9 @@ export async function worktreeStatuses(infos: WorktreeInfo[]): Promise<Record<st
     ...[...remote.values()].map(async (group) => {
       // a base or branch starting with a dash would be an option to rev-list: such a worktree gets no status
       group = group.filter((w) => !w.base.startsWith('-') && !w.branch.startsWith('-'))
-      if (!group.length) return
-      const cwd = group[0].repo
+      // one stale worktree's repo that's gone would fail the whole distro's call before the script starts
+      const cwd = group.find((w) => existsSync(w.repo))?.repo
+      if (!cwd) return
       const args = worktreeStatusArgs(group, (p) => toGit(cwd, p))
       const r = await run('bash', ['-c', WORKTREE_STATUS_SCRIPT, 'sldev', ...args], cwd, 120000)
       Object.assign(out, worktreeStatusesFromSections(parseSections(r.stdout), group))

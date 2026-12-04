@@ -111,7 +111,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
-| W1 | **WSL projects.** Detect from the path, store the target, git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done on Linux with the fake wsl.exe (`wsl-project` e2e); the real-Windows checks wait for W4 |
+| W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done on Linux with the fake wsl.exe (`wsl-project` e2e); the real-Windows checks wait for W4 |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Not started |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
@@ -141,20 +141,25 @@ with `/u`; values cross as they are, so translating host paths in them (`/p`, ho
   whose first folder exists in the distro root (`/home/…`, `/root/…`) under it, and logs each call to `FAKE_WSL_LOG`.
 - **Distro caches** (`src/main/wsl.ts`, no electron): `wsl.exe -l -v` is read once on first need (the resolver counts an
   unknown distro as WSL 2 until then; `project:target` loads it first). The distro's PATH is read once per distro with
-  `bash -lic` between marks (8 s timeout) and handed to every non-interactive wsl spawn as `SLDEV_WSL_PATH` (WSLENV `/u`);
-  the fixed prelude `[ -n "$SLDEV_WSL_PATH" ] && PATH="$SLDEV_WSL_PATH"` in front of `exec "$@"` (and on its own line
-  before a typed command) sets it. Interactive terminals build their own. A failed read leaves `bash -lc`'s PATH and
+  `bash -lic` between marks (8 s timeout; a failed read is tried again on the next need) and handed to every non-interactive wsl spawn as `SLDEV_WSL_PATH` (WSLENV `/u`);
+  the fixed prelude `[ -n "$SLDEV_WSL_PATH" ] && PATH="$SLDEV_WSL_PATH"` in front of `exec "$@"` sets it. A typed
+  command (runtime, task, check) goes through the same script as the argv `bash -c <command>`: parsed as typed, and
+  exec'd on any bash (a prelude line before it made bash 5.0 fork it, so a kill missed it). Interactive terminals build their own. A failed read leaves `bash -lc`'s PATH and
   the hint says node may not be found.
 - **Git view.** `git:snapshot` (repo?, status, branches, worktrees) and `git:worktreeStatuses` (all worktrees) are one
   call each for every project. Locally they run the same commands as before; in WSL each is one `bash -c` script in the
   distro printing marked sections (`src/shared/git.ts`), with the branch format, paths and branches as positional
   arguments. A refresh is 2 wsl.exe calls whatever the number of worktrees (checked in `test/gitSnapshot.test.ts` and
   the e2e). git.ts turns path arguments into the distro's (`toGit`) and paths git prints into host paths (`fromGit`):
-  `--show-toplevel`, `worktree list`, `%(worktreepath)`, `--git-common-dir`.
-- **Explorer.** `DirWatchers` polls a WSL folder every 2 s (names, types, sizes, mtimes) instead of `fs.watch`.
+  `--show-toplevel`, `worktree list`, `%(worktreepath)`, `--git-common-dir`. `fromGit` keeps the UNC head of the folder
+  git ran in (`toHost`'s `like`), so a project opened as `\\wsl$\…` gets `\\wsl$\…` paths back, never a second
+  spelling of its own folder. Worktree statuses run from a repo of the group that still exists.
+- **Explorer.** `DirWatchers` polls a WSL folder every 2 s instead of `fs.watch`: names and types, plus files' sizes and
+  mtimes in a folder of at most 500 entries (`STAT_CAP`; each lstat is a 9P round trip). Subfolders aren't stat'ed.
 - **Hint and clone.** `project:target` answers the hint under the project's name ("Runs in WSL · Ubuntu", or the WSL 1
   convert command). New project → Clone has Where: this computer or a WSL 2 distro (`wsl:distros`), whose `$HOME`
-  (`wsl:home`) becomes the parent folder. Start from scratch in WSL waits for W2.
+  (`wsl:home`) becomes the parent folder; "This computer" puts the parent from before back. Windows without WSL, or
+  with no distro, lists none (not an error). Start from scratch in WSL waits for W2.
 - `just --summary` gets 8 s in a distro (3 s locally). gh calls on a WSL project run in the distro (`run()` resolves by
   `cwd`) and fail with gh's error when it's missing there; making them work is W3. `git diff --no-index` uses `/dev/null`
   for a distro project on Windows, not `NUL`.
@@ -256,7 +261,11 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 - **WSL for real:** GitHub's Windows runners can't run WSL 2 reliably, so before W4 ships someone runs the
   checklist on a real Windows 11 machine: open a WSL project, a Claude mission with hooks, Codex, a multi-line
   prompt with quotes (the argv must survive `wsl.exe`; this is the riskiest single thing, see the "need" bug in
-  `AGENTS.md`), interop off, Review on a PR, Board pick-up, the editors.
+  `AGENTS.md`), interop off, Review on a PR, Board pick-up, the editors. From W1's review: a project opened as
+  `\\wsl$\…` (worktree paths and mission folders in the same form), a task timeout on a bash 5.0 distro (Ubuntu
+  20.04) leaving no process in the distro, cancelling a clone into WSL (does the distro's git die with wsl.exe before
+  the cleanup deletes over 9P?), a cold start (`wsl --shutdown`, then open the project: is the PATH read in 8 s?),
+  Explorer polling with a big folder expanded, and Clone on Windows without WSL installed.
 - **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
   with node and the fake agents copied in), with the project mounted.
 

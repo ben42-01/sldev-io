@@ -135,11 +135,11 @@ describe('shellArgv', () => {
     expect(shellArgv(local, 'npm test')).toBeNull()
   })
 
-  it('hands a typed command line to bash -lc in the distro', () => {
+  it('hands a typed command line to bash -c as one argv element, through the same exec script as any argv', () => {
     expect(shellArgv(ubuntu, 'npm run dev && echo "$PORT"', '\\\\wsl$\\Ubuntu\\srv\\app')).toEqual([
-      'wsl.exe', '-d', 'Ubuntu', '--cd', '/srv/app', '--exec', 'bash', '-lc', `${PATH_PRELUDE}\nnpm run dev && echo "$PORT"`
+      'wsl.exe', '-d', 'Ubuntu', '--cd', '/srv/app', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'bash', '-c', 'npm run dev && echo "$PORT"'
     ])
-    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc', `${PATH_PRELUDE}\nmake`])
+    expect(shellArgv(ubuntu, 'make', undefined, { wslExe: '/f/wsl.exe' })).toEqual(['/f/wsl.exe', '-d', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'bash', '-c', 'make'])
   })
 })
 

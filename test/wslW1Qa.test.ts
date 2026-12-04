@@ -9,7 +9,6 @@ import {
   isWslPath,
   parseDistroList,
   parseDistroVersions,
-  PATH_PRELUDE,
   shellArgv,
   targetForPath,
   toHost,
@@ -90,7 +89,7 @@ describe('test host root: mapping edges', () => {
 
   it('still reads real UNC paths with the root set, and writes them back as \\\\wsl.localhost', () => {
     expect(toTarget(ubuntu, '\\\\wsl$\\Ubuntu\\home\\ann', opts)).toBe('/home/ann')
-    // the host form of a path git printed is always \\wsl.localhost, also for a project opened as \\wsl$ (noted in qa.md)
+    // without `like` (the folder git ran in), the host form of a path git printed is \\wsl.localhost
     expect(toHost(ubuntu, toTarget(ubuntu, '\\\\wsl$\\Ubuntu\\home\\ann'))).toBe('\\\\wsl.localhost\\Ubuntu\\home\\ann')
     expect(toTarget(ubuntu, '\\\\?\\UNC\\wsl$\\Ubuntu\\home\\ann')).toBe('/home/ann')
   })
@@ -152,10 +151,10 @@ describe('nasty prompts and a nasty distro PATH through the W1 prelude', () => {
     expect(c.cwd).toBeUndefined()
   })
 
-  it('leaves a typed command exactly as typed after the prelude line', () => {
+  it('leaves a typed command exactly as typed, the last element after bash -c', () => {
     for (const p of NASTY_PROMPTS) {
       const a = shellArgv(ubuntu, p, '\\\\wsl.localhost\\Ubuntu\\x')!
-      expect(a.at(-1)).toBe(`${PATH_PRELUDE}\n${p}`)
+      expect(a.slice(-3)).toEqual(['bash', '-c', p])
     }
   })
 
@@ -177,7 +176,7 @@ describe('nasty prompts and a nasty distro PATH through the W1 prelude', () => {
       const out = bashExec({ [WSL_PATH_VAR]: evil }, '/usr/bin/env')
       expect(out.split('\n')).toContain(`PATH=${evil}`)
       expect(existsSync(join(dir, 'pwned-subst')) || existsSync(join(dir, 'pwned-tick')) || existsSync(join(dir, 'pwned-semi'))).toBe(false)
-      const typed = execFileSync('bash', ['-c', `${PATH_PRELUDE}\necho "$PATH"`], { encoding: 'utf8', env: { ...process.env, [WSL_PATH_VAR]: evil } })
+      const typed = execFileSync('bash', ['-c', EXEC_ARGS, 'sldev', 'bash', '-c', 'echo "$PATH"'], { encoding: 'utf8', env: { ...process.env, [WSL_PATH_VAR]: evil } })
       expect(typed).toBe(`${evil}\n`)
       expect(existsSync(join(dir, 'pwned-semi'))).toBe(false)
     } finally {

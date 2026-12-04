@@ -69,9 +69,12 @@ export function targetPath(target: WorkspaceTarget, hostPath: string): string {
   return toTarget(target, hostPath, pathOptions())
 }
 
-/** A path the target printed → the host's (toHost with the test root). A relative path is left as it is. */
-export function hostPath(target: WorkspaceTarget, p: string): string {
-  return target.kind === 'local' || !p.startsWith('/') ? p : toHost(target, p, pathOptions())
+/**
+ * A path the target printed → the host's (toHost with the test root). A relative path is left as it is. `like`: a
+ * host path whose UNC form (`\\wsl$\…`) the result keeps, usually the folder the command ran in.
+ */
+export function hostPath(target: WorkspaceTarget, p: string, like?: string): string {
+  return target.kind === 'local' || !p.startsWith('/') ? p : toHost(target, p, { ...pathOptions(), like })
 }
 
 /**
