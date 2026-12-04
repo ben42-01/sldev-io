@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { AgentOptions } from '@shared/types'
 import { applyProfile } from '@shared/profiles'
-import { useAgents } from '../state/agents'
+import { useAgentCheckError, useAgents } from '../state/agents'
+import { useProjectTarget } from '../state/project'
+import { installPlace } from '@shared/workspaceTarget'
 import { useProfiles } from '../state/profiles'
 import { openSettings } from '../lib/commands'
 
@@ -11,8 +13,11 @@ import { openSettings } from '../lib/commands'
  */
 const OTHER = '\u0000other'
 
-export function AgentOptionsFields({ value, onChange, showPrint = true, part }: { value: AgentOptions; onChange: (p: Partial<AgentOptions>) => void; showPrint?: boolean; part?: 'who' | 'how' }): React.JSX.Element {
-  const agents = useAgents()
+export function AgentOptionsFields({ value, onChange, showPrint = true, part, folder }: { value: AgentOptions; onChange: (p: Partial<AgentOptions>) => void; showPrint?: boolean; part?: 'who' | 'how'; folder?: string }): React.JSX.Element {
+  // with a folder (the mission's project): installed where it runs, a WSL project's distro
+  const agents = useAgents(folder)
+  const checkError = useAgentCheckError(folder)
+  const target = useProjectTarget(folder ?? null)
   const profiles = useProfiles()
   const profile = profiles.find((p) => p.id === value.profile)
   /** typing a model the list doesn't have */
@@ -99,9 +104,10 @@ export function AgentOptionsFields({ value, onChange, showPrint = true, part }: 
         )}
       </div>
       {profile?.description && <div className="hint">{profile.description}</div>}
+      {checkError && <div className="hint">Couldn't check which agents are installed: {checkError}</div>}
       {agent.installed === false && (
         <div className="hint">
-          <code>{agent.bin}</code> isn't on your PATH.
+          <code>{agent.bin}</code> isn't {installPlace(target.loading ? null : target.target)}.
           {agent.install && (
             <>
               {' '}

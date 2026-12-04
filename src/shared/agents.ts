@@ -84,6 +84,8 @@ export interface CommandExtra {
   role?: string
   /** attach the sldev MCP server */
   mcp?: McpServerCommand
+  /** the target key (src/shared/workspaceTarget.ts targetKey) whose installed name argv[0] becomes; default local */
+  target?: string
 }
 
 export interface McpServerCommand {
@@ -92,11 +94,11 @@ export interface McpServerCommand {
   env: Record<string, string>
 }
 
-/** The sldev MCP server for one mission. */
-export const sldevMcp = (info: { command: string; script: string }, mission: string): McpServerCommand => ({
+/** The sldev MCP server for one mission; `env` comes with the hook info when its target needs more (WSL's WSLENV). */
+export const sldevMcp = (info: { command: string; script: string; env?: Record<string, string> }, mission: string): McpServerCommand => ({
   command: info.command,
   args: [info.script, '--mission', mission],
-  env: { ELECTRON_RUN_AS_NODE: '1' }
+  env: info.env ?? { ELECTRON_RUN_AS_NODE: '1' }
 })
 
 const tomlString = (s: string): string => JSON.stringify(s)
@@ -373,16 +375,18 @@ export function withKindModel(o: AgentOptions, kind: { cheap?: boolean } | undef
   return model ? { ...o, model } : o
 }
 
-let onPath: string[] | null = null
+/** executables found per target key (`local`, `wsl:<distro>`): a WSL project's agents are the distro's */
+const onPath = new Map<string, string[]>()
 
-/** Executables found on PATH (state/agents.ts), so an agent starts under whichever name is installed. */
-export function setInstalledBins(bins: string[]): void {
-  onPath = bins
+/** Executables found on a target's PATH (state/agents.ts), so an agent starts under whichever name is installed there. */
+export function setInstalledBins(bins: string[], target = 'local'): void {
+  onPath.set(target, bins)
 }
 
-/** The installed name of an agent's CLI: its bin, else the first installed alias. */
-export function installedBin(agent: AgentDef): string | undefined {
-  return [agent.bin, ...(agent.aliases ?? [])].find((b) => onPath?.includes(b))
+/** The installed name of an agent's CLI in a target: its bin, else the first installed alias. */
+export function installedBin(agent: AgentDef, target = 'local'): string | undefined {
+  const bins = onPath.get(target)
+  return [agent.bin, ...(agent.aliases ?? [])].find((b) => bins?.includes(b))
 }
 
 /** The argv that starts (or resumes) an agent session; the prompt is one element. */
@@ -392,13 +396,17 @@ export function agentCommand(agent: AgentDef, o: AgentOptions, prompt: string | 
   const parts = agent.build(o, p, name, agent.hooks ? { ...extra, role } : { resume: extra.resume })
   // right after the executable: global options come before subcommands like `codex exec`
   if (extra.mcp && agent.mcpArgs) parts.splice(1, 0, ...agent.mcpArgs(extra.mcp))
-  const bin = installedBin(agent)
+  const bin = installedBin(agent, extra.target)
   if (bin && parts[0] === agent.bin) parts[0] = bin
   return parts
 }
 
-/** How a mission's status is known for this agent, in one sentence for the mission details. */
-export function statusSource(a: AgentDef): string {
+/**
+ * How a mission's status is known for this agent, in one sentence for the mission details. `noHooks`: why its hooks
+ * and the sldev tools were left off for this mission (src/shared/types.ts Mission.noHooks).
+ */
+export function statusSource(a: AgentDef, noHooks?: string): string {
+  if (noHooks) return `${a.name} doesn't report its status here: ${noHooks} So sldev-io watches its terminal: output means working, 5 seconds of quiet means ready for you, and an approval prompt on screen or a bell means it needs you.`
   if (a.hooks) return `Status comes from ${a.name} itself: its hooks report every prompt, tool, approval and finish.`
   const tools = a.mcpArgs ? ` ${a.name} can also report its own status through the sldev tools.` : ''
   return `${a.name} doesn't report its status, so sldev-io watches its terminal: output means working, 5 seconds of quiet means ready for you, and an approval prompt on screen or a bell means it needs you.${tools}`

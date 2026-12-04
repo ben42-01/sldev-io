@@ -33,7 +33,7 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     // agents start under whichever name their CLI is installed as, so look before anything runs
-    void initWorkspace().then(refreshInstalledAgents)
+    void initWorkspace().then(() => refreshInstalledAgents())
     watchWindowErrors()
     void initUpdates()
     initBadge()

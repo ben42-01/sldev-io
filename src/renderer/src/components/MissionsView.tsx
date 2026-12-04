@@ -139,7 +139,8 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
   const [issue, setIssue] = useState<number | undefined>(was?.issue)
   /** other agents to run the same prompt on (a bake-off) */
   const [compare, setCompare] = useState<string[]>(was?.compare ?? [])
-  const agents = useAgents()
+  // installed where the project runs (a WSL project's distro), asked again each time the form opens
+  const agents = useAgents(root)
 
   // custom kinds are files the user edits in their editor: pick up changes when the window comes back
   useEffect(() => {
@@ -260,7 +261,7 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
     >
       <KindPicker kinds={kinds} value={kind} onChange={pickKind} root={projectRoot} />
       {/* a new agent clears the mode, so a read-only kind picks that agent's read-only mode again */}
-      <AgentOptionsFields part="who" value={options} onChange={setAgentOptions} />
+      <AgentOptionsFields part="who" value={options} onChange={setAgentOptions} folder={root} />
       {kind.readOnly && !getAgent(options.agent).readOnlyMode && <div className="hint">{getAgent(options.agent).name} has no read-only mode: the prompt asks it not to change anything, and its normal approvals still apply.</div>}
       {isRepo && <IssuePicker key={root} root={root} onPick={(i) => (setPrompt(issueText(i)), setTitle(i.title), setIssue(i.number))} />}
       <label className="field">
@@ -325,7 +326,7 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
               )}
             </>
           )}
-          <AgentOptionsFields part="how" value={options} onChange={setAgentOptions} showPrint={false} />
+          <AgentOptionsFields part="how" value={options} onChange={setAgentOptions} showPrint={false} folder={root} />
         </div>
       </details>
       {ready && !compare.length && (

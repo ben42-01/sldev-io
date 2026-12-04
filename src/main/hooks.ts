@@ -4,8 +4,9 @@ import { openSync, readSync, closeSync, fstatSync, writeFileSync } from 'fs'
 import { MCP_SERVER } from './mcpServer'
 import { handleMcp, type McpDeps } from './mcp'
 import { join } from 'path'
-import type { HookEvent } from '@shared/types'
+import type { HookEvent, HookInfo as TargetHookInfo } from '@shared/types'
 import { clipReport } from '@shared/missionPrompt'
+import { interopHookCommand, type WorkspaceTarget } from '@shared/workspaceTarget'
 
 /**
  * Claude Code hooks → sldev. Missions launch `claude --settings <file>` where the settings register
@@ -51,10 +52,17 @@ export interface HookServerOptions {
   node: string
   onHook: (e: HookEvent) => void
   mcp: McpDeps
+  /**
+   * A path in a hook payload (transcript_path) → where this machine reads it, for the mission that sent it: an agent
+   * in a WSL distro sends the distro's paths. The CLI passes none: its agents run here.
+   */
+  mapPath?: (mission: string, path: string) => string
 }
 
 let info: HookInfo | null = null
 let server: Server | null = null
+/** where the files were written and what runs them, for the per-target hook info */
+let written: { dir: string; node: string; relay: string; script: string; wslSettings?: string } | null = null
 
 export async function startHookServer(o: HookServerOptions): Promise<HookInfo> {
   const token = randomBytes(16).toString('hex')
@@ -73,7 +81,15 @@ export async function startHookServer(o: HookServerOptions): Promise<HookInfo> {
       res.writeHead(204).end()
       try {
         const { mission, event, input } = JSON.parse(body)
-        const evt = summarize(String(mission), String(event), safeJson(input))
+        const payload = safeJson(input)
+        if (o.mapPath && typeof payload.transcript_path === 'string' && payload.transcript_path) {
+          try {
+            payload.transcript_path = o.mapPath(String(mission), payload.transcript_path)
+          } catch {
+            // a path the mission's target can't name stays as it came
+          }
+        }
+        const evt = summarize(String(mission), String(event), payload)
         if (evt) o.onHook(evt)
       } catch {
         // malformed relay payload
@@ -122,6 +138,7 @@ export async function startHookServer(o: HookServerOptions): Promise<HookInfo> {
   // the server reads where to call from here, so the token never appears in a command line
   writeFileSync(join(dir, 'mcp-endpoint.json'), JSON.stringify({ port, token }), { mode: 0o600 })
   info = { port, token, settingsPath, mcp: { command: exec, script } }
+  written = { dir, node: o.node, relay, script }
   return info
 }
 
@@ -129,10 +146,66 @@ export function hookInfo(): HookInfo | null {
   return info
 }
 
+/** How a target sees the app's files and whether it can run the app's executable. */
+export interface TargetAccess {
+  /** a host path as the target sees it (`C:\…` → `/mnt/c/…` in WSL) */
+  toTarget: (hostPath: string) => string
+  /** the target can start Windows programs (WSL interop); undefined counts as yes */
+  interop?: boolean
+  /** said when it can't: why, and how to fix it */
+  interopOff?: string
+}
+
+/**
+ * The hook info for a mission whose folder is in `target`. Local: exactly hookInfo(). WSL: Claude's settings file for
+ * the distro (written once, next to claude-hooks.json) whose hook command runs the app's executable on Windows
+ * through interop, and the MCP server started the same way; without interop, neither (`noHooks` says why). Docker
+ * isn't supported yet. This is the one place that knows how a non-local agent reaches the app.
+ */
+export function hookInfoFor(target: WorkspaceTarget, access: TargetAccess): TargetHookInfo | null {
+  if (!info || !written) return null
+  switch (target.kind) {
+    case 'local':
+      return info
+    case 'docker':
+      throw new Error("Docker projects aren't supported yet")
+    case 'wsl': {
+      if (access.interop === false) return { port: info.port, token: info.token, noHooks: access.interopOff ?? 'WSL interop is off in this distro.' }
+      const file = join(written.dir, 'claude-hooks-wsl.json')
+      let exe: string, settingsPath: string
+      try {
+        exe = access.toTarget(written.node)
+        settingsPath = access.toTarget(file)
+      } catch {
+        // the executable or the app's data on a drive the distro can't name (a portable copy on a network share):
+        // the mission is followed from its terminal instead of failing to start
+        return { port: info.port, token: info.token, noHooks: `The app's files (${written.node}, ${written.dir}) have no path inside this WSL distro, so agents there can't run them to report back. Install sldev-io on a local drive (C:, D:…) to get hooks and the sldev tools.` }
+      }
+      if (!written.wslSettings) {
+        const hooks: Record<string, unknown> = {}
+        for (const e of EVENTS) {
+          const command = interopHookCommand(exe, written.relay, e)
+          hooks[e] = [{ ...(e === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }]
+        }
+        writeFileSync(file, JSON.stringify({ hooks }, null, 2))
+        written.wslSettings = file
+      }
+      return {
+        port: info.port,
+        token: info.token,
+        settingsPath,
+        // the script is read by the Windows executable, so it keeps its Windows path; WSLENV carries the variable back
+        mcp: { command: exe, script: written.script, env: { ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' } }
+      }
+    }
+  }
+}
+
 export function stopHookServer(): void {
   server?.close()
   server = null
   info = null
+  written = null
 }
 
 function safeJson(s: unknown): Record<string, unknown> {

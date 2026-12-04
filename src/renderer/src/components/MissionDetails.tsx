@@ -127,7 +127,7 @@ function MissionDetails({ id, onClose }: { id: string; onClose: () => void }): R
           m.cwd
         )}
       </div>
-      <p className="hint detail-tracking">{statusSource(agent)}</p>
+      <p className="hint detail-tracking">{statusSource(agent, m.noHooks)}</p>
 
       {following ? (
         <>

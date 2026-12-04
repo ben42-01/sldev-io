@@ -1,3 +1,5 @@
+import type { ProjectTarget } from './types'
+
 /**
  * Where a project's processes run: on this machine, in a WSL distro, or (later) in a container. Pure: no fs,
  * no env, no process. src/main/exec.ts is the only place that turns a target into a spawn; everything here
@@ -242,4 +244,59 @@ export function parseDistroVersions(out: Buffer | string): { name: string; versi
     rows.push({ name: cols[0], version: last === '1' ? 1 : 2, isDefault })
   }
   return rows
+}
+
+/**
+ * A string naming a target, for what's kept per target (installed agents, hook info): `local`, `wsl:<distro>`
+ * (lowercase: distro names are case-insensitive), `docker:<container>`.
+ */
+export function targetKey(target: WorkspaceTarget): string {
+  switch (target.kind) {
+    case 'local':
+      return 'local'
+    case 'wsl':
+      return `wsl:${target.distro.toLowerCase()}`
+    case 'docker':
+      return `docker:${target.container}`
+  }
+}
+
+/** One word for `sh`: single quotes, a `'` inside as `'\''`. */
+export function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+/** What a mission's hook relay reads from its environment: these must cross back from the distro to Windows. */
+export const HOOK_ENV = ['SLDEV_HOOK_PORT', 'SLDEV_HOOK_TOKEN', 'SLDEV_MISSION_ID'] as const
+
+/**
+ * The hook command Linux Claude runs (with `sh`) in a WSL distro: the app's own executable on Windows, through
+ * interop, as node, running the relay. WSLENV names what crosses back to the Windows process, unflagged so the
+ * values go as they are; interop doesn't translate arguments, so the relay is given as Windows sees it, the
+ * executable as the distro does (`/mnt/c/…`). The distro's own WSLENV is kept, but without our names: the mission's
+ * env lists them flagged `/u` (the way in), and which of two entries for one name WSL takes isn't documented.
+ */
+export function interopHookCommand(exe: string, relay: string, event: string): string {
+  const names = ['ELECTRON_RUN_AS_NODE', ...HOOK_ENV]
+  const keep = `set -f; w=${names.join(':')}; IFS=:; for v in $WSLENV; do case \${v%%/*} in ${names.join('|')}|'') ;; *) w=$w:$v ;; esac; done; unset IFS`
+  return `${keep}; ELECTRON_RUN_AS_NODE=1 WSLENV=$w ${shQuote(exe)} ${shQuote(relay)} ${event}`
+}
+
+/** The script that prints which of its arguments are commands in the target, one per line (`command -v`). */
+export const COMMANDS_SCRIPT = 'for b; do command -v "$b" >/dev/null 2>&1 && printf "%s\\n" "$b"; done; exit 0'
+
+/** That script's output: the names it printed, only those that were asked. */
+export function parseFoundCommands(out: string, asked: string[]): string[] {
+  const found = new Set(out.split(/\r?\n/).map((l) => l.trim()))
+  return asked.filter((b) => b && found.has(b))
+}
+
+/** The target key (targetKey) of what `project:target` answered: a WSL 1 distro's folder runs locally. */
+export function projectTargetKey(t: ProjectTarget): string {
+  return t.kind === 'wsl' && t.version === 2 ? targetKey({ kind: 'wsl', distro: t.distro }) : 'local'
+}
+
+/** Where an agent is missing, for "`claude` isn't …" hints: `on your PATH`, or `installed in the WSL distro Ubuntu`. */
+export function installPlace(t: ProjectTarget | null | undefined): string {
+  return t?.kind === 'wsl' && t.version === 2 ? `installed in the WSL distro ${t.distro}` : 'on your PATH'
 }

@@ -1,5 +1,5 @@
 import { DEFAULT_LEAD, leadRoles } from '@shared/lead'
-import type { AgentOptions, HookEvent, Mission, MissionStatus, SavedMission } from '@shared/types'
+import type { AgentOptions, HookEvent, HookInfo, Mission, MissionStatus, SavedMission } from '@shared/types'
 import { closePanel, focusPanel, getDockApi, openPanel, openTerminal, type OpenTerminalOptions } from '../dock/dockApi'
 import { patchMission, pushStatus } from '@shared/missionHistory'
 import { branchName, cleanBranchName } from '@shared/branch'
@@ -10,7 +10,8 @@ import { screenReport } from '@shared/screenReport'
 import { ASK_GENERIC, askLine } from '@shared/attention'
 import { playChime } from '../lib/sound'
 import { onTerminalEvent, restartTerminal, stopTerminal, terminalCursor, terminalStatus, terminalTail } from '../lib/terminals'
-import { getAgent } from './agents'
+import { ensureInstalledAgents, getAgent } from './agents'
+import { knownTargetKey } from './project'
 import { getProfile, profilesFor, roleFor } from './profiles'
 import { allKinds, getKind } from './missionKinds'
 import { withMemory } from '@shared/memory'
@@ -30,8 +31,63 @@ interface MissionsState {
 
 export const missions = createStore<MissionsState>({ list: [], panels: {} })
 
-let hook: { port: number; token: string; settingsPath: string; mcp: { command: string; script: string } } | null = null
+/** this computer's hook info: the port and token every mission's env carries */
+let hook: HookInfo | null = null
+/** hook info per target key (`local`, `wsl:<distro>`): a WSL mission's agent starts with the distro's paths */
+const hooks = new Map<string, HookInfo | null>()
+/** the asks in flight per key, so missions starting together ask main once */
+const hookAsks = new Map<string, Promise<HookInfo | null>>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+/** The hook info for a mission's folder, asked once per target (main answers for a WSL distro what its agents can reach). */
+async function hookFor(folder: string): Promise<{ key: string; info: HookInfo | null }> {
+  const key = await ensureInstalledAgents(folder)
+  if (key === 'local') {
+    hook ??= await window.api.missions.hookInfo()
+    return { key, info: hook }
+  }
+  if (!hooks.has(key)) {
+    let p = hookAsks.get(key)
+    if (!p) {
+      p = window.api.missions.hookInfo(folder).finally(() => hookAsks.delete(key))
+      hookAsks.set(key, p)
+    }
+    hooks.set(key, await p)
+  }
+  return { key, info: hooks.get(key) ?? null }
+}
+
+/**
+ * What hookFor found for a folder, for synchronous callers that have awaited it (resumeWhenKnown, focusOrResume).
+ * Before that it is this computer's, which is only fit for showing a command, never for running one in a distro.
+ */
+function hookNow(folder: string): { key: string; info: HookInfo | null } {
+  const key = knownTargetKey(folder) ?? 'local'
+  return key === 'local' || !hooks.has(key) ? { key: 'local', info: hook } : { key, info: hooks.get(key) ?? null }
+}
+
+let markLoaded: () => void = () => undefined
+/** resolved once loadMissions has read the stored missions */
+const loaded = new Promise<void>((resolve) => (markLoaded = resolve))
+
+/**
+ * The resume command of a restored mission panel once its folder's target and hook info are known
+ * (missionResumeCommand is synchronous: until then it has only this computer's hook info, and a WSL mission would
+ * resume with settings the distro can't open). Undefined when there's nothing to resume; rejects when the target's
+ * hook info couldn't be read, so the panel says so instead of running this computer's command.
+ */
+export async function resumeWhenKnown(id: string): Promise<string[] | undefined> {
+  await loaded
+  const m = getMission(id)
+  if (!m) return undefined
+  await hookFor(m.cwd).catch((e: unknown) => {
+    throw new Error(`Couldn't read where this mission runs (${m.cwd}): ${String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')}`)
+  })
+  return missionResumeCommand(id)
+}
+
+/** Whether a mission's status comes from its agent's hooks: not when they were left off for its target. */
+export const usesHooks = (m: Mission): boolean => !!getAgent(m.options.agent).hooks && !m.noHooks
 
 export async function loadMissions(): Promise<void> {
   const [store, info] = await Promise.all([window.api.store.get('missions'), window.api.missions.hookInfo()])
@@ -40,6 +96,10 @@ export async function loadMissions(): Promise<void> {
   const now = Date.now()
   const list = (store?.missions ?? []).map((m) => (isLive(m.status) ? patchMission(m, { status: 'ended' }, m.updatedAt || now) : m))
   missions.set({ list })
+  markLoaded()
+  // each folder's target and hook info, warmed for the resume of a restored panel (resumeWhenKnown asks again for its
+  // own folder, so a failure here is only a cold cache)
+  await Promise.all([...new Set(list.map((m) => m.cwd).filter(Boolean))].map((cwd) => hookFor(cwd).catch(() => undefined)))
   // missions whose last reply was written after the Stop hook read the transcript (fixed since; this recovers older ones)
   for (const m of list) if (!m.report && m.transcriptPath && !m.factory && !m.eval && !m.explains) void rereadReply(m.id)
 }
@@ -85,8 +145,8 @@ export function useMission(id: string): Mission | undefined {
   return useStore(missions, (s) => s.list.find((m) => m.id === id))
 }
 
-/** The sldev MCP server for this mission, when the setting is on. */
-const mcpFor = (id: string): McpServerCommand | undefined => (workspace.get().agentTools !== false && hook?.mcp ? sldevMcp(hook.mcp, id) : undefined)
+/** The sldev MCP server for this mission, when the setting is on and its target can reach the app. */
+const mcpFor = (id: string, info: HookInfo | null): McpServerCommand | undefined => (workspace.get().agentTools !== false && info?.mcp ? sldevMcp(info.mcp, id) : undefined)
 
 export function missionEnv(id: string): Record<string, string> {
   return hook ? { SLDEV_MISSION_ID: id, SLDEV_HOOK_PORT: String(hook.port), SLDEV_HOOK_TOKEN: hook.token } : { SLDEV_MISSION_ID: id }
@@ -99,8 +159,12 @@ export function missionResumeCommand(id: string): string[] | undefined {
   const agent = getAgent(m.options.agent)
   // a resumed session is one you talk to, even when the mission ran in print mode (a factory stage)
   const options = { ...m.options, print: undefined }
-  if (agent.hooks && m.sessionId) return agentCommand(agent, options, undefined, m.title, { settingsPath: hook?.settingsPath, resume: m.sessionId, mcp: mcpFor(id) })
-  if (!agent.hooks && agent.canResume && m.status !== 'starting') return agentCommand(agent, options, undefined, m.title, { resume: true, mcp: mcpFor(id) })
+  const { key, info } = hookNow(m.cwd)
+  if (usesHooks(m) && m.sessionId) return agentCommand(agent, options, undefined, m.title, { settingsPath: info?.settingsPath, resume: m.sessionId, mcp: mcpFor(id, info), target: key })
+  // an agent with hooks that ran without them (WSL interop off) has no session id, and "continue latest" could pick
+  // up a session someone else started in the folder: nothing to resume, its prompt starts it again on a click
+  if (agent.hooks && m.noHooks) return undefined
+  if (!usesHooks(m) && agent.canResume && m.status !== 'starting') return agentCommand(agent, options, undefined, m.title, { resume: true, mcp: m.noHooks ? undefined : mcpFor(id, info), target: key })
   return undefined
 }
 
@@ -137,18 +201,24 @@ export interface StartMissionInput {
  */
 export async function missionMemory(root: string, agentId: string | undefined, kind: string | undefined, brief = ''): Promise<string> {
   if (workspace.get().projectMemory === false || kind === 'freeform') return ''
-  const [info, hits] = await Promise.all([window.api.memory.info(root).catch(() => null), brief.trim() ? window.api.context.search(root, brief, CONTEXT_HITS).catch(() => []) : Promise.resolve([])])
+  const [info, hits, at] = await Promise.all([
+    window.api.memory.info(root).catch(() => null),
+    brief.trim() ? window.api.context.search(root, brief, CONTEXT_HITS).catch(() => []) : Promise.resolve([]),
+    hookFor(root).catch(() => null)
+  ])
   if (!info) return ''
-  const tools = workspace.get().agentTools !== false && !!getAgent(agentId).mcpArgs
+  // the sldev tools are there only where the agent can reach the app
+  const tools = workspace.get().agentTools !== false && !!getAgent(agentId).mcpArgs && !at?.info?.noHooks
+  // files are named as the agent sees them: a WSL project's are the distro's paths (a local one's stay as they are)
+  const [where, memoryPath] = !at || at.key === 'local' ? [root, info.path] : await window.api.project.targetPaths(root, [root, info.path])
   // the memory file is already named as a whole; its lines are listed only when they match
-  return contextPointer(hits, root, { memoryPath: info.path, memoryExists: info.exists, tools })
+  return contextPointer(hits, where, { memoryPath, memoryExists: info.exists, tools })
 }
 
 /** how many notes a mission's prompt lists at most: enough to help, few enough to read */
 const CONTEXT_HITS = 6
 
 export async function startMission(input: StartMissionInput): Promise<Mission> {
-  if (!hook) hook = await window.api.missions.hookInfo()
   const agent = getAgent(input.options.agent)
   // routine kinds (New project) run on the agent's low-cost model unless one was picked
   const kindDef = input.kind && allKinds().find((k) => k.id === input.kind!.id)
@@ -163,6 +233,8 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   const title = input.title?.trim() || input.prompt.trim().split('\n')[0].slice(0, 60) || `${agent.name} session`
   const id = `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   let cwd = input.cwd ?? input.root
+  // the target's hook info before anything is made: a mission that can't start leaves no worktree behind
+  await hookFor(cwd)
   let worktree: Mission['worktree']
   const repo = await window.api.git.isRepo(input.root)
   if (input.worktree && repo) {
@@ -170,6 +242,8 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
     worktree = await window.api.git.addWorktree(input.root, input.branch ? cleanBranchName(input.branch) : branchName(input.brief || title), base)
     cwd = worktree.path
   }
+  // what its agent starts with where it runs: hook settings and the MCP server as the target sees them, or neither
+  const { key, info } = await hookFor(cwd)
   const mission: Mission = {
     id,
     title,
@@ -192,6 +266,7 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
     kind: input.kind,
     repeat: input.repeat,
     explains: input.explains,
+    noHooks: info?.noHooks,
     createdAt: Date.now(),
     updatedAt: Date.now(),
     history: pushStatus(undefined, 'starting', Date.now())
@@ -200,12 +275,12 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   // saved before the agent starts: main answers its sldev tool calls from the stored missions
   clearTimeout(saveTimer)
   await save()
-  const prompt = await launchPrompt(id, input.prompt)
+  const prompt = await launchPrompt(id, input.prompt, cwd)
   openTerminal({
     cwd,
     title,
-    command: agentCommand(agent, input.options, prompt, title, { settingsPath: hook?.settingsPath, role: roleFor(input.options), mcp: mcpFor(id) }),
-    displayCommand: commandText(agentCommand(agent, input.options, prompt, title, { role: roleFor(input.options) })),
+    command: agentCommand(agent, input.options, prompt, title, { settingsPath: info?.settingsPath, role: roleFor(input.options), mcp: mcpFor(id, info), target: key }),
+    displayCommand: commandText(agentCommand(agent, input.options, prompt, title, { role: roleFor(input.options), target: key })),
     env: missionEnv(id),
     missionId: id,
     ...input.placement
@@ -219,9 +294,10 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
  */
 const MAX_INLINE_PROMPT = 12_000
 
-async function launchPrompt(id: string, prompt: string): Promise<string> {
+async function launchPrompt(id: string, prompt: string, folder: string): Promise<string> {
   if (prompt.length <= MAX_INLINE_PROMPT) return prompt
-  const file = await window.api.missions.briefFile(id, prompt)
+  // named as the agent sees it (a WSL distro reads it through /mnt/c)
+  const file = await window.api.missions.briefFile(id, prompt, folder)
   return `Your task is in ${file} (it was too long to pass on the command line). Read the whole file first, then do what it says.`
 }
 
@@ -232,7 +308,8 @@ export async function focusOrResume(id: string): Promise<void> {
   // its terminal is still open but the agent exited (a print-mode stage): continue the session right there,
   // instead of showing the old output, where Enter would run the whole prompt again
   if (panel && !isLive(m.status) && terminalStatus(panel) === 'exited') {
-    const again = missionResumeCommand(id)
+    // resumed with its target's settings, or (when they can't be read) not here
+    const again = (await hookFor(m.cwd).then(() => true, () => false)) ? missionResumeCommand(id) : undefined
     if (again && focusPanel(panel)) {
       restartTerminal(panel, again)
       update(id, { status: 'starting' })
@@ -240,12 +317,13 @@ export async function focusOrResume(id: string): Promise<void> {
     }
   }
   if (panel && focusPanel(panel)) return
+  const { key, info } = await hookFor(m.cwd)
   const resume = missionResumeCommand(id)
   const agent = getAgent(m.options.agent)
   openTerminal({
     cwd: m.cwd,
     title: m.title,
-    command: resume ?? agentCommand(agent, m.options, await launchPrompt(id, m.prompt), m.title, { settingsPath: hook?.settingsPath, role: roleFor(m.options), mcp: mcpFor(id) }),
+    command: resume ?? agentCommand(agent, m.options, await launchPrompt(id, m.prompt, m.cwd), m.title, { settingsPath: m.noHooks ? undefined : info?.settingsPath, role: roleFor(m.options), mcp: m.noHooks ? undefined : mcpFor(id, info), target: key }),
     env: missionEnv(id),
     missionId: id
   })
@@ -320,9 +398,13 @@ export function markContinued(id: string, by: string): void {
   update(id, { continuedBy: by })
 }
 
-/** The agent a mission (or factory stage) moves to when its own hits the limit: the first installed one in Settings → Agents. */
-export function failoverAgent(current: string | undefined): string | undefined {
-  return nextAgent(workspace.get().failoverOrder ?? [], current || 'claude', (id) => !!installedBin(getAgent(id)))
+/**
+ * The agent a mission (or factory stage) moves to when its own hits the limit: the first one in Settings → Agents
+ * installed where the mission runs (`folder`: its cwd; a WSL project's distro).
+ */
+export function failoverAgent(current: string | undefined, folder?: string): string | undefined {
+  const key = knownTargetKey(folder) ?? 'local'
+  return nextAgent(workspace.get().failoverOrder ?? [], current || 'claude', (id) => !!installedBin(getAgent(id), key))
 }
 
 /** What the New mission form starts with: a Build mission whose brief is a plan's or a research mission's result. */
@@ -378,7 +460,7 @@ function checkLimit(id: string, extra?: string): void {
   const live = isLive(m.status) && !m.factory && !m.eval && !m.explains
   const next = update(id, { limited: { at: Date.now(), text: hit }, notification: `${agent.name} hit its usage limit`, ...(live ? { status: 'needs-input' as const } : {}) })
   if (!next || m.factory || m.eval || m.explains) return
-  const to = failoverAgent(m.options.agent)
+  const to = failoverAgent(m.options.agent, m.cwd)
   if (to && workspace.get().failoverAuto) void continueOnAgent(id, to)
   else notify(next, `${m.title}: ${agent.name} hit its usage limit`, to ? `Continue it on ${getAgent(to).name} from the mission card.` : hit, 'limit')
 }
@@ -391,7 +473,7 @@ function checkLimit(id: string, extra?: string): void {
 function captureScreen(id: string, onExit = false): void {
   const m = getMission(id)
   const panel = missions.get().panels[id]
-  if (!m || !panel || getAgent(m.options.agent).hooks) return
+  if (!m || !panel || usesHooks(m)) return
   if (m.report && (m.reportFrom !== 'terminal' || onExit)) return
   const report = screenReport(terminalTail(panel, TAIL_ROWS), m.prompt)
   if (report && report !== m.report) update(id, { report, reportFrom: 'terminal' })
@@ -542,7 +624,7 @@ function checkAsk(id: string): boolean {
   const panel = missions.get().panels[id]
   if (!m || !panel || !isLive(m.status)) return false
   const agent = getAgent(m.options.agent)
-  if (agent.hooks) return false
+  if (usesHooks(m)) return false
   askChecked.set(id, Date.now())
   const cur = terminalCursor(panel)
   const from = cur && !cur.alt ? (answeredAt.get(id) ?? 0) : 0
@@ -581,10 +663,10 @@ onTerminalEvent((e) => {
   const m = getMission(missionId)
   if (m && e.type === 'activity' && isLive(m.status)) watchLimit(m.id)
   if (m && e.type === 'attention') checkLimit(m.id, e.text)
-  if (m && e.type === 'activity' && isLive(m.status) && !getAgent(m.options.agent).hooks) watchAsk(m.id)
-  if (m && e.type === 'input' && isLive(m.status) && !getAgent(m.options.agent).hooks) onUserInput(m.id)
+  if (m && e.type === 'activity' && isLive(m.status) && !usesHooks(m)) watchAsk(m.id)
+  if (m && e.type === 'input' && isLive(m.status) && !usesHooks(m)) onUserInput(m.id)
   if (m && (e.type === 'activity' || e.type === 'attention')) {
-    if (getAgent(m.options.agent).hooks || !isLive(m.status) || reporting.has(m.id)) return
+    if (usesHooks(m) || !isLive(m.status) || reporting.has(m.id)) return
     if (e.type === 'activity') onAgentActivity(m)
     else onAgentAttention(m, e.text)
     return

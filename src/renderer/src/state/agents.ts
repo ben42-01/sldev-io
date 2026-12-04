@@ -1,16 +1,58 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { allAgents, findAgent, installedBin, setInstalledBins, type AgentDef } from '../lib/agents'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
+import { knownTargetKey, targetKeyFor } from './project'
 
-/** bins found on PATH; null until the first check */
-const installed = createStore<{ bins: string[] | null }>({ bins: null })
+/**
+ * bins found per target key (`local`: this computer's PATH; `wsl:<distro>`: a WSL project's distro); a key is
+ * missing until its first check. `failed`: why the last check of a key failed (a distro that won't start).
+ */
+const installed = createStore<{ bins: Record<string, string[]>; failed: Record<string, string> }>({ bins: {}, failed: {} })
 
-export async function refreshInstalledAgents(): Promise<void> {
-  const bins = allAgents(workspace.get().customAgents).flatMap((a) => [a.bin, ...(a.aliases ?? [])])
-  const found = await window.api.agents.installed(bins)
-  setInstalledBins(found)
-  installed.set({ bins: found })
+const allBins = (): string[] => allAgents(workspace.get().customAgents).flatMap((a) => [a.bin, ...(a.aliases ?? [])])
+
+const reason = (e: unknown): string => String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')
+
+/**
+ * Checks which agents are installed: on this computer, or (with a folder) where that folder's processes run. A
+ * failure is kept for the forms to show (useAgentCheckError) and rejects.
+ */
+export async function refreshInstalledAgents(folder?: string): Promise<string> {
+  const key = folder ? await targetKeyFor(folder) : 'local'
+  try {
+    const found = await window.api.agents.installed(allBins(), key === 'local' ? undefined : folder)
+    setInstalledBins(found, key)
+    installed.set((s) => ({ bins: { ...s.bins, [key]: found }, failed: omit(s.failed, key) }))
+  } catch (e) {
+    installed.set((s) => ({ failed: { ...s.failed, [key]: reason(e) } }))
+    throw e
+  }
+  return key
+}
+
+const omit = (r: Record<string, string>, key: string): Record<string, string> => {
+  if (!(key in r)) return r
+  const { [key]: _gone, ...rest } = r
+  return rest
+}
+
+/** first checks in flight per key, so missions starting together (and startup's N folders) ask main once */
+const checking = new Map<string, Promise<unknown>>()
+
+/** The folder's target key, with its installed agents checked once (a mission starting there names its alias). */
+export async function ensureInstalledAgents(folder: string): Promise<string> {
+  const key = await targetKeyFor(folder)
+  if (installed.get().bins[key]) return key
+  let p = checking.get(key)
+  if (!p) {
+    p = refreshInstalledAgents(folder)
+      .catch(() => undefined)
+      .finally(() => checking.delete(key))
+    checking.set(key, p)
+  }
+  await p
+  return key
 }
 
 export interface AgentEntry extends AgentDef {
@@ -18,13 +60,42 @@ export interface AgentEntry extends AgentDef {
   installed?: boolean
 }
 
-export function useAgents(): AgentEntry[] {
+/**
+ * The agents with whether each is installed: on this computer, or with a folder (the project a mission is for) where
+ * its processes run. Checked again each time a component using it mounts, and when the folder's target changes (not
+ * on every change of the folder: a typed path changes it on each key, and each check of a distro is a wsl.exe call).
+ */
+export function useAgents(folder?: string | null): AgentEntry[] {
   const custom = useStore(workspace, (w) => w.customAgents)
-  const bins = useStore(installed, (s) => s.bins)
+  const all = useStore(installed, (s) => s.bins)
+  const [at, setAt] = useState<{ key: string; folder?: string } | undefined>(folder ? undefined : LOCAL)
   useEffect(() => {
-    void refreshInstalledAgents()
-  }, [custom])
-  return allAgents(custom).map((a) => ({ ...a, installed: bins ? !!installedBin(a) : undefined }))
+    if (!folder) return setAt((a) => (a?.key === 'local' ? a : LOCAL))
+    let live = true
+    // the first answer at once; after that, once the typing stops
+    const t = setTimeout(() => void targetKeyFor(folder).then((key) => live && setAt((a) => (a?.key === key ? a : { key, folder }))), at ? 250 : 0)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [folder])
+  useEffect(() => {
+    // a failure is in the store (useAgentCheckError); nothing else to do here
+    if (at) refreshInstalledAgents(at.key === 'local' ? undefined : at.folder).catch(() => undefined)
+  }, [custom, at])
+  // until the folder's target is known, nothing is said either way
+  const key = folder ? knownTargetKey(folder) : 'local'
+  const bins = key ? all[key] : undefined
+  return allAgents(custom).map((a) => ({ ...a, installed: bins ? !!installedBin(a, key) : undefined }))
+}
+
+const LOCAL = { key: 'local' }
+
+/** Why the agents where `folder` runs couldn't be checked (this computer's without one), or ''. */
+export function useAgentCheckError(folder?: string | null): string {
+  const failed = useStore(installed, (s) => s.failed)
+  const key = folder ? knownTargetKey(folder) : 'local'
+  return (key && failed[key]) || ''
 }
 
 export const getAgent = (id: string | undefined): AgentDef => findAgent(id, workspace.get().customAgents)

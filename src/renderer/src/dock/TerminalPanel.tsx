@@ -9,6 +9,7 @@ import {
   detachTerminal,
   ensureTerminal,
   focusTerminal,
+  holdCommand,
   pasteIntoTerminal,
   selectAllInTerminal,
   setTerminalListeners as setListeners,
@@ -17,7 +18,7 @@ import {
 import { showContextMenu, type MenuItem } from '../components/ContextMenu'
 import { consumeFresh, type TerminalPanelParams } from './dockApi'
 import { linkPanel } from '../state/runs'
-import { isLive, linkMissionPanel, missionEnv, missionResumeCommand, useMission } from '../state/missions'
+import { isLive, linkMissionPanel, missionEnv, missionResumeCommand, resumeWhenKnown, useMission } from '../state/missions'
 import { StageActivity } from '../components/StageActivity'
 import { TerminalSearch } from './TerminalSearch'
 import { basename } from '../lib/paths'
@@ -36,6 +37,8 @@ export function TerminalPanel(props: IDockviewPanelProps<TerminalPanelParams>): 
     ensureTerminal(id, { cwd, initialInput, command, displayCommand: command === props.params.command ? displayCommand : undefined, env: missionId ? missionEnv(missionId) : env, sshConnectionId, autostart: (!command && !sshConnectionId) || fresh })
     linkPanel(id, { runtimeId, taskId })
     if (missionId) linkMissionPanel(missionId, id)
+    // a mission in a WSL distro resumes with the distro's hook settings, known once its target is: Enter waits for them
+    if (missionId && !fresh) holdCommand(id, () => resumeWhenKnown(missionId))
     const baseTitle = props.api.title ?? 'terminal'
     setTerminalListeners({ id, keepTitle: !!command || !!sshConnectionId, baseTitle, setTitle: (t) => !props.api.getParameters<TerminalPanelParams>().customTitle && props.api.setTitle(t) })
     attachTerminal(id, ref.current!)

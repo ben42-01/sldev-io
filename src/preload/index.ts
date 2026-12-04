@@ -57,6 +57,7 @@ import type {
   GitBranchList,
   GitSnapshot,
   ProjectTarget,
+  HookInfo,
   WslDistro
 } from '../shared/types'
 
@@ -102,7 +103,8 @@ const api = {
   },
   agents: {
     /** which of these executables are on PATH */
-    installed: (bins: string[]): Promise<string[]> => ipcRenderer.invoke('agents:installed', bins)
+    /** with a folder: installed where that folder's processes run (a WSL project's distro) */
+    installed: (bins: string[], folder?: string): Promise<string[]> => ipcRenderer.invoke('agents:installed', bins, folder)
   },
   editors: {
     list: (): Promise<EditorInfo[]> => ipcRenderer.invoke('editors:list'),
@@ -206,7 +208,9 @@ const api = {
   },
   project: {
     /** where a folder's processes run (local, or a WSL distro and its version), for the hint under the project's name */
-    target: (folder: string): Promise<ProjectTarget> => ipcRenderer.invoke('project:target', folder)
+    target: (folder: string): Promise<ProjectTarget> => ipcRenderer.invoke('project:target', folder),
+    /** host paths as the folder's processes see them (a WSL distro's /home/…, /mnt/c/…); the same paths for a local folder */
+    targetPaths: (folder: string, paths: string[]): Promise<string[]> => ipcRenderer.invoke('project:targetPaths', folder, paths)
   },
   wsl: {
     /** the WSL 2 distros a project can be cloned into; empty where WSL can't run */
@@ -221,8 +225,10 @@ const api = {
     result: (root: string): Promise<string | null> => ipcRenderer.invoke('newProject:result', root)
   },
   missions: {
-    hookInfo: (): Promise<{ port: number; token: string; settingsPath: string; mcp: { command: string; script: string } } | null> => ipcRenderer.invoke('missions:hookInfo'),
-    briefFile: (id: string, text: string): Promise<string> => ipcRenderer.invoke('missions:briefFile', id, text),
+    /** for a mission's folder (its target's paths, or no hooks where they can't reach the app); without one, this machine's */
+    hookInfo: (folder?: string): Promise<HookInfo | null> => ipcRenderer.invoke('missions:hookInfo', folder),
+    /** the file's path as the folder's agent sees it */
+    briefFile: (id: string, text: string, folder?: string): Promise<string> => ipcRenderer.invoke('missions:briefFile', id, text, folder),
     /** Claude's last reply from a transcript a hook reported or a mission saved */
     lastReply: (transcriptPath: string): Promise<string | undefined> => ipcRenderer.invoke('missions:lastReply', transcriptPath),
     onHook: (cb: (e: HookEvent) => void): Unsubscribe => on('mission:hook', cb),

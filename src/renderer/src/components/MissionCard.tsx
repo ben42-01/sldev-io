@@ -216,7 +216,7 @@ const showsReview = (m: Mission): boolean =>
 
 /** The agent stopped at its usage limit: one click hands the mission to the next agent. */
 function LimitAlert({ mission: m }: { mission: Mission }): React.JSX.Element {
-  const to = failoverAgent(m.options.agent)
+  const to = failoverAgent(m.options.agent, m.cwd)
   const others = allAgents(workspace.get().customAgents).filter((a) => a.id !== (m.options.agent || 'claude'))
   return (
     <div className="mission-alert limit" title={m.limited?.text}>

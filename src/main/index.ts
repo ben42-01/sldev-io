@@ -7,7 +7,7 @@ import { clampZoom, resolveTheme, THEME_ARG, titleBarHeight, WINDOW_COLORS, type
 import type { MergeMethod, ReviewPayload } from '@shared/ship'
 import { PtyManager, setShellOverride, type PtySink } from './pty'
 import { DirWatchers, existingFiles, readDir, walkFiles } from './fs'
-import { detectEditors, openDiffInEditor, openInEditor, terminalEditorCommand, terminalEditorGoto, whichAsync } from './editors'
+import { detectEditors, openDiffInEditor, openInEditor, terminalEditorCommand, terminalEditorGoto } from './editors'
 import { recentStalls, traceIpc, watchMainLoop, watchWindow } from './stalls'
 import { clearLogs, noteError, pruneLogs, readLogs, recentErrors, watchMainErrors } from './errorLog'
 import { spawnName } from '@shared/stalls'
@@ -30,7 +30,7 @@ import * as phone from './phone'
 import { phoneSettings, type PhoneAlert, type PhoneChannel, type PhoneReply, type PhoneRequest } from '@shared/phone'
 import { createSkill, listClaudeAssets, listMcpServers } from './claudeAssets'
 import { installSkills, listDrafts, settleDraft, skillsState } from './sldevSkills'
-import { hookInfo, knownTranscripts, lastAssistantText, startHookServer } from './hooks'
+import { knownTranscripts, lastAssistantText, startHookServer } from './hooks'
 import { importSshConfig, ping as pingHost, SshManager } from './ssh'
 import type { AgentProfile, CredentialInput, DockerAction, PortForward, SshConnection, WorktreeInfo } from '@shared/types'
 import type { CreateRepoRequest } from '@shared/newProject'
@@ -38,6 +38,7 @@ import { JsonStore } from './store'
 import { detectRuntimes, detectScripts } from './runtimes'
 import { loadShellEnv } from './shellEnv'
 import { pathResolver, setTargetResolver, targetFor } from './exec'
+import * as targets from './missionTargets'
 import * as wsl from './wsl'
 import { checkSetup } from './setup'
 import { containerAction, listContainers } from './docker'
@@ -198,10 +199,8 @@ function registerIpc(): void {
 
   // editors & OS integration
   ipcMain.handle('editors:list', () => detectEditors())
-  ipcMain.handle('agents:installed', async (_e, bins: string[]) => {
-    const found = await Promise.all(bins.map((b) => (b ? whichAsync(b) : null)))
-    return bins.filter((_b, i) => !!found[i])
-  })
+  // a WSL project's agents are the distro's: one wsl.exe call checks them all
+  ipcMain.handle('agents:installed', (_e, bins: string[], folder?: string) => targets.installedAgents(Array.isArray(bins) ? bins.map(String) : [], folder ? String(folder) : undefined))
   ipcMain.handle('editors:open', (_e, id: string, target: string, line?: number, col?: number) => openInEditor(id, target, line, col))
   ipcMain.handle('editors:diff', (_e, id: string, cwd: string, base: string, path: string, oldPath?: string) => openDiffInEditor(id, cwd, base, path, oldPath))
   ipcMain.handle('editors:terminalCommand', (_e, id: string) => terminalEditorCommand(id))
@@ -272,6 +271,7 @@ function registerIpc(): void {
   ipcMain.handle('wsl:distros', () => wsl.cloneDistros())
   ipcMain.handle('wsl:home', (_e, distro: string) => wsl.distroHome(String(distro)))
   ipcMain.handle('project:target', (_e, folder: string) => wsl.projectTarget(String(folder ?? '')))
+  ipcMain.handle('project:targetPaths', (_e, folder: string, paths: string[]) => targets.targetPaths(String(folder ?? ''), Array.isArray(paths) ? paths.map(String) : []))
   ipcMain.handle('git:prWorktree', (e, root: string, n: number, headSha?: string, remote?: string) =>
     git.prWorktree(root, Number(n), headSha ? String(headSha) : undefined, remote ? String(remote) : undefined, (p) => {
       if (!e.sender.isDestroyed()) e.sender.send('git:prProgress', { root, number: Number(n), ...p })
@@ -311,21 +311,23 @@ function registerIpc(): void {
   ipcMain.handle('git:cloneCancel', (_e, id: string) => clones.get(id)?.abort())
 
   // missions (Claude Code hooks)
-  ipcMain.handle('missions:hookInfo', () => hookInfo())
+  // for the mission's folder: a WSL project's agent reaches the app through interop, with the distro's paths
+  ipcMain.handle('missions:hookInfo', (_e, folder?: string) => targets.missionHookInfo(folder ? String(folder) : undefined))
   // Claude writes its last reply to the transcript about when the Stop hook fires; the renderer reads it
   // again a moment later, so a reply written just after the hook isn't lost
   ipcMain.handle('missions:lastReply', (_e, path: string) => {
     const known = knownTranscripts.has(path) || stores.missions.get().missions.some((m) => m.transcriptPath === path)
     return known ? lastAssistantText(path) : undefined
   })
-  ipcMain.handle('missions:briefFile', (_e, id: string, text: string) => {
+  ipcMain.handle('missions:briefFile', (_e, id: string, text: string, folder?: string) => {
     // a brief too long for a command line is handed over as a file the agent reads
     if (!/^[\w-]+$/.test(id)) throw new Error('Bad mission id')
     const dir = join(app.getPath('userData'), 'briefs')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `${id}.md`)
     writeFileSync(file, text)
-    return file
+    // named as the agent sees it: an agent in a WSL distro reads it through /mnt/c
+    return folder ? targets.targetPathFor(String(folder), file) : file
   })
 
   // Claude assets
@@ -395,7 +397,7 @@ function registerIpc(): void {
   ipcMain.handle('diagram:schema', (_e, root: string) => diagram.schemaGraph(root))
   ipcMain.handle('kinds:list', (_e, root: string | null) => missionKinds.listKinds(root, userData()))
   ipcMain.handle('kinds:create', (_e, scope: 'project' | 'user', root: string | null, name: string, text: string) => missionKinds.createKind(userData(), scope, root, name, text))
-  ipcMain.handle('usage:tokens', (_e, reqs: UsageRequest[]) => missionTokens(reqs))
+  ipcMain.handle('usage:tokens', (_e, reqs: UsageRequest[]) => missionTokens(reqs, targets.codexWhere))
   ipcMain.handle('evals:list', (_e, root: string) => evals.listEvals(root))
   ipcMain.handle('evals:save', (_e, root: string, slug: string, text: string) => evals.saveEval(root, slug, text))
   ipcMain.handle('evals:write', (_e, p: string, text: string) => evals.writeEval(p, text))
@@ -567,7 +569,18 @@ app.whenReady().then(async () => {
     dir: userData(),
     node: process.execPath,
     onHook: toWindow('mission:hook'),
-    mcp: { missions: () => stores.missions.get().missions, send: toWindow('mission:mcp'), board: () => stores.board.get().items, lead: askLead }
+    // an agent in a WSL distro names the distro's files: stored and read as host paths
+    mapPath: (mission, p) => {
+      const m = stores.missions.get().missions.find((x) => x.id === mission)
+      return m ? targets.hostPathFor(m.cwd, p) : p
+    },
+    mcp: {
+      missions: () => stores.missions.get().missions,
+      send: toWindow('mission:mcp'),
+      board: () => stores.board.get().items,
+      lead: askLead,
+      paths: { toTarget: (m, p) => targets.targetPathFor(m.cwd, p), toHost: (m, p) => targets.hostPathFor(m.cwd, p) }
+    }
   })
   await loadShellEnv()
   buildMenu()

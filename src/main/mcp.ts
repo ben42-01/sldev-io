@@ -24,17 +24,37 @@ export interface McpDeps {
   board?: () => BoardItem[]
   /** Lead tools (sldev_delegate, wait, followup, integrate), answered by the window; the CLI has none */
   lead?: (r: McpRequest) => Promise<{ text?: string; error?: string }>
+  /**
+   * Paths between this machine and where the mission's agent runs (a WSL distro): a host path as the agent sees it,
+   * and an absolute path the agent gave → the host's. Absent (the CLI), or for a local mission, identity.
+   */
+  paths?: { toTarget: (self: Mission, hostPath: string) => string; toHost: (self: Mission, path: string) => string }
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
-/** A path from an agent: absolute in its worktree or the project, or already relative. */
-const projectPath = (self: Mission, p: string): string | undefined => normalizePath(p, self.cwd) ?? normalizePath(p, self.root)
+const same = (_self: Mission, p: string): string => p
+
+/**
+ * A path from an agent: absolute in its worktree or the project (as the agent sees them, so a WSL agent's
+ * `/home/ann/shop/src/a.ts` compares with the folder's distro path, whatever UNC form the host path has), or
+ * already relative.
+ */
+const projectPath = (self: Mission, p: string, toTarget: (self: Mission, p: string) => string): string | undefined =>
+  normalizePath(p, toTarget(self, self.cwd)) ?? normalizePath(p, toTarget(self, self.root)) ?? normalizePath(p, self.cwd) ?? normalizePath(p, self.root)
 
 export async function handleMcp(r: McpRequest, deps: McpDeps): Promise<{ text?: string; error?: string }> {
   const all = deps.missions()
   const self = all.find((m) => m.id === r.mission)
   if (!self) return { error: 'This session was not started by sldev-io, so it has no mission to report to.' }
+  const toTarget = (m: Mission, p: string): string => {
+    try {
+      return (deps.paths?.toTarget ?? same)(m, p)
+    } catch {
+      return p
+    }
+  }
+  const toHost = deps.paths?.toHost ?? same
   switch (r.tool) {
     case 'sldev_status': {
       const state = str(r.args.state)
@@ -65,7 +85,7 @@ export async function handleMcp(r: McpRequest, deps: McpDeps): Promise<{ text?: 
     case 'sldev_remember': {
       const note = str(r.args.note)
       if (!note.trim()) return { error: 'note is empty' }
-      const paths = Array.isArray(r.args.paths) ? r.args.paths.map((p) => (typeof p === 'string' ? projectPath(self, p) : undefined)).filter((p): p is string => !!p).slice(0, 12) : []
+      const paths = Array.isArray(r.args.paths) ? r.args.paths.map((p) => (typeof p === 'string' ? projectPath(self, p, toTarget) : undefined)).filter((p): p is string => !!p).slice(0, 12) : []
       await remember(self.root, note, `${self.options.agent ?? 'claude'}, mission "${self.title}"`, paths)
       return { text: 'Saved to the project memory.' }
     }
@@ -73,8 +93,9 @@ export async function handleMcp(r: McpRequest, deps: McpDeps): Promise<{ text?: 
       const query = str(r.args.query).slice(0, 500)
       const path = str(r.args.path).slice(0, 300)
       if (!query.trim() && !path.trim()) return { error: 'Give a query, a path, or both' }
-      const { hits, related } = await recall(self.root, { query, path: path ? (projectPath(self, path) ?? path) : undefined })
-      return { text: recallText(hits, self.root, related) }
+      const { hits, related } = await recall(self.root, { query, path: path ? (projectPath(self, path, toTarget) ?? path) : undefined })
+      // where to read each hit, as the agent names files
+      return { text: recallText(hits, toTarget(self, self.root), related) }
     }
     case 'sldev_board': {
       if (!deps.board) return { error: 'The work board lives in the sldev-io app; this session has none.' }
@@ -120,15 +141,22 @@ export async function handleMcp(r: McpRequest, deps: McpDeps): Promise<{ text?: 
     case 'sldev_check': {
       const given = str(r.args.path).trim()
       if (!given) return { error: 'Give the path of the file you wrote' }
-      const file = isAbsolute(given) ? given : resolve(self.cwd, given)
+      // an agent in a WSL distro names the distro's files (/home/ann/…): read them where this machine finds them
+      let file: string
+      try {
+        file = given.startsWith('/') ? toHost(self, given) : isAbsolute(given) ? given : resolve(self.cwd, given)
+      } catch {
+        file = given
+      }
       const src = await fsp.readFile(file, 'utf8').catch(() => null)
-      if (src === null) return { error: `Could not read ${file}. Did you write it?` }
-      const c = checkSkillFile(file, src)
+      if (src === null) return { error: `Could not read ${given.startsWith('/') ? given : file}. Did you write it?` }
+      // judged and named by the path the agent knows it by (its kind comes from where it sits, either way)
+      const c = checkSkillFile(toTarget(self, file), src)
       let text = checkText(given, c)
       // the app takes drafts in from the project root only: one left in a worktree is never seen
       const drafts = join(self.root, ...DRAFTS_DIR.split('/'))
       const rel = relative(drafts, resolve(file, '..'))
-      if ((c.kind === 'mission' || c.kind === 'stories') && rel !== '') text += `\nBut: sldev-io reads drafts from ${drafts}, not from where this file is. Move it there.`
+      if ((c.kind === 'mission' || c.kind === 'stories') && rel !== '') text += `\nBut: sldev-io reads drafts from ${toTarget(self, drafts)}, not from where this file is. Move it there.`
       return { text }
     }
   }

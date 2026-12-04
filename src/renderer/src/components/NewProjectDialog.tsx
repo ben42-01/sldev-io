@@ -17,7 +17,7 @@ import type { WslDistro } from '@shared/types'
 import { isWslPath } from '@shared/workspaceTarget'
 import { renderKind } from '@shared/missionKinds'
 import { cheapModelOf } from '../lib/agents'
-import { getAgent, useAgents } from '../state/agents'
+import { getAgent, useAgentCheckError, useAgents } from '../state/agents'
 import { getKind } from '../state/missionKinds'
 import { startMission } from '../state/missions'
 import { createStore, useStore } from '../state/store'
@@ -67,7 +67,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
   const [cloning, setCloning] = useState<{ id: string; output: string } | null>(null)
   const [error, setError] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
-  // Clone → Where: this computer, or a WSL 2 distro (its home becomes the parent folder; still editable)
+  // Where (Clone and Start from scratch): this computer, or a WSL 2 distro (its home becomes the parent folder; still editable)
   const [distros, setDistros] = useState<DistroState>({ loading: true })
   const [where, setWhere] = useState('')
   const [home, setHome] = useState<{ loading: boolean; error: string }>({ loading: false, error: '' })
@@ -80,7 +80,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
   }
   useEffect(loadDistros, [])
   // only where WSL can be: Windows (main lists nothing elsewhere, except under the test switch)
-  const showWhere = mode === 'clone' && (window.api.platform === 'win32' || (!distros.loading && (distros.list.length > 0 || !!distros.error)))
+  const showWhere = (window.api.platform === 'win32' || (!distros.loading && (distros.list.length > 0 || !!distros.error)))
   // the parent folder from before a distro was picked: "This computer" puts it back, so the select never says
   // this computer while the parent is still the distro's home
   const localParent = useRef<string | null>(null)
@@ -130,7 +130,10 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
   }, [source?.url])
 
   // ── Start from scratch ──
-  const agents = useAgents()
+  // the agents installed where it starts: in the picked distro once its home is the parent
+  const agentsFolder = (where && !home.loading) || parentDistro ? parent : undefined
+  const agents = useAgents(agentsFolder)
+  const agentCheckError = useAgentCheckError(agentsFolder)
   const cheapModels = useStore(workspace, (w) => w.cheapModels)
   const [description, setDescription] = useState('')
   const [agentId, setAgentId] = useState(() => workspace.get().defaultAgent || 'claude')
@@ -312,6 +315,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
                   </option>
                 ))}
               </select>
+              {agentCheckError && <span className="field-hint">Couldn't check which agents are installed: {agentCheckError}</span>}
             </label>
             <label className="field np-model">
               <span>Model</span>
@@ -408,7 +412,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
       {showWhere && (
         <label className="field np-where">
           <span>Where</span>
-          <select value={where} disabled={!!cloning || distros.loading || home.loading} onChange={(e) => void pickWhere(e.target.value)}>
+          <select value={where} disabled={!!cloning || starting || distros.loading || home.loading} onChange={(e) => void pickWhere(e.target.value)}>
             <option value="">This computer</option>
             {distros.loading ? (
               <option value="" disabled>Looking for WSL distros…</option>
@@ -429,13 +433,21 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
                   ? `Reading ${where}’s home folder…`
                   : home.error
                     ? `Couldn’t read ${where}’s home folder: ${home.error}. Type the parent folder instead.`
-                    : where
-                      ? `Clones with ${where}’s own git, into the distro. Its git, terminals and scripts run there too.`
-                      : parentDistro
-                        ? `The parent folder is in WSL (${parentDistro}), so it clones there, with the distro’s own git.`
-                        : distros.list.length
-                          ? 'Or clone into a WSL 2 distro, where the project’s git and scripts then run.'
-                          : 'No WSL 2 distro is installed, so it clones on this computer.'}
+                    : mode === 'scratch'
+                      ? where
+                        ? `Creates the folder in ${where}, and the agent sets the project up there with the distro’s own tools.`
+                        : parentDistro
+                          ? `The parent folder is in WSL (${parentDistro}), so the agent works there.`
+                          : distros.list.length
+                            ? 'Or start it in a WSL 2 distro, where its agent, git and scripts then run.'
+                            : 'No WSL 2 distro is installed, so it starts on this computer.'
+                      : where
+                        ? `Clones with ${where}’s own git, into the distro. Its git, terminals and scripts run there too.`
+                        : parentDistro
+                          ? `The parent folder is in WSL (${parentDistro}), so it clones there, with the distro’s own git.`
+                          : distros.list.length
+                            ? 'Or clone into a WSL 2 distro, where the project’s git and scripts then run.'
+                            : 'No WSL 2 distro is installed, so it clones on this computer.'}
           </span>
         </label>
       )}
