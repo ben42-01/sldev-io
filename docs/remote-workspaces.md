@@ -110,7 +110,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
-| W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Partly done: real-Windows probe (`npm run wsl:probe` on Windows 11 + WSL 2, results under "W0 probe results") |
+| W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
 | W1 | **WSL projects.** Detect from the path, store the target, git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Not started |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Not started |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`. | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
@@ -159,6 +159,14 @@ cache it per distro (like `shellEnv.ts` does for the local login shell), and pas
 the same PATH.
 
 The probe's full output is `.e2e-out/wsl-probe.md` of that run.
+
+**`npm test` on the same Windows VM** failed the same tests on `master` as on the W0 branch (more on master), so W0
+broke nothing on Windows; its own two Unix-only tests were fixed. The failures that were already there, left for a
+later fix: git-heavy tests timing out at 5 s (process starts are slow on Windows, slower in the VM), `EPERM` deleting
+temp folders that are still open, tests that read sources with CRLF line endings after a Windows checkout (`cliSite`,
+`docsPages`), and `git worktree list`'s forward-slash paths compared with backslash paths (`listWorktrees`,
+`branchList`, `prWorktree`). The last one may be a real bug for Windows users: a PR's worktree not recognised on the
+second checkout.
 
 ## Docker
 

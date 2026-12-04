@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
-import { join, resolve } from 'path'
+import { join, resolve, sep } from 'path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { PtyCreateOptions } from '../src/shared/types'
 import { isWslPath, parseDistroList, type WorkspaceTarget } from '../src/shared/workspaceTarget'
@@ -64,13 +64,15 @@ const winFs: LaunchFs = {
   },
   list: (dir) => [...new Set(Object.keys(files).filter((f) => f.startsWith(dir + '\\')).map((f) => f.slice(dir.length + 1).split('\\')[0]))]
 }
+// a Unix machine's PATH lookup, so the Unix cases also run on a Windows test machine (no sh there)
+const unixFs: LaunchFs = { isFile: (p) => p === '/bin/sh', read: () => { throw new Error('ENOENT') }, list: () => [] }
 const winEnv = { Path: 'C:\\npm;C:\\node;C:\\tools;C:\\cursor', ComSpec: 'C:\\Windows\\system32\\cmd.exe', SystemRoot: 'C:\\Windows' }
 
 describe('local parity: ptyLaunch', () => {
   const cwd = tmpdir()
   const base = { cols: 80, rows: 24, cwd }
   const cases: [string, PtyCreateOptions, Record<string, string>, LaunchSystem][] = [
-    ['a plain argv', { ...base, command: ['sh', '-c', 'echo "$1"', 'x', 'say "hi"\nthere'] }, { PATH: process.env.PATH ?? '' }, { platform: 'linux' }],
+    ['a plain argv', { ...base, command: ['sh', '-c', 'echo "$1"', 'x', 'say "hi"\nthere'] }, { PATH: '/usr/bin:/bin' }, { platform: 'linux', fs: unixFs }],
     ['a Windows .cmd shim', { ...base, command: ['codex', 'exec', NASTY_PROMPTS[0]] }, winEnv, { platform: 'win32', fs: winFs }],
     ['a versioned launcher', { ...base, command: ['agent', '-p', 'line\nbreak'] }, winEnv, { platform: 'win32', fs: winFs }],
     ['a Windows .exe', { ...base, command: ['claude', '-p', '%PATH% "q"'] }, winEnv, { platform: 'win32', fs: winFs }],
@@ -148,8 +150,9 @@ describe('the spawn guard', () => {
           readFileSync(p, 'utf8')
             .split('\n')
             .forEach((line, i) => {
+              // forward slashes on Windows too, so the allow-list below reads the same everywhere
               // `.exec(` is a RegExp or sqlite call (and exec.ts's own exec, called as proc.exec)
-              if (/child_process|node-pty'|\bspawn\(|\bspawnSync\(|\bexecFile\(|\bexecFileSync\(|\bexecSync\(|\bfork\(|(?<!\.)\bexec\(/.test(line)) hits.push(`${p}:${i + 1}: ${line.trim()}`)
+              if (/child_process|node-pty'|\bspawn\(|\bspawnSync\(|\bexecFile\(|\bexecFileSync\(|\bexecSync\(|\bfork\(|(?<!\.)\bexec\(/.test(line)) hits.push(`${p.split(sep).join('/')}:${i + 1}: ${line.trim()}`)
             })
         }
       }
