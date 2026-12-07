@@ -222,17 +222,43 @@ with `/u`; values cross as they are, so translating host paths in them (`/p`, ho
 
 ### Before W3: W2 on real Windows
 
-W3 builds on missions, so W2's interop assumptions get a short check in the Windows VM first (the rest of the
-checklist under "Testing" waits for W4). Record what was found here; a fix goes in its own PR before W3 starts.
+W3 builds on missions, so W2's interop assumptions got a short check in the Windows VM first (the rest of the
+checklist under "Testing" waits for W4). Run on 2026-12-07: Windows 11 (build 26300) in a KVM VM with nested WSL 2,
+Ubuntu, the app from `npm run dev` (Electron as the executable the hooks and MCP go through), the project opened as
+`\\wsl.localhost\Ubuntu\home\<user>\w2test`, Claude Code and OpenCode installed in the distro through nvm.
 
-- [ ] The MCP server over interop stdio, started through `sldev-io.exe` (GUI subsystem), answers its tools. If not:
-      node in the distro runs the script, and `hookInfoFor` changes.
-- [ ] A Linux Claude's hook command runs `sldev-io.exe` through interop and the port, token and mission id cross back;
-      hooks finish within their 10 s timeout on a cold distro (`wsl --shutdown` first).
-- [ ] A multi-line prompt with quotes reaches a real Claude in the distro intact; a long brief is read from `/mnt/c/…`.
-- [ ] Transcript paths come back as `\\wsl$` or `\\wsl.localhost` and usage is counted; Codex's session logs are found
-      under the distro's home.
-- [ ] With WSLENV naming a variable twice, the hook env still crosses.
+- [x] The MCP server over interop stdio, started through the Electron executable (GUI subsystem), answers its tools:
+      a mission's `sldev_status` and `sldev_recall` both answered. `hookInfoFor` stays as it is.
+- [x] A Linux Claude's hook command runs the app's executable through interop and the port, token and mission id cross
+      back: working → ready with Claude's own report, working shown within about 3 s of the start on a cold distro
+      (`wsl --shutdown` first). Needs you turned amber on a permission prompt and went back to working once answered.
+      The mission ran the distro's `claude` (`~/.nvm/…`), not the Windows one under `/mnt/c`.
+- [x] A multi-line prompt with quotes reaches a real Claude in the distro intact (`"double"`, `'single'`, `$HOME`,
+      backticks, `& | ; > < %PATH% ^`, all as typed); a long brief (about 300 lines, read from `/mnt/c/…`) started
+      quickly and its line count was right. The brief file can stay in userData.
+- [x] Claude's usage is counted (Overview and Agents board), so the transcript path from the distro is mapped to a
+      host path. Codex not tested (no account): its session logs under the distro's home go to the W4 checklist.
+      OpenCode, tracked from the terminal, went working → ready with its screen as the report.
+- [x] With WSLENV naming `SLDEV_HOOK_PORT` and `SLDEV_MISSION_ID` twice (set in `~/.bashrc`), the hook env still
+      crosses: working → ready with a report.
+- [x] Resume after restart: a ready Claude mission resumed its session after the app was restarted, without
+      re-sending the prompt.
+
+Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as the opened path.
+
+**Found:**
+- **Bug (W2.1):** an agent installed only on Windows counts as installed in the distro. With WSL's default
+  `appendWindowsPath`, `command -v` (`COMMANDS_SCRIPT` in `src/shared/workspaceTarget.ts`) finds the npm shim under
+  `/mnt/c/Users/<user>/AppData/Roaming/npm/`, so the New mission form offers an agent that would start the Windows copy
+  on Linux paths. A command found under `/mnt/<drive>/` must not count.
+- **For `/docs/wsl`:** a fresh distro needs its own git identity (`git config --global user.name/email`; commits in a
+  mission's worktree fail without it) and its own Linux node with the agents installed through it; Windows installs
+  show up on the distro's PATH but aren't the ones to use. Claude Code runs read-only commands such as `ls` without
+  asking, so testing Needs you takes a command that changes something.
+- **VM, not the app:** `npm ci` on Windows left Electron's binary undownloaded once ("Electron uninstall" from
+  electron-vite); `node node_modules\electron\install.js` fetched it. The VM itself got usable with Hyper-V
+  enlightenments (with `evmcs`), the system disk on virtio, `cache='none' io='native'` and the host on its performance
+  power profile.
 
 ### W0 probe results
 
