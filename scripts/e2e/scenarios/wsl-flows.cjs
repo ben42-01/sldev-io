@@ -17,13 +17,17 @@ const ghLog = path.join(root, 'gh-where.log')
 const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sldev-e2e-codex-'))
 
 const RECIPE = `name: WSL two
-description: An agent stage, then a check.
+description: Two agent stages, then a check.
 stages:
   - id: plan
     agent: claude
     prompt: Plan {intent}. Save it to {out}.
-  - id: check
+  - id: notes
     needs: [plan]
+    agent: claude
+    prompt: Read {plan.out}. Save notes to {out}.
+  - id: check
+    needs: [notes]
     run: echo "where=$WSL_DISTRO_NAME" > where.txt
 `
 const EVAL = `name: Leave a note
@@ -121,11 +125,15 @@ module.exports = async (h) => {
     const r = (await runs())[0]
     return r && r.nodes?.check?.status === 'done' && r
   }, 60000, 500)
-  h.expect(!!fdone, `the run's two stages finish (${JSON.stringify(Object.fromEntries(Object.entries((await runs())[0]?.nodes ?? {}).map(([k, v]) => [k, v.status])))})`)
+  h.expect(!!fdone, `the run's stages finish (${JSON.stringify(Object.fromEntries(Object.entries((await runs())[0]?.nodes ?? {}).map(([k, v]) => [k, v.status])))})`)
   const run = (await runs())[0]
   const plan = (await missions()).find((m) => m.factory?.run === run?.id && m.factory.node === 'plan')
   h.expect(!!plan && /Save it to \/home\/ann\/\.sldev-worktrees\/shop\/\S+\/\.sldev\/runs\/\S+\/plan\.md\./.test(plan.prompt), `{out} is a distro path (${/Save it to (\S+)/.exec(plan?.prompt ?? '')?.[1]})`)
   h.expect(!!run && fs.existsSync(path.join(run.outDir, 'plan.md')), 'the agent wrote it, and the run reads it')
+  // {<node>.out}: the next stage is told where the plan is by its distro path (a host path makes fake claude exit 3)
+  const notes = (await missions()).find((m) => m.factory?.run === run?.id && m.factory.node === 'notes')
+  h.expect(!!notes && /^Read \/home\/ann\/\.sldev-worktrees\/shop\/\S+\/\.sldev\/runs\/\S+\/plan\.md\. Save notes to \/home\/ann\/\S+\/notes\.md\./.test(notes.prompt), `{plan.out} is a distro path (${notes?.prompt.split('\n')[0]})`)
+  h.expect(!!run && fs.existsSync(path.join(run.outDir, 'notes.md')), 'the second agent stage wrote its {out}')
   h.expect(!!run && inDistro(run.worktree.path) && fs.existsSync(path.join(run.worktree.path, 'where.txt')) && fs.readFileSync(path.join(run.worktree.path, 'where.txt'), 'utf8').trim() === 'where=Ubuntu', 'the run stage ran in the distro')
   h.expect(!!run && /factory\(plan\)/.test(git(run.worktree.path, 'log', '--oneline')), 'each stage is committed in the run’s worktree')
   h.expect(ran(log, 'git', 'commit').length > 0, 'the commits ran in the distro')
