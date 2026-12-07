@@ -282,12 +282,29 @@ export function interopHookCommand(exe: string, relay: string, event: string): s
   return `${keep}; ELECTRON_RUN_AS_NODE=1 WSLENV=$w ${shQuote(exe)} ${shQuote(relay)} ${event}`
 }
 
-/** The script that prints which of its arguments are commands in the target, one per line (`command -v`). */
-export const COMMANDS_SCRIPT = 'for b; do command -v "$b" >/dev/null 2>&1 && printf "%s\\n" "$b"; done; exit 0'
+/**
+ * The script that prints which of its arguments are commands in the target, one per line: the name, a tab and what
+ * `command -v` found (the path the distro would run).
+ */
+export const COMMANDS_SCRIPT = 'for b; do p=$(command -v "$b" 2>/dev/null) && printf "%s\\t%s\\n" "$b" "$p"; done; exit 0'
 
-/** That script's output: the names it printed, only those that were asked. */
+/**
+ * A path on a Windows drive as WSL mounts it (`/mnt/c/…`). WSL appends the Windows PATH to a distro's by default, so an
+ * agent installed only on Windows (npm's shim in `/mnt/c/Users/<user>/AppData/Roaming/npm`) is found there too, and
+ * would run the Windows copy on the distro's paths: it doesn't count as installed in the distro.
+ */
+export function onWindowsDrive(path: string): boolean {
+  return /^\/mnt\/[a-z]\//.test(path)
+}
+
+/** That script's output: the names it printed, only those that were asked, without the ones found on a Windows drive. */
 export function parseFoundCommands(out: string, asked: string[]): string[] {
-  const found = new Set(out.split(/\r?\n/).map((l) => l.trim()))
+  const found = new Set<string>()
+  for (const line of out.split(/\r?\n/)) {
+    const tab = line.indexOf('\t')
+    const name = (tab < 0 ? line : line.slice(0, tab)).trim()
+    if (name && !(tab >= 0 && onWindowsDrive(line.slice(tab + 1).trim()))) found.add(name)
+  }
   return asked.filter((b) => b && found.has(b))
 }
 

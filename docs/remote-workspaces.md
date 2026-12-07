@@ -250,7 +250,8 @@ Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as 
 - **Bug (W2.1):** an agent installed only on Windows counts as installed in the distro. With WSL's default
   `appendWindowsPath`, `command -v` (`COMMANDS_SCRIPT` in `src/shared/workspaceTarget.ts`) finds the npm shim under
   `/mnt/c/Users/<user>/AppData/Roaming/npm/`, so the New mission form offers an agent that would start the Windows copy
-  on Linux paths. A command found under `/mnt/<drive>/` must not count.
+  on Linux paths. Fixed in W2.1: the script prints the path `command -v` found, and `parseFoundCommands` drops one
+  under `/mnt/<drive>/` (`onWindowsDrive`). A custom `[automount] root` isn't covered yet (W3).
 - **For `/docs/wsl`:** a fresh distro needs its own git identity (`git config --global user.name/email`; commits in a
   mission's worktree fail without it) and its own Linux node with the agents installed through it; Windows installs
   show up on the distro's PATH but aren't the ones to use. Claude Code runs read-only commands such as `ls` without

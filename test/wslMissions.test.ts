@@ -5,7 +5,7 @@ import { join, resolve } from 'path'
 import { request } from 'http'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { HookEvent, Mission } from '@shared/types'
-import { COMMANDS_SCRIPT, installPlace, interopHookCommand, parseFoundCommands, projectTargetKey, shQuote, targetKey, toHost, toTarget, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { COMMANDS_SCRIPT, installPlace, interopHookCommand, onWindowsDrive, parseFoundCommands, projectTargetKey, shQuote, targetKey, toHost, toTarget, type WorkspaceTarget } from '@shared/workspaceTarget'
 import { agentCommand, findAgent, installedBin, setInstalledBins, sldevMcp, statusSource } from '@shared/agents'
 import { contextPointer, hitLine, recallText, type ContextHit } from '@shared/context'
 import { hookInfo, hookInfoFor, startHookServer, stopHookServer } from '../src/main/hooks'
@@ -261,7 +261,25 @@ describe('agents per target', () => {
 
   it('reads the command -v script output', () => {
     expect(parseFoundCommands('claude\r\nagent\nnoise line\n', ['claude', 'codex', 'agent'])).toEqual(['claude', 'agent'])
-    expect(execFileSync('sh', ['-c', COMMANDS_SCRIPT, 'sh', 'sh', 'sldev-surely-missing', 'ls'], { encoding: 'utf8' }).trim().split('\n')).toEqual(['sh', 'ls'])
+    const out = execFileSync('sh', ['-c', COMMANDS_SCRIPT, 'sh', 'sh', 'sldev-surely-missing', 'ls'], { encoding: 'utf8' })
+    expect(out.trim().split('\n').map((l) => l.split('\t')[0])).toEqual(['sh', 'ls'])
+    expect(out).toMatch(/^sh\t\/\S*\/sh\n/)
+    expect(parseFoundCommands(out, ['sh', 'sldev-surely-missing', 'ls'])).toEqual(['sh', 'ls'])
+  })
+
+  it("doesn't count an agent found only on a Windows drive (WSL appends the Windows PATH)", () => {
+    const out = [
+      'claude\t/mnt/c/Users/rogue/AppData/Roaming/npm/claude',
+      'opencode\t/home/rogue/.nvm/versions/node/v22.23.5/bin/opencode',
+      'codex\t/mnt/d/tools/codex',
+      'gemini\t/mnt/C/not-a-drive/gemini', // drives are mounted lowercase: /mnt/C is an ordinary folder
+      'agent\t/mnt/wsl/agent', // WSL's own shared folder, not a drive
+      'aider\taider' // a shell function or alias: no path
+    ].join('\n')
+    expect(parseFoundCommands(out, ['claude', 'opencode', 'codex', 'gemini', 'agent', 'aider'])).toEqual(['opencode', 'gemini', 'agent', 'aider'])
+    expect(onWindowsDrive('/mnt/c/Program Files/x')).toBe(true)
+    expect(onWindowsDrive('/mnt/c')).toBe(false)
+    expect(onWindowsDrive('/home/ann/mnt/c/x')).toBe(false)
   })
 
   it('the mission details say why hooks were left off', () => {
