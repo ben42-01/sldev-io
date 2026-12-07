@@ -193,7 +193,10 @@ module.exports = async (h) => {
   const distroWt = wt.path.slice(path.join(root, 'Ubuntu').length)
   h.expect(await h.until(() => codeCalls().some((l) => l.startsWith(`--remote wsl+Ubuntu --diff ${distroWt}/.sldev/runs/editor-diff/`) && l.endsWith(` ${distroWt}/src/app.js`)), 5000), `the diff's both sides are distro paths (${codeCalls().pop()})`)
   const goto = await h.js(`window.api.editors.terminalGoto('nvim', ${JSON.stringify(path.join(shop, 'src', 'app.js'))}, 3)`)
-  h.expect(goto === 'nvim +3 "/home/ann/shop/src/app.js"', `a terminal editor gets the distro path (${goto})`)
+  h.expect(goto === 'nvim +3 /home/ann/shop/src/app.js', `a terminal editor gets the distro path (${goto})`)
+  // quoted for the distro's sh, whatever the window's shell: nothing in a repo file's name may expand there
+  const nasty = await h.js(`window.api.editors.terminalGoto('nvim', ${JSON.stringify(path.join(shop, 'src', '$(touch pwned).js'))}, 3, 'cmd')`)
+  h.expect(nasty === "nvim +3 '/home/ann/shop/src/$(touch pwned).js'", `a file name with $(…) stays a name (${nasty})`)
 
   // ── an agent task names, and runs, the alias installed in the distro ──
   await h.js(`window.api.store.set('tasks', { tasks: [{ id: 'wsl-agent-task', name: 'Cursor says hi', scope: ${JSON.stringify(shop)}, kind: 'agent', prompt: 'Say hi', agent: { agent: 'cursor' }, createdAt: Date.now() }] })`)
