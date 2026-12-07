@@ -46,6 +46,17 @@ export function posixQuote(arg: string): string {
   return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`
 }
 
+export type ShellKind = 'posix' | 'powershell' | 'cmd'
+
+/** Quote a path so it can be typed into a shell as a single argument: nothing in it expands ($(…), backticks, $VAR, %VAR%). */
+export function shellQuote(p: string, kind: ShellKind): string {
+  if (kind === 'posix') return posixQuote(p)
+  // cmd.exe has no escape for " inside quotes, but paths can't contain one
+  if (kind === 'cmd') return /[\s&()^%!"']/.test(p) ? `"${p}"` : p
+  // PowerShell single quotes are literal: no $, ` or % expansion; ' is doubled
+  return /^[\w@+=:,./\\-]+$/.test(p) ? p : `'${p.replace(/'/g, "''")}'`
+}
+
 /**
  * Quote one argument so CommandLineToArgvW (and the C runtime, which every .exe uses) reads it back
  * exactly: wrap in quotes when needed, double the backslashes in front of a quote or the closing quote.

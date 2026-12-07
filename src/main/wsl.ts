@@ -193,6 +193,15 @@ export function interopOffNote(distro: string): string {
   return `WSL interop is off in ${distro}, so agents there can't run the hooks and sldev tools that report back to sldev-io. To turn it on, set [interop] enabled=true in ${distro}'s /etc/wsl.conf, run wsl --shutdown, then restart sldev-io.`
 }
 
+/**
+ * A host path as the target names it, once a WSL distro's drive mount root is known: until its PATH read lands,
+ * `C:\…` would map to `/mnt/c/…`, which doesn't exist on a distro with `[automount] root=/`. Cached after the first read.
+ */
+export async function targetPathReady(target: WorkspaceTarget, p: string): Promise<string> {
+  if (target.kind === 'wsl') await distroEnv(target.distro).catch(() => null)
+  return proc.targetPath(target, p)
+}
+
 /** Where the distro mounts Windows drives: `/mnt/` until its PATH read says otherwise (or when it couldn't). */
 export async function distroDriveRoot(distro: string): Promise<string> {
   return (await distroEnv(distro))?.driveRoot ?? DEFAULT_DRIVE_ROOT

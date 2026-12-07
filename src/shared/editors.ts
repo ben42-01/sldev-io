@@ -1,4 +1,5 @@
 import type { WorkspaceTarget } from './workspaceTarget'
+import { shellQuote, type ShellKind } from './argv'
 
 /**
  * The arguments an editor is started with, per editor family and per where the file lives. Pure: src/main/editors.ts
@@ -56,7 +57,10 @@ export function editorDiff(id: string, f: Pick<EditorFile, 'target' | 'inTarget'
   return args && remote ? ['--remote', remote, ...args] : args
 }
 
-/** The shell command a terminal editor runs at a line (in a terminal panel, which starts where the file's project runs). */
-export function terminalGotoCommand(cmd: string, file: string, line: number): string {
-  return cmd === 'hx' || cmd === 'helix' ? `${cmd} ${JSON.stringify(`${file}:${line}`)}` : `${cmd} +${line} ${JSON.stringify(file)}`
+/**
+ * The shell command a terminal editor runs at a line (in a terminal panel, which starts where the file's project runs,
+ * in the shell `kind`). The file is quoted so nothing in its name expands: a repo file named `$(cmd).ts` stays a name.
+ */
+export function terminalGotoCommand(cmd: string, file: string, line: number, kind: ShellKind = 'posix'): string {
+  return cmd === 'hx' || cmd === 'helix' ? `${cmd} ${shellQuote(`${file}:${line}`, kind)}` : `${cmd} +${line} ${shellQuote(file, kind)}`
 }

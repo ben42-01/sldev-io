@@ -8,7 +8,8 @@ import { DEFAULT_DRIVE_ROOT, driveRootOf, onWindowsDrive, parseFoundCommands, sa
 import { authStatusProblem, ghCallProblem, ghProblemMessage } from '@shared/github'
 import { diffInRemote, editorDiff, editorLaunch, terminalGotoCommand } from '@shared/editors'
 import { parseBranchList } from '@shared/git'
-import { pathOptions, targetPath, hostPath } from '../src/main/exec'
+import { pathOptions, targetPath, hostPath, setTargetResolver } from '../src/main/exec'
+import { targetPaths } from '../src/main/missionTargets'
 import { distroDriveRoot, distroEnv, installedIn, parseDistroEnv, resetWslCaches } from '../src/main/wsl'
 
 const ubuntu: WorkspaceTarget = { kind: 'wsl', distro: 'Ubuntu' }
@@ -175,8 +176,10 @@ describe('editor arguments', () => {
   })
 
   it('terminal editors at a line', () => {
-    expect(terminalGotoCommand('nvim', '/home/ann/a b.ts', 4)).toBe('nvim +4 "/home/ann/a b.ts"')
-    expect(terminalGotoCommand('hx', '/home/ann/a.ts', 4)).toBe('hx "/home/ann/a.ts:4"')
+    expect(terminalGotoCommand('nvim', '/home/ann/a b.ts', 4)).toBe("nvim +4 '/home/ann/a b.ts'")
+    expect(terminalGotoCommand('hx', '/home/ann/a.ts', 4)).toBe('hx /home/ann/a.ts:4')
+    expect(terminalGotoCommand('nvim', 'C:\\a b\\$x.ts', 4, 'powershell')).toBe("nvim +4 'C:\\a b\\$x.ts'")
+    expect(terminalGotoCommand('nvim', 'C:\\a b\\x.ts', 4, 'cmd')).toBe('nvim +4 "C:\\a b\\x.ts"')
   })
 })
 
@@ -232,6 +235,7 @@ describe('the drive root through the fake wsl.exe', () => {
       else process.env[k] = v
       delete saved[k]
     }
+    setTargetResolver(null)
     resetWslCaches()
   })
   afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -264,5 +268,13 @@ describe('the drive root through the fake wsl.exe', () => {
     expect(hostPath(ubuntu, '/c/Users/ann/x')).toBe(join(root, 'Ubuntu', 'c', 'Users', 'ann', 'x'))
     // the agent check reads the same root (the filtering itself: parseFoundCommands above)
     expect(await installedIn('Ubuntu', ['claude', 'codex'])).toEqual(['codex'])
+  })
+
+  it('prompt paths wait for the drive root on a cold cache (no /mnt/ guess before the PATH read)', async () => {
+    on('/')
+    setTargetResolver(() => ubuntu)
+    const shop = join(root, 'Ubuntu', 'home', 'ann', 'shop')
+    expect(pathOptions(ubuntu).driveRoot).toBeUndefined()
+    expect(await targetPaths(shop, ['C:\\Users\\ann\\.claude\\skills\\x\\SKILL.md'])).toEqual(['/c/Users/ann/.claude/skills/x/SKILL.md'])
   })
 })

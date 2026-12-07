@@ -295,13 +295,14 @@ describe('editor argv for awkward file names', () => {
     expect(words).toBe(`nvim\n+3\n${file}\n`)
   })
 
-  // Product bug (pre-existing, W3 kept it): terminalGotoCommand quotes with JSON.stringify, which leaves `$(…)` and
-  // backticks live inside bash's double quotes, so clicking `path:line` of such a file in terminal output runs it.
-  // Flip to `it` once the command is shell-quoted.
-  it.fails('a terminal editor command never runs what a file name holds', () => {
-    const file = '/tmp/$(echo PWNED)/x.ts'
-    const words = execFileSync('bash', ['-c', `set -- ${terminalGotoCommand('nvim', file, 3)}; printf '%s\\n' "$@"`], { encoding: 'utf8' })
-    expect(words).toBe(`nvim\n+3\n${file}\n`)
+  // terminalGotoCommand once quoted with JSON.stringify, which left `$(…)` and backticks live inside bash's double quotes.
+  it('a terminal editor command never runs what a file name holds', () => {
+    for (const file of ['/tmp/$(echo PWNED)/x.ts', "/tmp/`id`/it's $HOME.ts"]) {
+      for (const cmd of ['nvim', 'hx']) {
+        const words = execFileSync('bash', ['-c', `set -- ${terminalGotoCommand(cmd, file, 3)}; printf '%s\\n' "$@"`], { encoding: 'utf8' })
+        expect(words).toBe(cmd === 'hx' ? `hx\n${file}:3\n` : `nvim\n+3\n${file}\n`)
+      }
+    }
   })
 })
 
@@ -333,11 +334,10 @@ describe("the editor diff's before file in a WSL worktree", () => {
   })
   afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-  // Product bug: openDiffInEditor writes the "before" file to <worktree>/.sldev/runs/editor-diff/ with mkdir only, never
-  // prepareRunDir, so in a repository that doesn't already ignore .sldev/runs it shows up as an untracked file (and a
-  // later "commit everything" takes it). The e2e fixture's own .gitignore lists .sldev/runs/, which hides this.
-  // Flip to `it` once the folder is made git-ignored.
-  it.fails('stays out of git in a repository that has no .sldev/runs ignore of its own', async () => {
+  // openDiffInEditor writes the "before" file to <worktree>/.sldev/runs/editor-diff/, so through prepareRunDir: in a
+  // repository that doesn't already ignore .sldev/runs it would otherwise be untracked (and a later `git add -A` takes it).
+  // The e2e fixture's own .gitignore lists .sldev/runs/, which hides this.
+  it('stays out of git in a repository that has no .sldev/runs ignore of its own', async () => {
     set('SLDEV_WSL_ON_LINUX', '1')
     set('SLDEV_WSL_EXE', resolve('scripts/e2e/fakebin/wsl.exe'))
     set('SLDEV_E2E_WSL_ROOT', root)
@@ -357,5 +357,8 @@ describe("the editor diff's before file in a WSL worktree", () => {
     // the before file was written where the remote can open it
     expect(execFileSync('find', ['.sldev/runs/editor-diff', '-name', 'a.txt'], { cwd: shop, encoding: 'utf8' }).trim()).not.toBe('')
     expect(g('status', '--porcelain', '--untracked-files=all')).toBe(' M a.txt\n')
+    // a second diff replaces the first: one stamp folder at a time
+    expect(await openDiffInEditor('vscode', shop, 'HEAD', 'a.txt')).toBe(true)
+    expect(execFileSync('find', ['.sldev/runs/editor-diff', '-name', 'a.txt'], { cwd: shop, encoding: 'utf8' }).trim().split('\n')).toHaveLength(1)
   })
 })

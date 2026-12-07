@@ -3,8 +3,10 @@ import { constants, existsSync, promises as fsp } from 'fs'
 import { tmpdir } from 'os'
 import { basename, delimiter, join } from 'path'
 import type { EditorInfo } from '@shared/types'
+import type { ShellKind } from '@shared/argv'
 import { diffArgs, diffInRemote, editorDiff, editorLaunch, terminalGotoCommand, type EditorFile } from '@shared/editors'
 import { baseVersion } from './git'
+import { prepareRunDir } from './factory'
 
 interface EditorDef extends EditorInfo {
   bins: string[]
@@ -92,8 +94,14 @@ export async function openDiffInEditor(id: string, cwd: string, base: string, pa
   const right = editorFile(join(cwd, path))
   const remote = diffInRemote(id, right)
   const stamp = `${Date.now().toString(36)}-${base.replace(/[^\w.-]+/g, '_').slice(0, 40)}`
-  const dir = remote ? join(cwd, '.sldev', 'runs', 'editor-diff', stamp) : join(tmpdir(), 'sldev-review', stamp)
-  await fsp.mkdir(dir, { recursive: true })
+  let dir = join(tmpdir(), 'sldev-review', stamp)
+  if (remote) {
+    // in the worktree, so only through prepareRunDir (it git-ignores .sldev/runs), or `git add -A` commits it; one at a time
+    const diffs = join(cwd, '.sldev', 'runs', 'editor-diff')
+    await fsp.rm(diffs, { recursive: true, force: true }).catch(() => undefined)
+    dir = join(diffs, stamp)
+    await prepareRunDir(dir)
+  } else await fsp.mkdir(dir, { recursive: true })
   const left = join(dir, basename(oldPath ?? path))
   await fsp.writeFile(left, await baseVersion(cwd, base, oldPath ?? path))
   const args = remote ? editorDiff(id, right, proc.targetPath(right.target, left), right.inTarget!) : editorDiff(id, right, left, right.host)
@@ -101,12 +109,15 @@ export async function openDiffInEditor(id: string, cwd: string, base: string, pa
   return true
 }
 
-/** Shell command for terminal editors at a line (renderer runs it in a terminal panel, which starts where the file's project runs). */
-export function terminalEditorGoto(id: string, file: string, line: number): string | null {
+/**
+ * Shell command for terminal editors at a line (renderer runs it in a terminal panel, which starts where the file's
+ * project runs): a distro's file goes to its bash, a local one to the renderer's shell `kind`.
+ */
+export function terminalEditorGoto(id: string, file: string, line: number, kind: ShellKind = 'posix'): string | null {
   const cmd = terminalEditorCommand(id)
   if (!cmd) return null
   const f = editorFile(file)
-  return terminalGotoCommand(cmd, f.inTarget ?? file, line)
+  return f.inTarget ? terminalGotoCommand(cmd, f.inTarget, line, 'posix') : terminalGotoCommand(cmd, file, line, kind)
 }
 
 /** Command line for terminal editors, which the renderer runs inside a terminal panel. */

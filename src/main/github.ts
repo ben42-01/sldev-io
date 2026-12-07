@@ -10,6 +10,7 @@ import { createdRepoUrl, createRepoArgs, isRepoNotFound, parseRepoList, REPO_LIS
 import { authStatusProblem, ghCallProblem, ghProblemMessage } from '@shared/github'
 import { activityCommits, run, status as gitStatus } from './git'
 import * as proc from './exec'
+import { targetPathReady } from './wsl'
 
 /**
  * gh runs where the folder's processes do: a WSL project's in its distro, never the Windows one. There, gh missing or
@@ -398,7 +399,7 @@ export async function postPrReview(cwd: string, n: number, payload: ReviewPayloa
   try {
     await fsp.writeFile(file, JSON.stringify(checked))
     // the file is the host's: gh in a WSL distro reads it as the distro names it (/mnt/c/…)
-    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', proc.targetPath(proc.targetFor(cwd), file)], cwd, 60000)
+    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', await targetPathReady(proc.targetFor(cwd), file)], cwd, 60000)
     if (r.code !== 0) throw new Error(r.stderr.trim().split('\n').slice(-1)[0] || 'gh api failed')
     const what = checked.event === 'APPROVE' ? 'Approved' : checked.event === 'REQUEST_CHANGES' ? 'Asked for changes on' : 'Commented on'
     return `${what} #${n}${checked.comments.length ? ` with ${checked.comments.length} inline comment${checked.comments.length === 1 ? '' : 's'}` : ''}`

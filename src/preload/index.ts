@@ -112,7 +112,8 @@ const api = {
     /** the editor's own diff of a file against the mission's base; false when it has none */
     diff: (id: string, cwd: string, base: string, path: string, oldPath?: string): Promise<boolean> => ipcRenderer.invoke('editors:diff', id, cwd, base, path, oldPath),
     terminalCommand: (id: string): Promise<string | null> => ipcRenderer.invoke('editors:terminalCommand', id),
-    terminalGoto: (id: string, file: string, line: number): Promise<string | null> => ipcRenderer.invoke('editors:terminalGoto', id, file, line)
+    terminalGoto: (id: string, file: string, line: number, kind?: 'posix' | 'powershell' | 'cmd'): Promise<string | null> =>
+      ipcRenderer.invoke('editors:terminalGoto', id, file, line, kind)
   },
   clipboard: {
     writeText: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text),

@@ -7,6 +7,7 @@ import { clampZoom, resolveTheme, THEME_ARG, titleBarHeight, WINDOW_COLORS, type
 import type { MergeMethod, ReviewPayload } from '@shared/ship'
 import { PtyManager, setShellOverride, type PtySink } from './pty'
 import { DirWatchers, existingFiles, readDir, walkFiles } from './fs'
+import type { ShellKind } from '@shared/argv'
 import { detectEditors, openDiffInEditor, openInEditor, terminalEditorCommand, terminalEditorGoto } from './editors'
 import { recentStalls, traceIpc, watchMainLoop, watchWindow } from './stalls'
 import { clearLogs, noteError, pruneLogs, readLogs, recentErrors, watchMainErrors } from './errorLog'
@@ -204,7 +205,9 @@ function registerIpc(): void {
   ipcMain.handle('editors:open', (_e, id: string, target: string, line?: number, col?: number) => openInEditor(id, target, line, col))
   ipcMain.handle('editors:diff', (_e, id: string, cwd: string, base: string, path: string, oldPath?: string) => openDiffInEditor(id, cwd, base, path, oldPath))
   ipcMain.handle('editors:terminalCommand', (_e, id: string) => terminalEditorCommand(id))
-  ipcMain.handle('editors:terminalGoto', (_e, id: string, file: string, line: number) => terminalEditorGoto(id, file, line))
+  ipcMain.handle('editors:terminalGoto', (_e, id: string, file: string, line: number, kind?: ShellKind) =>
+    terminalEditorGoto(id, file, line, kind === 'cmd' || kind === 'powershell' ? kind : 'posix')
+  )
   ipcMain.handle('shell:reveal', (_e, p: string) => shell.showItemInFolder(p))
   ipcMain.handle('shell:openPath', (_e, p: string) => shell.openPath(p))
   // the page's clipboard API refuses while the window isn't focused; terminals copy through here

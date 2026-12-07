@@ -10,7 +10,7 @@ export async function openFileAt(path: string, line?: number, col?: number): Pro
   const editor = preferredEditor()
   if (!editor) return void window.api.shell.openPath(path)
   if (editor.kind === 'terminal') {
-    const cmd = line ? await window.api.editors.terminalGoto(editor.id, path, line) : null
+    const cmd = line ? await window.api.editors.terminalGoto(editor.id, path, line, shellKind()) : null
     if (cmd) return void openTerminal({ cwd: dirname(path), title: `${editor.name}: ${basename(path)}`, initialInput: `${cmd}\r` })
     return openInEditor(path, editor)
   }
