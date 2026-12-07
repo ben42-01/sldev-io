@@ -7,9 +7,21 @@ import type { ActivityPr, GhIssue, GhPr, GhPrComment, GhPrReview, GhRepoInfo, Gh
 import { pickPr, reviewPayload, type MergeMethod, type ReviewPayload, type ShipPr, type ShipRun, type ShipStatus } from '@shared/ship'
 import { checkPrNumber, fieldsWithout, OPEN_PR_FIELDS, OPEN_PR_LIMIT, parseOpenPrs, parsePrDetail, parsePrRuns, PR_DETAIL_FIELDS, PR_RUN_FIELDS, PR_RUN_LIMIT, withChecks, type OpenPrList, type PrDetail } from '@shared/prs'
 import { createdRepoUrl, createRepoArgs, isRepoNotFound, parseRepoList, REPO_LIST_FIELDS, REPO_LIST_LIMIT, repoNameProblem, repoOwners, type CreateRepoRequest, type GhRepoList, type RepoOwners, type RepoPushPlan } from '@shared/newProject'
+import { authStatusProblem, ghCallProblem, ghProblemMessage } from '@shared/github'
 import { activityCommits, run, status as gitStatus } from './git'
+import * as proc from './exec'
 
-const gh = (args: string[], cwd: string, timeout = 30000): ReturnType<typeof run> => run('gh', args, cwd, timeout)
+/**
+ * gh runs where the folder's processes do: a WSL project's in its distro, never the Windows one. There, gh missing or
+ * logged out reads the same from every call (the message names the distro); a local folder's errors are gh's own.
+ */
+async function gh(args: string[], cwd: string, timeout = 30000): ReturnType<typeof run> {
+  const r = await run('gh', args, cwd, timeout)
+  if (r.code === 0) return r
+  const target = proc.targetFor(cwd)
+  const problem = ghCallProblem(r, target)
+  return problem ? { ...r, stderr: ghProblemMessage(problem, target) } : r
+}
 
 /** `empty` is what an empty answer means: gh prints nothing (not `[]`) for a repo without workflows. */
 async function ghJson<T>(args: string[], cwd: string, empty?: T): Promise<T> {
@@ -42,9 +54,9 @@ async function ghFields<T>(args: string[], fields: string, cwd: string, empty?: 
 
 /** Why gh can't be used at all, or null when it is installed and logged in. */
 async function ghProblem(cwd: string): Promise<string | null> {
-  const auth = await gh(['auth', 'status'], cwd)
-  if (auth.code === 0) return null
-  return /ENOENT|not found/i.test(auth.stderr) ? 'The GitHub CLI (gh) is not installed.' : 'Not logged in to GitHub. Run `gh auth login`.'
+  const target = proc.targetFor(cwd)
+  const problem = authStatusProblem(await gh(['auth', 'status'], cwd), target)
+  return problem && ghProblemMessage(problem, target)
 }
 
 export async function repoInfo(cwd: string): Promise<GhRepoInfo> {
@@ -385,7 +397,8 @@ export async function postPrReview(cwd: string, n: number, payload: ReviewPayloa
   const file = join(dir, 'review.json')
   try {
     await fsp.writeFile(file, JSON.stringify(checked))
-    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', file], cwd, 60000)
+    // the file is the host's: gh in a WSL distro reads it as the distro names it (/mnt/c/…)
+    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', proc.targetPath(proc.targetFor(cwd), file)], cwd, 60000)
     if (r.code !== 0) throw new Error(r.stderr.trim().split('\n').slice(-1)[0] || 'gh api failed')
     const what = checked.event === 'APPROVE' ? 'Approved' : checked.event === 'REQUEST_CHANGES' ? 'Asked for changes on' : 'Commented on'
     return `${what} #${n}${checked.comments.length ? ` with ${checked.comments.length} inline comment${checked.comments.length === 1 ? '' : 's'}` : ''}`

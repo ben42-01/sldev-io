@@ -15,6 +15,8 @@
 // binfmt_misc (no `register`). A program in the distro
 // gets TMPDIR=<root>/root/.tmp (so what it writes there is the distro's), FAKE_WSL_ROOT=<root> (for fakes that print
 // distro paths, as a real agent there would) and FAKE_WSL_CWD, the Linux folder it started in.
+// wslpath: bash in the distro has `wslpath -u <C:\…>` (an exported function, so a .bashrc PATH can't lose it), answering
+// like the real one with the drive mount root FAKE_WSL_DRIVE_ROOT (default /mnt/: `C:\` → /mnt/c/).
 'use strict'
 const { spawn } = require('child_process')
 const fs = require('fs')
@@ -98,7 +100,16 @@ if (!mode || !rest.length) {
 const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
 for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
 const linuxCwd = !cd ? null : cd === '~' ? '/root' : cd.startsWith('/') ? cd : `/root/${cd}`
-const env = { HOME: home, WSL_DISTRO_NAME: distro, TMPDIR: tmp, FAKE_WSL_ROOT: root, ...(linuxCwd ? { FAKE_WSL_CWD: linuxCwd } : {}) }
+const WSLPATH = `() { [ "$1" = -u ] || { echo "wslpath: only -u here" >&2; return 1; }; local p=$2 r=\${FAKE_WSL_DRIVE_ROOT:-/mnt/}; case $p in [A-Za-z]:|[A-Za-z]:[\\\\/]*) local d=\${p:0:1} rest=\${p:2}; rest=\${rest//\\\\//}; [ -n "$rest" ] || rest=/; printf '%s%s%s\\n' "$r" "\${d,,}" "$rest" ;; *) echo "wslpath: $p: Invalid argument" >&2; return 1 ;; esac; }`
+const env = {
+  HOME: home,
+  WSL_DISTRO_NAME: distro,
+  TMPDIR: tmp,
+  FAKE_WSL_ROOT: root,
+  FAKE_WSL_DRIVE_ROOT: process.env.FAKE_WSL_DRIVE_ROOT || '/mnt/',
+  'BASH_FUNC_wslpath%%': WSLPATH,
+  ...(linuxCwd ? { FAKE_WSL_CWD: linuxCwd } : {})
+}
 for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
 const inRoot = (a) => {
   if (typeof a === 'string' && a.includes('/proc/sys/fs/binfmt_misc/')) a = a.split('/proc/sys/fs/binfmt_misc/').join(binfmt + '/')

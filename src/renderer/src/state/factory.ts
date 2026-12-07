@@ -42,6 +42,7 @@ import { allAgents, findAgent, skillPrompt, slugify, stageMode } from '../lib/ag
 import { onTerminalEvent, terminalTail } from '../lib/terminals'
 import { failoverAgent, getMission, markContinued, missions, startMission } from './missions'
 import { getAgent } from './agents'
+import { agentPaths } from './project'
 import { failoverNote, TAIL_ROWS, respec } from '@shared/failover'
 import { allProfiles, loadProjectProfiles } from './profiles'
 import { createStore, useStore } from './store'
@@ -356,11 +357,19 @@ function stageOptions(spec: string, node: Pick<RecipeNode, 'interactive' | 'mode
   return { ...o, permissionMode: stageMode(findAgent(o.agent, customAgents), factoryModes) }
 }
 
-/** A skill stage's prompt runs the skill with the recipe prompt as its arguments; others get the recipe prompt. */
-async function stagePrompt(run: FactoryRun, node: RecipeNode, nr: NodeRun, c: FillContext, agentId: string | undefined): Promise<string> {
-  if (!node.skill) return nodePrompt(node, nr, c)
-  const skill = findSkill(await window.api.claude.assets(run.root).catch(() => []), node.skill)
-  if (!skill) throw new Error(`No skill or command called "${node.skill}" in .claude/skills, .sldev/skills or ~/.claude`)
+/**
+ * A skill stage's prompt runs the skill with the recipe prompt as its arguments; others get the recipe prompt. Files
+ * it names ({out}, {<node>.out}, the summary line, the skill) are given as the agent in `cwd` sees them; the run
+ * itself keeps reading the host paths.
+ */
+async function stagePrompt(run: FactoryRun, node: RecipeNode, nr: NodeRun, host: FillContext, agentId: string | undefined, cwd: string): Promise<string> {
+  const ids = Object.keys(host.outs)
+  const found = node.skill ? findSkill(await window.api.claude.assets(run.root).catch(() => []), node.skill) : undefined
+  if (node.skill && !found) throw new Error(`No skill or command called "${node.skill}" in .claude/skills, .sldev/skills or ~/.claude`)
+  const paths = await agentPaths(cwd, [...ids.map((id) => host.outs[id]), ...(host.out ? [host.out] : []), ...(found ? [found.path] : [])])
+  const c: FillContext = { ...host, outs: Object.fromEntries(ids.map((id, i) => [id, paths[i]])), ...(host.out ? { out: paths[ids.length] } : {}) }
+  if (!found) return nodePrompt(node, nr, c)
+  const skill = { ...found, path: paths[paths.length - 1] }
   const agent = findAgent(agentId, workspace.get().customAgents)
   return nodePrompt(node, nr, c, (args) => skillPrompt(agent, skill, args))
 }
@@ -422,7 +431,7 @@ async function startNode(runId: string, nodeId: string, together: string[]): Pro
 
   try {
     const options = stageOptions(node.agents[0], node)
-    const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent)
+    const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent, cwd)
     const m = await startMission({ prompt, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(run) })
     const cur = getRun(runId)!
     put({ ...cur, nodes: { ...cur.nodes, [nodeId]: { ...cur.nodes[nodeId], missionIds: [m.id] } } })
@@ -444,7 +453,7 @@ async function startBakeoff(runId: string, nodeId: string, outs: Record<string, 
       const worktree = await window.api.git.addWorktree(run.worktree.repo, slug, run.worktree.branch)
       await window.api.factory.prepare(`${worktree.path}/.sldev/runs/${run.id}`)
       if (!(await setUp(runId, worktree.path))) return
-      const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(worktree.path, run.id, nodeId), outs, log: nr.feedback }, options.agent)
+      const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(worktree.path, run.id, nodeId), outs, log: nr.feedback }, options.agent, worktree.path)
       const m = await startMission({ prompt, title: `${nodeId} (${spec}): ${run.intent}`.slice(0, 60), root: run.root, cwd: worktree.path, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(getRun(runId)!) })
       candidates.push({ spec, missionId: m.id, worktree, status: 'running' })
       const cur = getRun(runId)!
@@ -695,7 +704,7 @@ export async function continueStage(runId: string, nodeId: string, agentId: stri
     // the stage's model and mode were for the agent that stopped
     const options = stageOptions(spec, { interactive: node.interactive })
     const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(run!.worktree.path, run!.id, n.id)]))
-    const body = await stagePrompt(run, node, run.nodes[nodeId], { intent: run.intent, base: run.worktree.base, out: outFile(last.cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent)
+    const body = await stagePrompt(run, node, run.nodes[nodeId], { intent: run.intent, base: run.worktree.base, out: outFile(last.cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent, last.cwd)
     const nm = await startMission({ prompt: `${note}\n\n---\n\n${body}`, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd: last.cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(run) })
     markContinued(last.id, nm.id)
     const cur = getRun(runId)!

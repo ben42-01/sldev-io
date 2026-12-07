@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'http'
 import { randomBytes } from 'crypto'
-import { openSync, readSync, closeSync, fstatSync, writeFileSync } from 'fs'
+import { openSync, readSync, closeSync, fstatSync, rmSync, writeFileSync } from 'fs'
 import { MCP_SERVER } from './mcpServer'
 import { handleMcp, type McpDeps } from './mcp'
 import { join } from 'path'
@@ -62,7 +62,10 @@ export interface HookServerOptions {
 let info: HookInfo | null = null
 let server: Server | null = null
 /** where the files were written and what runs them, for the per-target hook info */
-let written: { dir: string; node: string; relay: string; script: string; wslSettings?: string } | null = null
+let written: { dir: string; node: string; relay: string; script: string; wslSettings: Map<string, string> } | null = null
+
+/** Claude's settings for a WSL distro's missions: one file per distro, since each names the app's executable as that distro mounts it. */
+export const wslHooksFile = (distro: string): string => `claude-hooks-wsl-${distro.toLowerCase()}.json`
 
 export async function startHookServer(o: HookServerOptions): Promise<HookInfo> {
   const token = randomBytes(16).toString('hex')
@@ -133,12 +136,14 @@ export async function startHookServer(o: HookServerOptions): Promise<HookInfo> {
   }
   const settingsPath = join(dir, 'claude-hooks.json')
   writeFileSync(settingsPath, JSON.stringify({ hooks }, null, 2))
+  // before W3 every distro shared one file, which assumed drives under /mnt/
+  rmSync(join(dir, 'claude-hooks-wsl.json'), { force: true })
   const script = join(dir, 'sldev-mcp.cjs').replace(/\\/g, '/')
   writeFileSync(script, MCP_SERVER)
   // the server reads where to call from here, so the token never appears in a command line
   writeFileSync(join(dir, 'mcp-endpoint.json'), JSON.stringify({ port, token }), { mode: 0o600 })
   info = { port, token, settingsPath, mcp: { command: exec, script } }
-  written = { dir, node: o.node, relay, script }
+  written = { dir, node: o.node, relay, script, wslSettings: new Map() }
   return info
 }
 
@@ -171,7 +176,7 @@ export function hookInfoFor(target: WorkspaceTarget, access: TargetAccess): Targ
       throw new Error("Docker projects aren't supported yet")
     case 'wsl': {
       if (access.interop === false) return { port: info.port, token: info.token, noHooks: access.interopOff ?? 'WSL interop is off in this distro.' }
-      const file = join(written.dir, 'claude-hooks-wsl.json')
+      const file = join(written.dir, wslHooksFile(target.distro))
       let exe: string, settingsPath: string
       try {
         exe = access.toTarget(written.node)
@@ -181,14 +186,16 @@ export function hookInfoFor(target: WorkspaceTarget, access: TargetAccess): Targ
         // the mission is followed from its terminal instead of failing to start
         return { port: info.port, token: info.token, noHooks: `The app's files (${written.node}, ${written.dir}) have no path inside this WSL distro, so agents there can't run them to report back. Install sldev-io on a local drive (C:, D:…) to get hooks and the sldev tools.` }
       }
-      if (!written.wslSettings) {
-        const hooks: Record<string, unknown> = {}
-        for (const e of EVENTS) {
-          const command = interopHookCommand(exe, written.relay, e)
-          hooks[e] = [{ ...(e === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }]
-        }
-        writeFileSync(file, JSON.stringify({ hooks }, null, 2))
-        written.wslSettings = file
+      const hooks: Record<string, unknown> = {}
+      for (const e of EVENTS) {
+        const command = interopHookCommand(exe, written.relay, e)
+        hooks[e] = [{ ...(e === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }]
+      }
+      // written again only when it changes: the distro's drive root can arrive after a first read failed
+      const text = JSON.stringify({ hooks }, null, 2)
+      if (written.wslSettings.get(file) !== text) {
+        writeFileSync(file, text)
+        written.wslSettings.set(file, text)
       }
       return {
         port: info.port,

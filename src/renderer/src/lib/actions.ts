@@ -3,6 +3,7 @@ import { preferredEditor, workspace } from '../state/workspace'
 import { openTerminal } from '../dock/dockApi'
 import { basename, dirname, shellQuote } from './paths'
 import { setFileLinkOpener, shellKind } from './terminals'
+import { agentPath } from '../state/project'
 
 /** Open a file at a line (clicked `path:line:col` in terminal output, diff lines…). */
 export async function openFileAt(path: string, line?: number, col?: number): Promise<void> {
@@ -27,10 +28,13 @@ export async function openInEditor(target: string, editor: EditorInfo | undefine
   if (editor.kind === 'terminal') {
     const cmd = await window.api.editors.terminalCommand(editor.id)
     if (cmd) {
+      const cwd = isDir ? target : dirname(target)
+      // the terminal starts where the folder's processes run: in a WSL distro its bash gets the distro's path
+      const inTarget = await agentPath(cwd, target).catch(() => target)
       openTerminal({
-        cwd: isDir ? target : dirname(target),
+        cwd,
         title: `${editor.name}: ${basename(target)}`,
-        initialInput: `${cmd} ${shellQuote(target, shellKind())}\r`
+        initialInput: `${cmd} ${inTarget === target ? shellQuote(target, shellKind()) : shellQuote(inTarget, 'posix')}\r`
       })
     }
     return

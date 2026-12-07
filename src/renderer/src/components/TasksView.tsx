@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Task } from '@shared/types'
 import { Bot, Copy, Pencil, Play, Plus, Repeat, Square, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
 import { focusPanel } from '../dock/dockApi'
@@ -9,7 +9,7 @@ import { useStore } from '../state/store'
 import { commandText } from '../lib/agents'
 import { buildTaskCommand, deleteTask, newTaskId, runTask, saveTask, tasks } from '../state/tasks'
 import { workspace } from '../state/workspace'
-import { getAgent } from '../state/agents'
+import { ensureInstalledAgents, getAgent } from '../state/agents'
 import { showContextMenu, type MenuItem } from './ContextMenu'
 import { RunDot } from './StatusDot'
 import { ViewShell } from './RuntimesView'
@@ -21,6 +21,15 @@ export function TasksView(): React.JSX.Element {
   const list = useStore(tasks, (t) => t.list)
   const root = useStore(workspace, (w) => w.rootFolder)
   const [editing, setEditing] = useState<Task | null>(null)
+  // the commands shown name an agent as it is installed where the project runs (a WSL distro's alias): learn where that is
+  const [, setKnown] = useState('')
+  useEffect(() => {
+    let live = true
+    for (const folder of new Set([root, ...list.map((t) => t.scope)].filter((f): f is string => !!f))) void ensureInstalledAgents(folder).then((key) => live && setKnown(`${folder}\0${key}`))
+    return () => {
+      live = false
+    }
+  }, [root, list])
 
   if (editing) {
     return (

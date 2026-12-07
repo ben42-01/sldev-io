@@ -102,7 +102,7 @@ describe('the interop hook command with hostile paths', () => {
     const local = JSON.parse(readFileSync(join(data, 'claude-hooks.json'), 'utf8')).hooks
     // a WSL folder's hook info writes the WSL file; reached here through the per-target function, not the fake
     hookInfoFor(ubuntu, { toTarget: (p) => `/mnt/c${p}`, interop: true })
-    const wslFile = JSON.parse(readFileSync(join(data, 'claude-hooks-wsl.json'), 'utf8')).hooks
+    const wslFile = JSON.parse(readFileSync(join(data, 'claude-hooks-wsl-ubuntu.json'), 'utf8')).hooks
     expect(Object.keys(wslFile)).toEqual(Object.keys(local))
     for (const e of Object.keys(local)) {
       expect(wslFile[e][0].matcher).toBe(local[e][0].matcher)
@@ -194,7 +194,7 @@ describe.skipIf(process.platform === 'win32')('missions through the fake distro'
     on()
     const info = await missionHookInfo(shop)
     expect(info?.port).toBe(hookInfo()!.port)
-    expect(info?.settingsPath?.endsWith('claude-hooks-wsl.json')).toBe(true)
+    expect(info?.settingsPath?.endsWith('claude-hooks-wsl-ubuntu.json')).toBe(true)
     expect(info?.mcp?.env).toEqual({ ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' })
     expect(info?.noHooks).toBeUndefined()
     expect(await installedAgents(['claude', 'codex', 'gemini'], shop)).toEqual(['claude', 'codex'])

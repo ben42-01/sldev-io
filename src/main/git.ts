@@ -20,7 +20,9 @@ import { COMMIT_LOG_FORMAT, parseCommitLog, sinceArg } from '@shared/gitStats'
 import { GRAPH_LOG_FORMAT, githubWebUrl, parseGraphLog, type GraphLog } from '@shared/gitGraph'
 import { parseGrep, type Use } from '@shared/review'
 import type { BaseMoved } from '@shared/ship'
+import { ghCallProblem, ghProblemMessage } from '@shared/github'
 import { cloneError, folderNameProblem } from '@shared/newProject'
+import { samePath, windowsSlashes } from '@shared/workspaceTarget'
 import { checkPrNumber, planPrWorktree, prFolder, prRef, progressPercent, type PrProgress, type PrWorktree } from '@shared/prs'
 import type { ActivityCommit, DiffStat, GitBranchList, GitSnapshot, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
 import * as proc from './exec'
@@ -59,7 +61,15 @@ const git = (args: string[], cwd: string, timeout?: number): Promise<ExecResult>
  * never a second spelling of its own folder.
  */
 const toGit = (cwd: string, p: string): string => proc.targetPath(proc.targetFor(cwd), p)
-const fromGit = (cwd: string, p: string): string => (p ? proc.hostPath(proc.targetFor(cwd), p, cwd) : p)
+const fromGit = (cwd: string, p: string): string => {
+  if (!p) return p
+  const target = proc.targetFor(cwd)
+  // git for Windows prints `C:/Users/…`; the app keeps one spelling, `C:\Users\…`
+  return target.kind === 'local' ? (process.platform === 'win32' ? windowsSlashes(p) : p) : proc.hostPath(target, p, cwd)
+}
+
+/** Whether two host paths of `cwd`'s repository are the same folder, however git and the app spelled them. */
+const sameIn = (cwd: string, a: string, b: string): boolean => samePath(a, b, proc.pathOptions(proc.targetFor(cwd)))
 
 /** The working tree's top folder, as a host path. */
 async function toplevel(cwd: string): Promise<string> {
@@ -495,7 +505,11 @@ export async function merge(repo: string, branch: string, into?: string): Promis
 export async function pushAndCreatePr(cwd: string, branch: string, base: string, title: string, body?: string): Promise<string> {
   await ok(['push', '-u', 'origin', branch], cwd)
   const r = await run('gh', ['pr', 'create', '--head', branch, '--base', await prBase(cwd, base), '--title', title, ...(body ? ['--body', body] : ['--fill'])], cwd, 60000)
-  if (r.code !== 0) throw new Error(r.stderr.trim() || 'gh pr create failed')
+  if (r.code !== 0) {
+    const target = proc.targetFor(cwd)
+    const problem = ghCallProblem(r, target)
+    throw new Error(problem ? ghProblemMessage(problem, target) : r.stderr.trim() || 'gh pr create failed')
+  }
   return r.stdout.trim().split('\n').pop() ?? ''
 }
 
@@ -701,7 +715,7 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
   // the list the user picked from can be older than a push or a force push: what GitHub serves now wins
   const listedOther = !!headSha && !sha.startsWith(headSha)
   const path = prWorktreePath(top, n)
-  let existing = (await listWorktrees(top)).find((w) => w.path === path)
+  let existing = (await listWorktrees(top)).find((w) => sameIn(top, w.path, path))
   if (existing?.prunable || (existing && !existsSync(path))) {
     await git(['worktree', 'prune'], top)
     existing = undefined
@@ -746,7 +760,7 @@ export async function findPrWorktree(root: string, n: number): Promise<{ path: s
   checkPrNumber(n)
   const top = await mainCheckout(root)
   const path = prWorktreePath(top, n)
-  const w = (await listWorktrees(top)).find((x) => x.path === path)
+  const w = (await listWorktrees(top)).find((x) => sameIn(top, x.path, path))
   return w && !w.prunable && existsSync(path) ? { path, head: w.head } : null
 }
 
@@ -759,7 +773,7 @@ export async function removePrWorktree(root: string, n: number, opts: { discard:
   const top = await mainCheckout(root)
   const path = prWorktreePath(top, n)
   return onePerPr(top, n, async () => {
-    const listed = (await listWorktrees(top)).some((w) => w.path === path)
+    const listed = (await listWorktrees(top)).some((w) => sameIn(top, w.path, path))
     if (listed && existsSync(path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), toGit(top, path)], top)
     else await git(['worktree', 'prune'], top)
     await git(['update-ref', '-d', prRef(n)], top)

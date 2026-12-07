@@ -37,7 +37,8 @@ src/main/       Electron main process (Node): everything privileged
                   spawnShell (typed command lines), spawnDetached (editors), ptyLaunch/ptySpawn, the login-shell probe; each
                   call names its WorkspaceTarget, `targetFor(cwd)` resolves one (local unless index.ts's resolver says otherwise)
   wsl.ts          WSL distros for main (no electron): `wsl.exe -l -v` versions read once, each distro's PATH from `bash -lic`
-                  (handed to spawns by exec.ts as SLDEV_WSL_PATH), its $HOME, and `project:target` (the Explorer hint); the
+                  (handed to spawns by exec.ts as SLDEV_WSL_PATH), its $HOME, its drive mount root (`wslpath -u 'C:\'`, kept per
+                  distro by exec.ts for path mapping; `/mnt/` if unreadable), and `project:target` (the Explorer hint); the
                   resolver (`pathResolver`) runs a WSL 2 distro's folder there, everything else locally
   missionTargets.ts what a mission needs from its folder's target (no electron): hook info (`hookInfoFor` in hooks.ts: a WSL
                   distro's agents reach the app through interop, or get no hooks when it's off), agents installed there,
@@ -82,7 +83,9 @@ src/main/       Electron main process (Node): everything privileged
 src/preload/    index.ts = the whole window.api bridge (typed; api.d.ts re-exports the type)
 src/shared/     types.ts shared by all processes (settings, Task, Mission, AgentOptions, …) and pure,
                   unit-tested logic: workspaceTarget.ts (where a project's processes run: local, wsl, docker; host ↔ target
-                  paths, wrapArgv for wsl.exe --exec, wsl.exe -l parsing), agents.ts (the agent registry and command builders, used by the CLI too), factory.ts (recipe parse + run state machine), recipes.ts (built-ins),
+                  paths, wrapArgv for wsl.exe --exec, wsl.exe -l parsing, `samePath`: compare worktree paths canonically, never
+                  as strings), editors.ts (editor argv: VS Code's `--remote wsl+<distro>` for WSL files), github.ts (gh's
+                  missing/not-logged-in messages per target), agents.ts (the agent registry and command builders, used by the CLI too), factory.ts (recipe parse + run state machine), recipes.ts (built-ins),
                   recipeDraft.ts (the recipe builder's draft ↔ YAML, validated by parsing it back), recipeBundle.ts (share/import text),
                   profiles.ts, rules.ts, usage.ts, missionHistory.ts, argv.ts (quoting), status.ts (state → tone),
                   missionPrompt.ts (mission/follow-up/second-opinion prompts and handoff), missionKinds.ts (Build,
