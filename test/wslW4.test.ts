@@ -214,7 +214,8 @@ describe('a cold distro', () => {
     expect(() => ptyLaunch(ubuntu, mission, env)).toThrow(/Ubuntu's PATH isn't read yet/)
     expect(ptyLaunch(ubuntu, { cols: 80, rows: 24, cwd: shop(), command: 'npm run dev' }, env).file).toBe(FAKE_WSL)
     expect(ptyLaunch(ubuntu, { cols: 80, rows: 24, cwd: shop(), command: ['claude', 'hi'] }, env).file).toBe(FAKE_WSL)
-    await distroEnv('Ubuntu')
+    // the ready read: a plain distroEnv has only the shortened 400 ms and can time out under a loaded full run
+    await distroEnvReady('Ubuntu')
     expect(ptyLaunch(ubuntu, mission, env).env?.SLDEV_WSL_PATH?.startsWith(bin())).toBe(true)
   })
 
