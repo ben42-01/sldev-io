@@ -24,6 +24,7 @@ import { MissionCard } from './MissionCard'
 import { ViewShell } from './RuntimesView'
 import { Modal } from './Modal'
 import { showNotice } from '../lib/removals'
+import { useDistroStarting, waitingText } from '../state/project'
 
 export function openMissionBoard(): void {
   openMissionControl('missions')
@@ -136,6 +137,14 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
   const [base, setBase] = useState(was?.base ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  /** the folder's WSL distro while it is starting: Launch waits for it and says so */
+  const starting = useDistroStarting(root)
+  // a refusal (a WSL distro that didn't start) would sit below the fold of a long form
+  const errorRef = useRef<HTMLDivElement>(null)
+  // a block body: Chromium's scrollIntoView returns a promise now, and React would take it for the effect's cleanup
+  useEffect(() => {
+    void errorRef.current?.scrollIntoView({ block: 'center' })
+  }, [error])
   const [issue, setIssue] = useState<number | undefined>(was?.issue)
   /** other agents to run the same prompt on (a bake-off) */
   const [compare, setCompare] = useState<string[]>(was?.compare ?? [])
@@ -335,7 +344,7 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
           <pre className="cmd-preview selectable">{withMemory(sent, memory)}</pre>
         </details>
       )}
-      {error && <div className="form-error" role="alert">{error}</div>}
+      {error && <div className="form-error" role="alert" ref={errorRef}>{error}</div>}
       <div className="form-actions">
         <span className="form-note">Ctrl/Cmd+Enter launches</span>
         <button type="button" className="btn ghost" disabled={busy} onClick={onDone}>Cancel</button>
@@ -343,7 +352,7 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
           <Bookmark size={14} /> {was ? 'Save changes' : 'Save for later'}
         </button>
         <button type="submit" className="btn primary" disabled={!ready || busy || !folderOk} title="Ctrl/Cmd+Enter">
-          <Rocket size={14} /> {busy ? 'Launching…' : compare.length ? `Launch on ${compare.length + 1} agents` : 'Launch'}
+          <Rocket size={14} /> {busy ? (starting ? waitingText(starting) : 'Launching…') : compare.length ? `Launch on ${compare.length + 1} agents` : 'Launch'}
         </button>
       </div>
     </div>

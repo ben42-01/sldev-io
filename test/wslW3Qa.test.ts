@@ -11,7 +11,7 @@ import { EXEC_ARGS, driveRootOf, onWindowsDrive, parseDistroList, parseDistroVer
 import { authStatusProblem, ghCallProblem, ghProblemMessage } from '@shared/github'
 import { editorDiff, editorLaunch, terminalGotoCommand } from '@shared/editors'
 import { exec, pathOptions, setTargetResolver } from '../src/main/exec'
-import { distroDriveRoot, distroEnv, parseDistroEnv, resetWslCaches } from '../src/main/wsl'
+import { distroEnv, distroEnvReady, parseDistroEnv, resetWslCaches } from '../src/main/wsl'
 import { wslHooksFile } from '../src/main/hooks'
 import { NASTY_PROMPTS } from './wslPrompts'
 
@@ -209,7 +209,7 @@ describe('through the fake wsl.exe with [automount] root=/', () => {
 
   it('a project folder on a drive runs there, and every nasty prompt arrives byte for byte', async () => {
     on('/')
-    await distroDriveRoot('Ubuntu')
+    await distroEnvReady('Ubuntu')
     expect(pathOptions(ubuntu).driveRoot).toBe('/')
     const r = await exec(ubuntu, ['sh', '-c', 'printf "%s\\0" "$FAKE_WSL_CWD" "$@"', 'sh', ...NASTY_PROMPTS], 'C:\\My Work\\shop')
     expect(r.code).toBe(0)
@@ -222,20 +222,21 @@ describe('through the fake wsl.exe with [automount] root=/', () => {
     on('/')
     bashrc('wslpath() { return 1; }\n')
     expect((await distroEnv('Ubuntu'))?.driveRoot).toBeUndefined()
-    expect(await distroDriveRoot('Ubuntu')).toBe('/mnt/')
     expect(pathOptions(ubuntu).driveRoot).toBeUndefined()
+    expect(toTarget(ubuntu, 'C:\\x', pathOptions(ubuntu))).toBe('/mnt/c/x')
   })
 
   it('a wslpath that prints nonsense means /mnt/', async () => {
     on('/')
     bashrc("wslpath() { echo 'wslpath: oops'; }\n")
-    expect(await distroDriveRoot('Ubuntu')).toBe('/mnt/')
+    expect((await distroEnvReady('Ubuntu')).driveRoot).toBeUndefined()
+    expect(toTarget(ubuntu, 'C:\\x', pathOptions(ubuntu))).toBe('/mnt/c/x')
   })
 
   it('a nested root comes through the real script', async () => {
     on('/mnt/wsl/')
     bashrc('')
-    expect(await distroDriveRoot('Ubuntu')).toBe('/mnt/wsl/')
+    expect((await distroEnvReady('Ubuntu')).driveRoot).toBe('/mnt/wsl/')
     expect(toTarget(ubuntu, 'C:\\x', pathOptions(ubuntu))).toBe('/mnt/wsl/c/x')
   })
 })

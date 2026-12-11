@@ -10,7 +10,7 @@ import { diffInRemote, editorDiff, editorLaunch, terminalGotoCommand } from '@sh
 import { parseBranchList } from '@shared/git'
 import { pathOptions, targetPath, hostPath, setTargetResolver } from '../src/main/exec'
 import { targetPaths } from '../src/main/missionTargets'
-import { distroDriveRoot, distroEnv, installedIn, parseDistroEnv, resetWslCaches } from '../src/main/wsl'
+import { distroEnv, distroEnvReady, installedIn, parseDistroEnv, resetWslCaches } from '../src/main/wsl'
 
 const ubuntu: WorkspaceTarget = { kind: 'wsl', distro: 'Ubuntu' }
 const local: WorkspaceTarget = { kind: 'local' }
@@ -249,7 +249,7 @@ describe('the drive root through the fake wsl.exe', () => {
   it('the default root is /mnt/, and paths map as before', async () => {
     on()
     expect((await distroEnv('Ubuntu'))?.driveRoot).toBe('/mnt/')
-    expect(await distroDriveRoot('Ubuntu')).toBe('/mnt/')
+    expect((await distroEnvReady('Ubuntu')).driveRoot).toBe('/mnt/')
     expect(pathOptions(ubuntu)).toEqual({ testRoot: root, driveRoot: '/mnt/' })
     expect(targetPath(ubuntu, 'C:\\Users\\ann\\x')).toBe('/mnt/c/Users/ann/x')
   })
@@ -258,7 +258,7 @@ describe('the drive root through the fake wsl.exe', () => {
     on('/')
     expect(pathOptions(ubuntu)).toEqual({ testRoot: root })
     expect(targetPath(ubuntu, 'C:\\Users\\ann\\x')).toBe('/mnt/c/Users/ann/x')
-    expect(await distroDriveRoot('Ubuntu')).toBe('/')
+    expect((await distroEnvReady('Ubuntu')).driveRoot).toBe('/')
     expect(pathOptions(ubuntu)).toEqual({ testRoot: root, driveRoot: '/' })
     expect(targetPath(ubuntu, 'C:\\Users\\ann\\x')).toBe('/c/Users/ann/x')
     // the other targets don't get it

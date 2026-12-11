@@ -11,7 +11,7 @@ import { contextPointer, hitLine, recallText, type ContextHit } from '@shared/co
 import { hookInfo, hookInfoFor, startHookServer, stopHookServer } from '../src/main/hooks'
 import { handleMcp } from '../src/main/mcp'
 import { codexUsage } from '../src/main/usage'
-import { distroEnv, distroInterop, installedIn, parseDistroEnv, projectTarget, resetWslCaches } from '../src/main/wsl'
+import { distroEnv, distroEnvReady, installedIn, parseDistroEnv, projectTarget, resetWslCaches } from '../src/main/wsl'
 
 const FAKE_WSL = resolve('scripts/e2e/fakebin/wsl.exe')
 const ubuntu: WorkspaceTarget = { kind: 'wsl', distro: 'Ubuntu' }
@@ -218,14 +218,14 @@ describe('with the fake wsl.exe', () => {
   it('reads PATH, interop, CODEX_HOME and the drive root in one call', async () => {
     const log = on()
     expect(await distroEnv('Ubuntu')).toEqual({ path: `${join(root, 'Ubuntu', 'opt', 'bin')}:/usr/bin:/bin`, interop: true, codexHome: '/srv/codex', driveRoot: '/mnt/' })
-    expect(await distroInterop('Ubuntu')).toBe(true)
+    expect((await distroEnvReady('Ubuntu')).interop).toBe(true)
     expect(count(log)).toBe(1)
   })
 
   it('interop off: the flag, and the hint says so', async () => {
     on()
     set('FAKE_WSL_INTEROP', '0')
-    expect(await distroInterop('Ubuntu-22.04')).toBe(false)
+    expect((await distroEnvReady('Ubuntu-22.04')).interop).toBe(false)
     const folder = join(root, 'Ubuntu-22.04', 'home', 'ann', 'shop')
     expect(await projectTarget(folder)).toEqual({ kind: 'wsl', distro: 'Ubuntu-22.04', version: 2, interop: false })
     resetWslCaches()
