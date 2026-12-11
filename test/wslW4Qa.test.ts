@@ -1,5 +1,5 @@
 // QA for WSL W4 ("Ship it"): edges the build's tests left open. The ready read's states when a wait ends in a
-// non-timeout failure, distroInterop/distroDriveRoot never guessing on a cold distro, the pty guard's distro name
+// non-timeout failure, the drive root and interop flag never guessed on a cold distro, the pty guard's distro name
 // case, the renderer's distro wait (toast, Launch text, hint refresh), path mapping with a `/` drive root at its
 // corners, wsl.exe -l -q / -l -v in UTF-16LE past the decoder's 200-byte sample, and nasty prompts (and a nasty
 // distro PATH) through wrapArgv and the fake wsl.exe.
@@ -10,7 +10,7 @@ import { join, resolve } from 'path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { EXEC_ARGS, parseDistroList, parseDistroVersions, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '@shared/workspaceTarget'
 import { exec, pathResolver, ptyLaunch, setTargetResolver } from '../src/main/exec'
-import { distroDriveRoot, distroEnv, distroEnvReady, distroInterop, knownVersions, onDistroState, resetWslCaches, type DistroState } from '../src/main/wsl'
+import { distroEnv, distroEnvReady, knownVersions, onDistroState, resetWslCaches, type DistroState } from '../src/main/wsl'
 import { NASTY_PROMPTS } from './wslPrompts'
 
 const FAKE_WSL = resolve('scripts/e2e/fakebin/wsl.exe')
@@ -85,14 +85,12 @@ describe('a cold distro (main)', () => {
     ])
   })
 
-  it('distroInterop and distroDriveRoot wait for a cold distro and reject past the limit, never guessing yes and /mnt/', async () => {
+  it('the drive root and interop flag wait for a cold distro and reject past the limit, never guessing yes and /mnt/', async () => {
     on('/')
     freeze()
-    await expect(distroInterop('Ubuntu')).rejects.toThrow(/Ubuntu didn't answer/)
-    await expect(distroDriveRoot('Ubuntu')).rejects.toThrow(/Ubuntu didn't answer/)
+    await expect(distroEnvReady('Ubuntu')).rejects.toThrow(/Ubuntu didn't answer/)
     warm()
-    expect(await distroDriveRoot('Ubuntu')).toBe('/')
-    expect(await distroInterop('Ubuntu')).toBe(true)
+    expect(await distroEnvReady('Ubuntu')).toMatchObject({ driveRoot: '/', interop: true })
   }, 20000)
 
   it('the plain read (git, terminals, the hint) still gives up after one try and returns null', async () => {

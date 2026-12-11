@@ -17,8 +17,12 @@ export function projectTarget(folder: string): Promise<ProjectTarget> {
   let p = known.get(folder)
   if (!p) {
     p = window.api.project.target(folder)
+    // the key is recorded for the hint's folder too, so a distro coming up refreshes it (onDistroState)
     // a failure is asked again next time, not remembered
-    p.catch(() => known.delete(folder))
+    p.then(
+      (t) => keys.set(folder, projectTargetKey(t)),
+      () => known.delete(folder)
+    )
     known.set(folder, p)
   }
   return p
@@ -68,6 +72,35 @@ const distros = createStore<{ starting: Record<string, string>; version: number 
 /** what the toast says while a distro starts; the same text takes it down */
 export const waitingText = (distro: string): string => `Waiting for ${distro} to start…`
 
+/**
+ * Starts waiting on a distro now, per lowercase name: the toast is for the place someone started a mission from, so
+ * a warm-up nobody asked for (restored missions at startup, the agent check) only changes the Launch button.
+ */
+const shownWaits = new Map<string, number>()
+
+/**
+ * Runs `wait` (a mission start or resume that needs `key`'s hook info) with the waiting toast up while its distro
+ * is starting. A local key just runs it.
+ */
+export async function whileShown<T>(key: string, wait: () => Promise<T>): Promise<T> {
+  if (!key.startsWith('wsl:')) return wait()
+  const d = key.slice(4)
+  shownWaits.set(d, (shownWaits.get(d) ?? 0) + 1)
+  const starting = distros.get().starting[d]
+  if (starting) toast(waitingText(starting), 65_000)
+  try {
+    return await wait()
+  } finally {
+    const n = (shownWaits.get(d) ?? 1) - 1
+    if (n > 0) shownWaits.set(d, n)
+    else {
+      shownWaits.delete(d)
+      const name = distros.get().starting[d]
+      if (name) clearToast(waitingText(name))
+    }
+  }
+}
+
 /** Listens for main's distro states (once, at startup). */
 export function watchDistros(): void {
   window.api.wsl.onDistro(({ distro, state }) => onDistroState(distro, state))
@@ -78,8 +111,8 @@ export function onDistroState(distro: string, state: 'starting' | 'ready' | 'fai
   const key = distro.toLowerCase()
   if (state === 'starting') {
     distros.set((s) => ({ starting: { ...s.starting, [key]: distro } }))
-    // up for as long as the wait can last; the refusal itself is shown where the mission was started
-    toast(waitingText(distro), 65_000)
+    // up for as long as the wait can last, and only while a start waits; the refusal itself is shown where it was started
+    if (shownWaits.get(key)) toast(waitingText(distro), 65_000)
     return
   }
   distros.set((s) => {

@@ -322,19 +322,20 @@ Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as 
 ### W4: where it landed
 
 - **A cold distro waits, then refuses.** `distroEnvReady(distro)` in `src/main/wsl.ts`: the PATH read (`bash -lic`, 8 s) that
-  times out is read again until `COLD_START_MS` (60 s) has passed since the first try, one wait shared by every caller; any
-  other failure throws at once; the error names the distro and says to try again. Nothing from a failed read is kept. Hook
+  times out is read again until `COLD_START_MS` (60 s) has passed since that caller's first try: each caller gets its own full wait, and only the wsl.exe reads in flight are
+  shared (a caller joining a read that runs longer than its own limit waits only its own limit); any other failure throws at once; the error names the distro and says to try again. Nothing from a failed read is kept. Hook
   info (`missionHookInfo`), the installed-agents check (`installedIn`), prompt paths (`targetPathReady`, so `project:targetPaths`
-  and Post review's `--input`), `distroInterop` and `distroDriveRoot` go through it: no `/mnt/` guess and no unknown interop for
+  and Post review's `--input`) go through it (the old non-waiting `distroInterop` and `distroDriveRoot` are gone): no `/mnt/` guess and no unknown interop for
   anything an agent starts with. Git, terminals, runtimes and the project hint keep the plain 8 s read (`distroEnv`). Tests
   and e2e shorten both limits with `SLDEV_WSL_PATH_TIMEOUT_MS` / `SLDEV_WSL_COLD_START_MS`, read only under
   `SLDEV_WSL_ON_LINUX=1`.
 - **The window shows the wait.** Main sends `wsl:distro` (`starting` once a read timed out, then `ready` or `failed`;
-  `ready` also after any earlier failed read). The renderer (`state/project.ts`) shows "Waiting for <distro> to start…" as a
-  toast and on the New mission form's Launch button; a refusal shows where the mission was started (the form's error,
+  `ready` also after any earlier failed read). The renderer (`state/project.ts`) shows "Waiting for <distro> to start…" on
+  the New mission form's Launch button, and as a toast only while a mission start or resume waits on it (`whileShown`, from
+  `hookFor(folder, true)`): the warm-up of restored missions at startup and the agent check don't toast; a refusal shows where the mission was started (the form's error,
   scrolled into view; a Board card goes to Backlog with it; a factory, eval or Lead stage fails with it; a restored panel's
-  Enter shows it and retries). On `ready` the folders of that distro are asked for their target again, so the hint's
-  "may still be starting (PATH not read)" goes.
+  Enter shows it and retries). On `ready` the folders of that distro are asked for their target again (every folder whose
+  target was read, the hint's own included), so the hint's "may still be starting (PATH not read)" goes.
 - **Nothing cached from a failure in the window.** `hookFor` keeps only answers, and for a WSL folder asks the agent check
   and the hook info together (one wait in main, not two); `startMission` asks it before the memory lines and before any
   worktree, so a refusal leaves nothing behind. A failed agent check in a distro drops that distro's installed list.
@@ -357,6 +358,9 @@ Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as 
       `claude-hooks-wsl-ubuntu.json` with the right drive root, and it goes working → ready with its report. Repeat with a
       wait forced past 60 s (`sleep 70` in `~/.bashrc` for the check): the mission refuses with the message, no worktree
       left behind, the Windows agent never started. Remove the sleep and start again without a restart: it works.
+      Also note wsl.exe's stderr during the real cold start (a refusal "Couldn't read … PATH" ends with it; About → View logs): if it exits with a service error
+      (`HCS_E_…`, `Wsl/Service/…`) instead of hanging, those are refused at once today and should count as a timeout
+      in `readEnv` (`src/main/wsl.ts`).
 - [ ] Interop off on a real distro (`[interop] enabled=false`, `wsl --shutdown`): the hint says so, a mission runs without
       hooks and says why.
 - [ ] A project opened as `\\wsl$\…`: worktrees, a PR's worktree reused on its second checkout, transcripts.

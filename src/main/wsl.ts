@@ -1,5 +1,5 @@
 import type { ProjectTarget, WslDistro } from '@shared/types'
-import { COMMANDS_SCRIPT, DEFAULT_DRIVE_ROOT, isWslPath, parseDistroVersions, parseFoundCommands, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { COMMANDS_SCRIPT, isWslPath, parseDistroVersions, parseFoundCommands, type WorkspaceTarget } from '@shared/workspaceTarget'
 import * as proc from './exec'
 
 /**
@@ -66,8 +66,11 @@ export interface DistroEnv {
 /** One PATH read's outcome: the env, or why there is none (`timedOut`: wsl.exe was killed, as on a cold distro start). */
 type EnvRead = { env: DistroEnv } | { env: null; timedOut: boolean; reason: string }
 
-/** reads in flight, and the successful one once it lands (a failure is dropped, so the next caller reads again) */
-const envs = new Map<string, Promise<EnvRead>>()
+/**
+ * reads in flight with the time their own limit runs out, and the successful one once it lands (`until` 0); a
+ * failure is dropped, so the next caller reads again
+ */
+const envs = new Map<string, { p: Promise<EnvRead>; until: number }>()
 /** distros whose last read failed, so a later success is announced (the project hint drops its note) */
 const failedOnce = new Set<string>()
 /** how many distroEnvReady calls are in progress per distro, and the distros the window was told are starting */
@@ -112,24 +115,42 @@ const ENV_SCRIPT = [
   `printf '%s%s' "$d" ${MARK}`
 ].join('; ')
 
-/** One read of the distro's env, shared while in flight and kept once it succeeded. */
+/**
+ * One read of the distro's env, shared while in flight and kept once it succeeded. A caller with less time left than
+ * the read in flight waits only its own limit (then counts as timed out), never the longer one it joined.
+ */
 function readOnce(distro: string, timeoutMs: number): Promise<EnvRead> {
   const key = distro.toLowerCase()
-  let p = envs.get(key)
-  if (!p) {
-    p = readEnv(distro, timeoutMs).then((r) => {
-      proc.setDistroPath(distro, r.env?.path ?? null)
-      proc.setDistroDriveRoot(distro, r.env?.driveRoot ?? null)
-      if (!r.env) {
-        // a failed read (a cold distro start with nvm in .bashrc can pass the timeout) is tried again next time
-        envs.delete(key)
-        failedOnce.add(key)
-      } else if (failedOnce.delete(key)) onState?.(distro, 'ready')
-      return r
-    })
-    envs.set(key, p)
+  let e = envs.get(key)
+  if (!e) {
+    const entry = {
+      until: Date.now() + timeoutMs,
+      p: readEnv(distro, timeoutMs).then((r) => {
+        proc.setDistroPath(distro, r.env?.path ?? null)
+        proc.setDistroDriveRoot(distro, r.env?.driveRoot ?? null)
+        if (!r.env) {
+          // a failed read (a cold distro start with nvm in .bashrc can pass the timeout) is tried again next time
+          if (envs.get(key) === entry) envs.delete(key)
+          failedOnce.add(key)
+        } else {
+          entry.until = 0
+          if (failedOnce.delete(key)) onState?.(distro, 'ready')
+        }
+        return r
+      })
+    }
+    envs.set(key, entry)
+    return entry.p
   }
-  return p
+  if (e.until <= Date.now() + timeoutMs) return e.p
+  const shared = e.p
+  return new Promise<EnvRead>((resolve) => {
+    const t = setTimeout(() => resolve({ env: null, timedOut: true, reason: `no answer within ${Math.round(timeoutMs / 100) / 10} s` }), timeoutMs)
+    void shared.then((r) => {
+      clearTimeout(t)
+      resolve(r)
+    })
+  })
 }
 
 /**
@@ -189,11 +210,6 @@ export function coldStartMessage(distro: string, limit = coldStartMs()): string 
 /** The distro's PATH (see distroEnv), or null when it couldn't be read. */
 export async function distroPath(distro: string, timeoutMs = pathTimeoutMs()): Promise<string | null> {
   return (await distroEnv(distro, timeoutMs))?.path ?? null
-}
-
-/** Whether the distro can run Windows programs; an unknown answer (an old distro) counts as yes. Waits like distroEnvReady. */
-export async function distroInterop(distro: string): Promise<boolean> {
-  return (await distroEnvReady(distro)).interop !== false
 }
 
 async function readEnv(distro: string, timeoutMs: number): Promise<EnvRead> {
@@ -294,11 +310,6 @@ export function interopOffNote(distro: string): string {
 export async function targetPathReady(target: WorkspaceTarget, p: string): Promise<string> {
   if (target.kind === 'wsl') await distroEnvReady(target.distro)
   return proc.targetPath(target, p)
-}
-
-/** Where the distro mounts Windows drives: `/mnt/` when its PATH read didn't say. Waits like distroEnvReady. */
-export async function distroDriveRoot(distro: string): Promise<string> {
-  return (await distroEnvReady(distro)).driveRoot ?? DEFAULT_DRIVE_ROOT
 }
 
 /** Forget what was read (tests). */

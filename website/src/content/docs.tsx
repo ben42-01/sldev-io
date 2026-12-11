@@ -2398,7 +2398,9 @@ git config --global user.email you@example.com`}</Code>
               <b>Git credentials for pushes.</b> A credential helper in the distro, or the Windows Git Credential Manager set as the distro's
               helper:
               <Code>{`git config --global credential.helper "/mnt/c/Program\\ Files/Git/mingw64/bin/git-credential-manager.exe"`}</Code>
-              (adjust the path if Git for Windows lives elsewhere, or if your distro mounts drives somewhere other than <code>/mnt/</code>).
+              (adjust the path if Git for Windows lives elsewhere; the drive part is your distro's drive root, so with{' '}
+              <code>[automount] root = /</code> in <code>/etc/wsl.conf</code> it starts <code>/c/Program\ Files/…</code> instead of{' '}
+              <code>/mnt/c/…</code>).
             </li>
             <li>
               <b>Node and your agents, installed in Linux.</b> Install a Linux node (nvm is fine) and install Claude Code, Codex and the others
