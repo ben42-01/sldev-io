@@ -4,7 +4,7 @@ import { confirmAction, showNotice } from '../components/Modal'
 import { getMission, isLive, missions, removeMission } from '../state/missions'
 import { removeRun, runWorktrees } from '../state/factory'
 import { runningTerminalsIn } from './terminals'
-import type { WorktreeUser } from './git'
+import { samePath, type WorktreeUser } from './git'
 import { BOARD_COLUMNS, type BoardColumn } from '@shared/board'
 import { board, missionsOf, removeItem, workOf } from '../state/board'
 import { markRemoval, removeWorktree } from '../state/worktreeRemovals'
@@ -208,7 +208,7 @@ export async function clearColumnFlow(root: string, column: BoardColumn): Promis
   const own = Object.values(panels)
   const busy = list.flatMap((t) => runningTerminalsIn(t.path)).filter((p) => !own.includes(p))
   if (busy.length) blockers.push(`${plural(busy.length, 'terminal')} still running in these worktrees. Stop or close ${busy.length === 1 ? 'it' : 'them'} first.`)
-  const branches = list.filter((t) => !work.some((w) => w.run?.worktree.path === t.path)).map((t) => t.branch)
+  const branches = list.filter((t) => !work.some((w) => !!w.run && samePath(w.run.worktree.path, t.path))).map((t) => t.branch)
   const ok = await confirmAction({
     title: `Clear ${title}?`,
     message: `${plural(cards.length, 'card')} in ${title} ${cards.length === 1 ? 'is' : 'are'} deleted, with the work behind ${cards.length === 1 ? 'it' : 'them'}.`,
@@ -235,7 +235,7 @@ export async function clearColumnFlow(root: string, column: BoardColumn): Promis
     try {
       if (w.run) await removeRun(w.run.id, { worktrees: true, discard: !!ok.discard })
       for (const m of w.missions) {
-        const wt = m.worktree && !removed.has(m.worktree.path) && there.some((t) => t.path === m.worktree!.path)
+        const wt = m.worktree && !removed.has(m.worktree.path) && there.some((t) => samePath(t.path, m.worktree!.path))
         // a worktree already gone needs no removing (git prunes it), only the mission leaves the list
         await removeMission(m.id, { removeWorktree: !!wt, deleteBranch: !!wt && !!ok.branch, discard: !!ok.discard })
         if (m.worktree) removed.add(m.worktree.path)

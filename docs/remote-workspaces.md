@@ -113,7 +113,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | W0 | **Groundwork.** `workspaceTarget.ts` (mapping, `wrapArgv`, distro list parsing) with tests. One `exec(target, argv, cwd)` in main that `run()`, `pty.ts` and `launch.ts` all use; every spawn site moved onto it. Local projects behave exactly as before. Measure `wsl.exe` startup per call on a real machine. | L | All tests pass unchanged; the e2e suite is green; a grep finds no `spawn`/`execFile` outside the exec module | Done (PR #50; probe results below) |
 | W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (PR #51) |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (PR #52) |
-| W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`; agent tasks name the alias installed in the distro (`state/tasks.ts` passes no `target` to `agentCommand` yet); `git worktree list`'s forward-slash paths compared with backslash paths (`listWorktrees`, `branchList`, `prWorktree`: a PR's worktree not recognised on its second checkout); the distro's drive mount root read with `wslpath` in the PATH read instead of assuming `/mnt/<drive>` (`toTarget`, `onWindowsDrive`, one `claude-hooks-wsl.json` for every distro). | M | Each feature's e2e scenario has a WSL variant that passes | Not started |
+| W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`; agent tasks name the alias installed in the distro (`state/tasks.ts` passes no `target` to `agentCommand` yet); `git worktree list`'s forward-slash paths compared with backslash paths (`listWorktrees`, `branchList`, `prWorktree`: a PR's worktree not recognised on its second checkout); the distro's drive mount root read with `wslpath` in the PATH read instead of assuming `/mnt/<drive>` (`toTarget`, `onWindowsDrive`, one `claude-hooks-wsl.json` for every distro). | M | Each feature's e2e scenario has a WSL variant that passes | Done (PR #54; the WSL e2e variants pass on the fake distro, and the short check passed in the Windows VM on 2026-12-11) |
 | W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
 
 ### W0: where it landed
@@ -261,6 +261,64 @@ Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as 
   enlightenments (with `evmcs`), the system disk on virtio, `cache='none' io='native'` and the host on its performance
   power profile.
 
+### W3: where it landed
+
+- **Prompts name the distro's paths.** Every file a helper or stage is told to write is mapped before it goes into a
+  prompt: `agentPaths(folder, hostPaths)` / `agentPath` in `state/project.ts` (one `project:targetPaths` call; a local folder
+  gets its array back as it is, with no IPC). Used by Explain and Ask why (`state/review.ts`), the factory's `{out}`, outputs
+  and skill paths (`stagePrompt` now takes the stage's cwd), the eval judge's verdict file, Write stories' and the retro's
+  JSON files (`state/board.ts`) and Skills → Run. The fake `claude` and `codex` fail with "host path in a WSL prompt" (exit 3)
+  when a prompt names a path under the test root, so every scenario proves it.
+- **Worktree paths compare canonically.** `samePath(a, b, opts)` in `src/shared/workspaceTarget.ts`: `\\wsl$` and
+  `\\wsl.localhost` as one form, `\\?\` dropped, either separator, no trailing one, drive letters and UNC paths case-blind.
+  `src/main/git.ts` compares a PR's worktree with it (`checkOutPrHead`, `findPrWorktree`, `removePrWorktree`), `branchList`
+  marks worktree branches with it, and on Windows `git worktree list`'s `C:/…` paths are turned back into `C:\…`
+  (`windowsSlashes`). test/prWorktreeWindows.test.ts covers reuse, move, find and remove with Windows paths.
+- **The drive mount root is read, not assumed.** The PATH read also runs `wslpath -u 'C:\'` and keeps its parent
+  (`/mnt/`, or `/` for a distro with `[automount] root = /`); `toTarget`, `toHost`, `onWindowsDrive` and
+  `parseFoundCommands` take it through `PathOptions.driveRoot` (`exec.ts` keeps it per distro), with `/mnt/` when the
+  read gives nothing usable. The hooks file is per distro, `claude-hooks-wsl-<distro lowercase>.json`, rewritten only when
+  its content changes; the old shared `claude-hooks-wsl.json` is removed when the hook server starts.
+- **gh runs in the distro, and says so when it can't.** `src/shared/github.ts`: "The GitHub CLI (gh) isn't installed in the
+  WSL distro Ubuntu." and "Not logged in to GitHub in the WSL distro Ubuntu. Run `gh auth login` there." for the PR list,
+  the PR and mission Ship bars, Post review and push & PR; local messages are unchanged. Post review's `--input` file is
+  given by its distro path.
+- **Editors.** `src/shared/editors.ts`: VS Code and its family open a WSL file with `--remote wsl+<distro>` and its distro
+  path (local files exactly as before); a diff's "before" file goes in the worktree's `.sldev/runs/editor-diff/` so both
+  sides are in the distro; terminal editors (`terminalGoto`, the Explorer's open) get the distro path. JetBrains still gets
+  the UNC path (W4 checklist).
+- **Agent tasks** pass their folder's target to `agentCommand`, so a task shows and runs the alias installed in the distro
+  (`cursor-agent` when only that is there); the Tasks view asks which agents the distro has when it opens.
+- **Board pick-up, Factory, Evals, Lead and repeats** needed nothing beyond the paths above: they already run through
+  missions, git and terminals, which W1/W2 moved into the distro. `npm run e2e -- wsl-flows` runs each of them on the fake
+  distro (Write stories and a retro without the sldev tools, pick-up from origin's fetched main to Done on a merged PR,
+  a two-stage recipe, an eval with a check and a judge, a two-pass repeat, a Lead with two workers merged);
+  `npm run e2e -- wsl-review` covers Explain, Ask why, Run checks with the PR's worktree created, reused and moved, the
+  Ship bar, the PR Ship bar with and without gh, the editors and an agent task. Both check that no mission prompt names a
+  path under the test root and that the work ran with `-d Ubuntu`.
+- **Checked on real Windows (2026-12-11).** The short check ran in the Windows 11 VM (nested WSL 2, Ubuntu, the app
+  from `npm run dev`, a throwaway GitHub repo opened as `\\wsl.localhost\Ubuntu\home\<user>\w3test`, gh installed and
+  logged in inside the distro). All five items passed:
+  - [x] Explain the change on a PR: nothing checked out on opening, the PR's worktree created in the distro on Explain,
+        the walkthrough shown, Run checks printing `Ubuntu`, a second Run checks reusing the worktree (no "already
+        exists"), and the worktree moving after a push.
+  - [x] Board pick-up of one card: worktree in the distro from the fetched `origin/main`, a real Claude in the distro
+        (its nvm `claude`), the card in Review, nothing pushed without a click.
+  - [x] A factory recipe (print-mode agent stage, then a `run:` stage): `{out}` named by its distro path and written,
+        `where=Ubuntu` from the run stage, each stage committed.
+  - [x] VS Code: opened a WSL file in a **WSL: Ubuntu** remote window at the right line, with no UNC prompt; an editor
+        diff showed both sides there and left `git status` clean.
+  - [x] `[automount] root = /`: `wslpath -u 'C:\'` gave `/c/`, an agent installed only on Windows (Gemini under
+        `/c/Users/…`) wasn't offered, and a Claude mission went working → ready with its report through
+        `claude-hooks-wsl-ubuntu.json` (the old shared file gone), once the distro was warm (see the next point).
+
+  **Found (W4):** in that VM a cold distro takes about 36 s after `wsl --shutdown` before any `wsl.exe` call answers
+  (systemd services: landscape-client, chrony, snapd, wsl-pro), then under 1 s. A mission started in that window gets no
+  PATH read (8 s timeout), so it runs `bash -lc`'s PATH, where the first `claude` is the Windows npm shim under the drive
+  root, and its hooks path uses the default `/mnt/`: Claude fails with "Settings file not found". The window keeps that
+  hook info for the session (`hookFor` in `state/missions.ts`), so it stays wrong until a restart. Not new in W3 (W2 has
+  the same fallback), but a slow machine must get a clear message or a wait, never the Windows agent.
+
 ### W0 probe results
 
 `npm run wsl:probe` on Windows 11 with WSL 2 (see the header of `test/wsl.probe.ts`): `wsl.exe` startup per call
@@ -374,6 +432,16 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
   a distro with a custom `[automount] root` (drives at `/c/…`): `toTarget` assumes `/mnt/<drive>` and
   `claude-hooks-wsl.json` is one file for every distro (could come from `wslpath -u` in the PATH read); a binfmt_misc
   that isn't mounted (interop reported unknown); the app run from a network share (missions start without hooks).
+  From W3: Evals, Lead missions and repeats on a real distro; gh installed but not logged in there (the Ship bars and
+  the PR list say so); a Board card's PR moving it to Done with gh in the distro; a project opened as `\\wsl$\…` with a
+  PR's worktree (created, then reused: `samePath` across both forms); JetBrains IDEs opening a file by its UNC path.
+  From W3's VM check (left optional there): gh missing in the distro (the PR tab says it isn't installed, nothing hangs);
+  Windows `npm test`, where the forward-slash worktree failures from master should be gone. To fix in W4: a PATH read
+  that times out on a cold distro (above, "Found (W4)") must not start the Windows agent or hand out `/mnt/` paths, and the
+  window must ask for the hook info again once the read lands.
+- **For `/docs/wsl` (W4):** run `gh auth login` inside the distro (the Windows gh's login isn't used); git credentials
+  for pushes must work in the distro too (a credential helper there, or the Windows Git Credential Manager set as the
+  distro's `credential.helper`); VS Code opens WSL files only with its WSL extension installed.
 - **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
   with node and the fake agents copied in), with the project mounted.
 

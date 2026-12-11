@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { request } from 'http'
@@ -57,6 +57,8 @@ describe('hook info per target', () => {
   const events: HookEvent[] = []
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sldev-hooks-'))
+    // what an app before W3 left: one WSL settings file for every distro
+    writeFileSync(join(dir, 'claude-hooks-wsl.json'), '{}')
     await startHookServer({
       dir,
       node: '/opt/sldev io/sldev-io',
@@ -81,10 +83,10 @@ describe('hook info per target', () => {
   it('a WSL folder gets the distro settings file and the MCP server through interop', () => {
     const asDistro = (p: string): string => `/mnt/c${p}`
     const info = hookInfoFor(ubuntu, { toTarget: asDistro, interop: true })!
-    expect(info.settingsPath).toBe(asDistro(join(dir, 'claude-hooks-wsl.json')))
+    expect(info.settingsPath).toBe(asDistro(join(dir, 'claude-hooks-wsl-ubuntu.json')))
     expect(info.mcp).toEqual({ command: '/mnt/c/opt/sldev io/sldev-io', script: join(dir, 'sldev-mcp.cjs'), env: { ELECTRON_RUN_AS_NODE: '1', WSLENV: 'ELECTRON_RUN_AS_NODE' } })
     expect(info.noHooks).toBeUndefined()
-    const settings = JSON.parse(readFileSync(join(dir, 'claude-hooks-wsl.json'), 'utf8'))
+    const settings = JSON.parse(readFileSync(join(dir, 'claude-hooks-wsl-ubuntu.json'), 'utf8'))
     expect(settings.hooks.PreToolUse[0].matcher).toBe('*')
     expect(settings.hooks.Stop[0].hooks[0].command).toBe(interopHookCommand('/mnt/c/opt/sldev io/sldev-io', join(dir, 'hook-relay.cjs'), 'Stop'))
     // the MCP config Claude and Codex get carries WSLENV
@@ -113,6 +115,21 @@ describe('hook info per target', () => {
     expect(off.mcp).toBeUndefined()
     expect(off.noHooks).toBe('Interop is off in Ubuntu.')
     expect(off.port).toBe(hookInfo()!.port)
+  })
+
+  it("each distro gets its own settings file with the app's executable as that distro mounts it; the old shared file is gone", () => {
+    expect(existsSync(join(dir, 'claude-hooks-wsl.json'))).toBe(false)
+    const a = hookInfoFor(ubuntu, { toTarget: (p) => `/mnt/c${p}`, interop: true })!
+    const b = hookInfoFor({ kind: 'wsl', distro: 'Debian' }, { toTarget: (p) => `/c${p}`, interop: true })!
+    expect(a.settingsPath).toBe(`/mnt/c${join(dir, 'claude-hooks-wsl-ubuntu.json')}`)
+    expect(b.settingsPath).toBe(`/c${join(dir, 'claude-hooks-wsl-debian.json')}`)
+    const stop = (f: string): string => JSON.parse(readFileSync(join(dir, f), 'utf8')).hooks.Stop[0].hooks[0].command
+    expect(stop('claude-hooks-wsl-ubuntu.json')).toBe(interopHookCommand('/mnt/c/opt/sldev io/sldev-io', join(dir, 'hook-relay.cjs'), 'Stop'))
+    expect(stop('claude-hooks-wsl-debian.json')).toBe(interopHookCommand('/c/opt/sldev io/sldev-io', join(dir, 'hook-relay.cjs'), 'Stop'))
+    expect(b.mcp?.command).toBe('/c/opt/sldev io/sldev-io')
+    // a root read later (the first read failed) rewrites that distro's file
+    hookInfoFor({ kind: 'wsl', distro: 'Debian' }, { toTarget: (p) => `/mnt/c${p}`, interop: true })
+    expect(stop('claude-hooks-wsl-debian.json')).toBe(interopHookCommand('/mnt/c/opt/sldev io/sldev-io', join(dir, 'hook-relay.cjs'), 'Stop'))
   })
 
   it('docker is not supported yet', () => {
@@ -198,9 +215,9 @@ describe('with the fake wsl.exe', () => {
   }
   const count = (log: string): number => readFileSync(log, 'utf8').split('\n').filter(Boolean).length
 
-  it('reads PATH, interop and CODEX_HOME in one call', async () => {
+  it('reads PATH, interop, CODEX_HOME and the drive root in one call', async () => {
     const log = on()
-    expect(await distroEnv('Ubuntu')).toEqual({ path: `${join(root, 'Ubuntu', 'opt', 'bin')}:/usr/bin:/bin`, interop: true, codexHome: '/srv/codex' })
+    expect(await distroEnv('Ubuntu')).toEqual({ path: `${join(root, 'Ubuntu', 'opt', 'bin')}:/usr/bin:/bin`, interop: true, codexHome: '/srv/codex', driveRoot: '/mnt/' })
     expect(await distroInterop('Ubuntu')).toBe(true)
     expect(count(log)).toBe(1)
   })

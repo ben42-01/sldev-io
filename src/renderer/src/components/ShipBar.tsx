@@ -5,6 +5,7 @@ import { baseMovedLine, baseMovedSignal, checkPassed, currentRuns, isMergeMethod
 import { ghRunSignal } from '@shared/status'
 import type { Mission, WorktreeInfo } from '@shared/types'
 import { removeMissionFlow } from '../lib/removals'
+import { samePath } from '../lib/git'
 import { followUpMission, isLive, missions } from '../state/missions'
 import { getAgent } from '../state/agents'
 import { updateSettings, workspace } from '../state/workspace'
@@ -172,7 +173,7 @@ export function ShipBar({ mission, wt, visible, stamp, onChanged, onCommit }: Pr
     }
   }
   // a follow-up (Fix with, Send back) is a mission of its own in the same worktree: any live one counts
-  const live = useStore(missions, (st) => st.list.some((m) => m.cwd === wt.path && isLive(m.status)))
+  const live = useStore(missions, (st) => st.list.some((m) => samePath(m.cwd, wt.path) && isLive(m.status)))
 
   /**
    * Update and check, on a click only: merge the base into the worktree (a conflict is undone), then run the

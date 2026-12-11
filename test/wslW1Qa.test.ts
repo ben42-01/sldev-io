@@ -390,7 +390,7 @@ describe.skipIf(process.platform === 'win32')('W1 main through the fake wsl.exe'
     setDistroPath('Ubuntu', empty)
     const started = Date.now()
     const info = await repoInfo(join(root, 'Ubuntu', 'home', 'ann', 'shop'))
-    expect(info).toMatchObject({ authed: false, repo: null, error: expect.stringMatching(/not installed/) })
+    expect(info).toMatchObject({ authed: false, repo: null, error: "The GitHub CLI (gh) isn't installed in the WSL distro Ubuntu." })
     expect(Date.now() - started).toBeLessThan(10000)
   })
 })

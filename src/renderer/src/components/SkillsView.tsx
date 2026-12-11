@@ -12,6 +12,7 @@ import { skillPrompt } from '../lib/agents'
 import { groupAssets, isGroupOpen } from '../lib/assets'
 import { getAgent, useAgents } from '../state/agents'
 import { startMission } from '../state/missions'
+import { agentPath } from '../state/project'
 import { useStore } from '../state/store'
 import { updateSettings, workspace } from '../state/workspace'
 import { showContextMenu, type MenuItem } from './ContextMenu'
@@ -243,7 +244,17 @@ function RunAssetForm({ asset, onDone }: { asset: ClaudeAsset; onDone: () => voi
   const choices = asset.kind === 'skill' ? agents : agents.filter((a) => a.claudeSkills)
   const [agentId, setAgentId] = useState(choices.some((a) => a.id === defaultAgent) ? defaultAgent : (choices[0]?.id ?? 'claude'))
   const agent = getAgent(agentId)
-  const prompt = skillPrompt(agent, asset, args)
+  // the skill's file as the agent in `root` sees it (a WSL distro's path); the preview shows what is sent
+  const [skillPath, setSkillPath] = useState(asset.path)
+  useEffect(() => {
+    let live = true
+    setSkillPath(asset.path)
+    if (root && folderOk) void agentPath(root, asset.path).then((p) => live && setSkillPath(p), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [root, folderOk, asset.path])
+  const prompt = skillPrompt(agent, { ...asset, path: skillPath }, args)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const run = async (): Promise<void> => {
@@ -251,6 +262,7 @@ function RunAssetForm({ asset, onDone }: { asset: ClaudeAsset; onDone: () => voi
     setBusy(true)
     setError('')
     try {
+      const prompt = skillPrompt(agent, { ...asset, path: await agentPath(root, asset.path) }, args)
       await startMission({ prompt, brief: prompt, title: `${asset.name}${args ? `: ${args.slice(0, 40)}` : ''}`, root, options: { agent: agent.id }, worktree })
       onDone()
     } catch (e) {

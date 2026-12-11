@@ -4,6 +4,8 @@
 # FAKE_GH_NO_WORKFLOWS=1 adds a repo without Actions: real gh prints nothing for `workflow list --json`, and [] for runs.
 # FAKE_GH_MISSING=1 acts like gh isn't installed. FAKE_GH_OLD=1 rejects closingIssuesReferences like an older gh. FAKE_GH_SHIP=<dir>: the Review tab's PR and runs (below). FAKE_GH_LOG=<file> appends every call (one per line).
 [ -n "$FAKE_GH_LOG" ] && echo "$*" >> "$FAKE_GH_LOG"
+# FAKE_GH_WHERE_LOG=<file>: every call with where it ran, `<WSL_DISTRO_NAME or host> <args>` (the WSL scenarios)
+[ -n "$FAKE_GH_WHERE_LOG" ] && echo "${WSL_DISTRO_NAME:-host} $*" >> "$FAKE_GH_WHERE_LOG"
 if [ -n "$FAKE_GH_MISSING" ]; then echo "sh: 1: gh: not found" >&2; exit 127; fi
 # FAKE_GH_OLD=1: a gh from before closingIssuesReferences, which refuses the whole call when it is asked for
 if [ -n "$FAKE_GH_OLD" ]; then

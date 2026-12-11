@@ -17,6 +17,20 @@ export interface PathOptions {
    * distro path, as `\\wsl.localhost\<distro>\…` is on Windows. Absent, UNC handling is exactly as without it.
    */
   testRoot?: string
+  /**
+   * Where the distro mounts Windows drives, as `wslpath -u 'C:\'` prints it minus `c/` (`/mnt/`, or `/` for
+   * `[automount] root=/`). Absent: `/mnt/`, exactly as before the root was read.
+   */
+  driveRoot?: string
+}
+
+/** The default drive mount root, and the form every root is compared in: leading and trailing `/`. */
+export const DEFAULT_DRIVE_ROOT = '/mnt/'
+
+/** `root` as `/…/`; anything that isn't an absolute path counts as the default. */
+export function driveRootOf(root: string | undefined): string {
+  if (!root || !root.startsWith('/') || /[\r\n\0\\]/.test(root)) return DEFAULT_DRIVE_ROOT
+  return `/${root.split('/').filter(Boolean).map((p) => `${p}/`).join('')}`
 }
 
 export interface WrapOptions extends PathOptions {
@@ -96,7 +110,7 @@ export function toTarget(target: WorkspaceTarget, hostPath: string, opts: PathOp
         return unc.path
       }
       const drive = DRIVE.exec(hostPath)
-      if (drive) return `/mnt/${drive[1].toLowerCase()}${drive[2] ? linuxPath(drive[2]) : ''}`
+      if (drive) return `${driveRootOf(opts.driveRoot)}${drive[1].toLowerCase()}${drive[2] ? linuxPath(drive[2]) : ''}`
       // Taken as a Linux path already. On Windows a host path like this means the root of the current drive, so
       // callers must pass absolute host paths (C:\…, \\wsl.localhost\…), never rely on this.
       if (hostPath.startsWith('/')) return hostPath
@@ -131,7 +145,9 @@ export function toHost(target: WorkspaceTarget, targetPath: string, opts: HostOp
       const parts = targetPath.split('/').filter(Boolean)
       if (opts.testRoot) return [trimRoot(opts.testRoot), target.distro, ...parts].join('/')
       // drives are mounted lowercase; /mnt/C is an ordinary (case-sensitive) folder
-      if (parts[0] === 'mnt' && /^[a-z]$/.test(parts[1] ?? '')) return `${parts[1].toUpperCase()}:\\${parts.slice(2).join('\\')}`
+      const root = driveRootOf(opts.driveRoot).split('/').filter(Boolean)
+      const letter = parts[root.length]
+      if (root.every((r, i) => parts[i] === r) && /^[a-z]$/.test(letter ?? '')) return `${letter.toUpperCase()}:\\${parts.slice(root.length + 1).join('\\')}`
       const like = opts.like ? UNC.exec(opts.like) : null
       if (like && like[3].toLowerCase() === target.distro.toLowerCase()) return [like[1], ...parts].join(like[2])
       return `\\\\wsl.localhost\\${target.distro}\\${parts.join('\\')}`
@@ -293,17 +309,18 @@ export const COMMANDS_SCRIPT = 'for b; do p=$(command -v "$b" 2>/dev/null) && pr
  * agent installed only on Windows (npm's shim in `/mnt/c/Users/<user>/AppData/Roaming/npm`) is found there too, and
  * would run the Windows copy on the distro's paths: it doesn't count as installed in the distro.
  */
-export function onWindowsDrive(path: string): boolean {
-  return /^\/mnt\/[a-z]\//.test(path)
+export function onWindowsDrive(path: string, driveRoot?: string): boolean {
+  const root = driveRootOf(driveRoot)
+  return path.startsWith(root) && /^[a-z]\//.test(path.slice(root.length))
 }
 
 /** That script's output: the names it printed, only those that were asked, without the ones found on a Windows drive. */
-export function parseFoundCommands(out: string, asked: string[]): string[] {
+export function parseFoundCommands(out: string, asked: string[], driveRoot?: string): string[] {
   const found = new Set<string>()
   for (const line of out.split(/\r?\n/)) {
     const tab = line.indexOf('\t')
     const name = (tab < 0 ? line : line.slice(0, tab)).trim()
-    if (name && !(tab >= 0 && onWindowsDrive(line.slice(tab + 1).trim()))) found.add(name)
+    if (name && !(tab >= 0 && onWindowsDrive(line.slice(tab + 1).trim(), driveRoot))) found.add(name)
   }
   return asked.filter((b) => b && found.has(b))
 }
@@ -316,4 +333,38 @@ export function projectTargetKey(t: ProjectTarget): string {
 /** Where an agent is missing, for "`claude` isn't …" hints: `on your PATH`, or `installed in the WSL distro Ubuntu`. */
 export function installPlace(t: ProjectTarget | null | undefined): string {
   return t?.kind === 'wsl' && t.version === 2 ? `installed in the WSL distro ${t.distro}` : 'on your PATH'
+}
+
+const LONG_DRIVE = /^[\\/]{2}\?[\\/](?=[A-Za-z]:)/
+
+/**
+ * One spelling of a host path for comparing: `/` and `\` alike, no trailing separator, a Windows drive or UNC path
+ * in one case, and the heads of one distro's UNC paths (`\\wsl$`, `\\wsl.localhost`, `\\?\UNC\…`) as one. A Linux
+ * path (the distro's part of a UNC path too) keeps its case: it is case-sensitive there.
+ */
+function canonicalPath(p: string, opts: PathOptions): string {
+  const w = isWslPath(p, opts)
+  if (w) return `//wsl/${w.distro.toLowerCase()}${w.path === '/' ? '' : w.path}`
+  const s = p.replace(LONG_DRIVE, '')
+  const unc = /^[\\/]{2}[^\\/]/.test(s)
+  const one = (unc ? '/' : '') + s.replace(/[\\/]+/g, '/')
+  // the root of a drive or of the file system keeps its separator
+  const trimmed = /^([A-Za-z]:)?\/$/.test(one) ? one : one.replace(/\/+$/, '')
+  return unc || /^[A-Za-z]:/.test(trimmed) ? trimmed.toLowerCase() : trimmed
+}
+
+/**
+ * Whether two host paths name the same place, however git or the app spelled them: git on Windows prints
+ * `C:/Users/…` where the app has `C:\Users\…`, and a project opened as `\\wsl$\…` meets git's `\\wsl.localhost\…`.
+ * Two different paths stay different.
+ */
+export function samePath(a: string, b: string, opts: PathOptions = {}): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return canonicalPath(a, opts) === canonicalPath(b, opts)
+}
+
+/** A local Windows path git printed (`C:/Users/a`) in the app's spelling (`C:\Users\a`); anything else as it is. */
+export function windowsSlashes(p: string): string {
+  return /^[A-Za-z]:\//.test(p) ? p.replace(/\//g, '\\') : p
 }

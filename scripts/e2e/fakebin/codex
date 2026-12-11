@@ -1,6 +1,12 @@
 #!/bin/sh
 # Fake Codex for e2e: no hooks, so sldev-io tracks it from terminal output, silence and the bell.
 echo "fake codex: $*"
+# in the fake WSL distro (FAKE_WSL_ROOT, see fakebin/claude): a host path under the test root in the prompt is the W3 bug,
+# and a distro path it names is written under the distro's root
+for last; do :; done
+if [ -n "$FAKE_WSL_ROOT" ]; then
+  case "$last" in *"$(dirname "$FAKE_WSL_ROOT")/"*) echo "host path in a WSL prompt" >&2; exit 3 ;; esac
+fi
 # like the real CLI since 0.16x: --full-auto is gone and fails the whole command
 case " $* " in *" --full-auto "*) echo "error: unexpected argument '--full-auto' found" >&2; exit 2;; esac
 # global -c key=value options (the sldev MCP server) come before the subcommand, like the real CLI
@@ -9,6 +15,7 @@ while [ "$1" = "-c" ]; do shift 2; done
 if [ "$1" = "exec" ]; then
   for a in "$@"; do prompt="$a"; done
   out=$(printf '%s' "$prompt" | grep -o '/[^ ]*\.sldev/runs/[^ ]*\.md' | tail -n1)
+  if [ -n "$out" ] && [ -n "$FAKE_WSL_ROOT" ]; then case "$out" in "$FAKE_WSL_ROOT"/*) ;; *) out="$FAKE_WSL_ROOT$out" ;; esac; fi
   if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '# Output from fake codex\n' > "$out"; fi
   first=$(printf '%s' "$prompt" | head -n1)
   name=CODEX; [ -n "$out" ] && name="codex-$(basename "$out" .md)"

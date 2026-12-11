@@ -6,6 +6,7 @@ import { activatePanel, activePanelId } from '../dock/dockApi'
 import { startAction } from './automations'
 import { factory } from './factory'
 import { missions, startMission } from './missions'
+import { agentPath } from './project'
 import { getAgent } from './agents'
 import { workspace } from './workspace'
 import { createStore, useStore } from './store'
@@ -165,7 +166,7 @@ export async function writeStories(root: string, o: { feature: string; agent?: s
   const dir = `${root}/.sldev/runs/stories-${now().toString(36)}`
   const file = tools ? undefined : `${dir}/stories.json`
   if (file) await window.api.factory.prepare(dir)
-  const prompt = storiesPrompt({ feature: o.feature, tools, max: o.max, refine: card, file })
+  const prompt = storiesPrompt({ feature: o.feature, tools, max: o.max, refine: card, file: file && (await agentPath(root, file)) })
   const title = card ? `Refine #${card.key} ${card.title}` : `Stories: ${o.feature.trim().split('\n')[0]}`
   const m = await startMission({
     prompt,
@@ -538,7 +539,7 @@ export async function startRetro(id: string): Promise<string> {
   // like story writing, the board stays in front; the retro's progress shows on its card
   const front = activePanelId()
   const m = await startMission({
-    prompt: retroPrompt({ card: i, story, base: cwd !== i.root || first?.baseCommit ? base : undefined, tools, file }),
+    prompt: retroPrompt({ card: i, story, base: cwd !== i.root || first?.baseCommit ? base : undefined, tools, file: file && (await agentPath(cwd, file)) }),
     brief: `Retro of #${i.key} ${i.title}`,
     title: `Retro #${i.key} ${i.title}`.slice(0, 60),
     root: i.root,

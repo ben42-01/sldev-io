@@ -10,6 +10,7 @@ import { PostReviewHost } from '../components/PostReviewDialog'
 import { ReviewListResizer, reviewListWidth } from '../components/PaneResizer'
 import { openFileAt, openInEditor } from '../lib/actions'
 import { scrollToTop } from '../lib/scroll'
+import { samePath } from '../lib/git'
 import { readReviewDiff, targetOf, useReviewSource } from '../state/reviewTargets'
 import type { ReviewTarget } from '@shared/types'
 import { preferredEditor, updateSettings, workspace } from '../state/workspace'
@@ -103,7 +104,7 @@ function ReviewPanel(props: IDockviewPanelProps<DiffPanelParams> & { target: Rev
 
   // an agent at work on this change (a follow-up after Send back, too) just finished: read the diff again
   const cwd0 = source?.mission ? source.cwd : undefined
-  const agentHere = useStore(missions, (s) => !!cwd0 && s.list.some((m) => m.cwd === cwd0 && !m.explains && !m.eval && isLive(m.status)))
+  const agentHere = useStore(missions, (s) => !!cwd0 && s.list.some((m) => samePath(m.cwd, cwd0) && !m.explains && !m.eval && isLive(m.status)))
   const wasHere = useRef(agentHere)
   useEffect(() => {
     if (wasHere.current && !agentHere) void load()

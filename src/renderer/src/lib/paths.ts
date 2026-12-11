@@ -1,4 +1,4 @@
-import { posixQuote } from '@shared/argv'
+import { shellQuote as quoteFor, type ShellKind } from '@shared/argv'
 
 const isWin = window.api.platform === 'win32'
 
@@ -18,15 +18,11 @@ export function relative(from: string, to: string): string {
   return to.startsWith(prefix) ? to.slice(prefix.length) : to
 }
 
-export type ShellKind = 'posix' | 'powershell' | 'cmd'
+export type { ShellKind }
 
 /** Quote a path so it can be typed into a shell as a single argument (Windows terminals run PowerShell unless set to cmd). */
 export function shellQuote(p: string, kind: ShellKind = isWin ? 'powershell' : 'posix'): string {
-  if (kind === 'posix') return posixQuote(p)
-  // cmd.exe has no escape for " inside quotes, but paths can't contain one
-  if (kind === 'cmd') return /[\s&()^%!"']/.test(p) ? `"${p}"` : p
-  // PowerShell single quotes are literal: no $, ` or % expansion; ' is doubled
-  return /^[\w@+=:,./\\-]+$/.test(p) ? p : `'${p.replace(/'/g, "''")}'`
+  return quoteFor(p, kind)
 }
 
 export function tildify(p: string, home: string): string {

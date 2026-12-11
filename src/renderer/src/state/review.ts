@@ -5,6 +5,7 @@ import { reviewPayload, reviewSummary, type ReviewEvent } from '@shared/ship'
 import { createStore } from './store'
 import type { Mission, ReviewTarget } from '@shared/types'
 import { getAgent } from './agents'
+import { agentPath } from './project'
 import { missionEnd, quietly } from './evals'
 import { followUpMission, getMission, isLive, startMission } from './missions'
 import { checkFolder, getReviewSource, patchReview, readReviewDiffAt, reviewSubject, type ReviewSource } from './reviewTargets'
@@ -88,7 +89,7 @@ export async function explainChanges(t: ReviewTarget, agentId: string): Promise<
   const dir = runDir(s)
   await window.api.factory.prepare(dir)
   const file = `${dir}/walkthrough-${now().toString(36)}.json`
-  const h = await helper(s, folder.path, agentId, walkthroughPrompt(subjectOf(t), [...counts.values()], file), `Walkthrough: ${s.title}`)
+  const h = await helper(s, folder.path, agentId, walkthroughPrompt(subjectOf(t), [...counts.values()], await agentPath(folder.path, file)), `Walkthrough: ${s.title}`)
   inflight.add(h.id)
   patchReview(t, (r) => ({ ...r, walk: { file, mission: h.id, agent: agentId, status: 'writing', at: now(), diff: diffSignature(files), ...(head ? { head } : {}) } }))
   try {
@@ -149,7 +150,7 @@ export async function askAboutPart(t: ReviewTarget, p: Part, question: string, a
   await window.api.factory.prepare(dir)
   const askId = now().toString(36)
   const file = `${dir}/ask-${askId}.md`
-  const h = await helper(s, folder.path, agentId, askPrompt(subjectOf(t), p, question, file), `Ask: ${question}`)
+  const h = await helper(s, folder.path, agentId, askPrompt(subjectOf(t), p, question, await agentPath(folder.path, file)), `Ask: ${question}`)
   inflight.add(h.id)
   patchReview(t, (r) => ({ ...r, asks: [...(r.asks ?? []), { id: askId, part: p.id, q: question.trim(), file, mission: h.id, agent: agentId, at: now() }] }))
   try {

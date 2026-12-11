@@ -1,5 +1,5 @@
 import type { ProjectTarget, WslDistro } from '@shared/types'
-import { COMMANDS_SCRIPT, isWslPath, parseDistroVersions, parseFoundCommands, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { COMMANDS_SCRIPT, DEFAULT_DRIVE_ROOT, isWslPath, parseDistroVersions, parseFoundCommands, type WorkspaceTarget } from '@shared/workspaceTarget'
 import * as proc from './exec'
 
 /**
@@ -59,21 +59,26 @@ export interface DistroEnv {
   interop?: boolean
   /** where Codex keeps its sessions there: $CODEX_HOME, else $HOME/.codex (a distro path) */
   codexHome?: string
+  /** where Windows drives are mounted (`/mnt/`, `/` for `[automount] root=/`); undefined when wslpath didn't say */
+  driveRoot?: string
 }
 
 const envs = new Map<string, Promise<DistroEnv | null>>()
 
 /**
  * The script: the PATH, whether interop is registered (WSL leaves the WSLInterop binfmt out when it's off; newer
- * versions name it WSLInterop-late; nothing when binfmt_misc isn't mounted at all) and Codex's home, each followed by a mark so whatever the shell prints around
- * them is ignored. Fixed: nothing is quoted into it.
+ * versions name it WSLInterop-late; nothing when binfmt_misc isn't mounted at all), Codex's home and the drive mount
+ * root (`wslpath -u 'C:\'` minus `c/`; nothing when wslpath fails), each followed by a mark so whatever the shell
+ * prints around them is ignored. Fixed: nothing is quoted into it.
  */
 const ENV_SCRIPT = [
   `printf '%s%s%s' ${MARK} "$PATH" ${MARK}`,
   // without binfmt_misc mounted nothing can be said (an old distro): no flag, which counts as on
   'i=0; for f in /proc/sys/fs/binfmt_misc/WSLInterop*; do [ -e "$f" ] && i=1; done; [ -e /proc/sys/fs/binfmt_misc/register ] || i=',
   `printf 'interop=%s%s' "$i" ${MARK}`,
-  `printf '%s%s' "\${CODEX_HOME:-$HOME/.codex}" ${MARK}`
+  `printf '%s%s' "\${CODEX_HOME:-$HOME/.codex}" ${MARK}`,
+  `d=$(wslpath -u 'C:\\' 2>/dev/null) || d=; d=\${d%/}; case $d in */c) d=\${d%c} ;; *) d= ;; esac`,
+  `printf '%s%s' "$d" ${MARK}`
 ].join('; ')
 
 /**
@@ -87,6 +92,7 @@ export function distroEnv(distro: string, timeoutMs = PATH_TIMEOUT_MS): Promise<
   if (!p) {
     p = readEnv(distro, timeoutMs).then((env) => {
       proc.setDistroPath(distro, env?.path ?? null)
+      proc.setDistroDriveRoot(distro, env?.driveRoot ?? null)
       // a failed read (a cold distro start with nvm in .bashrc can pass the timeout) is tried again next time
       if (!env) envs.delete(key)
       return env
@@ -124,8 +130,9 @@ export function parseMarkedPath(out: string): string | null {
 }
 
 /**
- * The PATH read's whole answer: the PATH, then `interop=1|0`, then Codex's home, each closed by a mark. A part that
- * is missing or garbled is left out (unknown), never guessed: no interop flag counts as interop on.
+ * The PATH read's whole answer: the PATH, then `interop=1|0`, then Codex's home, then the drive mount root, each closed
+ * by a mark. A part that is missing or garbled is left out (unknown), never guessed: no interop flag counts as interop
+ * on, no drive root as `/mnt/`.
  */
 export function parseDistroEnv(out: string): DistroEnv | null {
   const path = parseMarkedPath(out)
@@ -133,10 +140,12 @@ export function parseDistroEnv(out: string): DistroEnv | null {
   const parts = out.split(MARK)
   const flag = /^interop=([01])$/.exec((parts[2] ?? '').trim())
   const codex = parts.length > 4 ? parts[3].trim() : ''
+  const root = parts.length > 5 ? parts[4].trim() : ''
   return {
     path,
     ...(flag ? { interop: flag[1] === '1' } : {}),
-    ...(codex.startsWith('/') && !/[\r\n\0]/.test(codex) ? { codexHome: codex } : {})
+    ...(codex.startsWith('/') && !/[\r\n\0]/.test(codex) ? { codexHome: codex } : {}),
+    ...(/^\/([^/\\\s\0]+\/)*$/.test(root) ? { driveRoot: root } : {})
   }
 }
 
@@ -147,10 +156,10 @@ export function parseDistroEnv(out: string): DistroEnv | null {
 export async function installedIn(distro: string, bins: string[]): Promise<string[]> {
   const asked = bins.filter((b) => typeof b === 'string' && b && !b.startsWith('-'))
   if (!asked.length) return []
-  await distroEnv(distro)
+  const env = await distroEnv(distro)
   const r = await proc.exec({ kind: 'wsl', distro }, ['sh', '-c', COMMANDS_SCRIPT, 'sh', ...asked], undefined, { timeout: 15000 })
   if (r.code !== 0) throw new Error(`Couldn't check the agents in ${distro}: ${r.stderr.trim() || `exit ${r.code}`}`)
-  return parseFoundCommands(r.stdout, asked)
+  return parseFoundCommands(r.stdout, asked, env?.driveRoot)
 }
 
 /** The distro user's home as a host path (`\\wsl.localhost\<distro>\home\ann`), for cloning into it. */
@@ -184,10 +193,27 @@ export function interopOffNote(distro: string): string {
   return `WSL interop is off in ${distro}, so agents there can't run the hooks and sldev tools that report back to sldev-io. To turn it on, set [interop] enabled=true in ${distro}'s /etc/wsl.conf, run wsl --shutdown, then restart sldev-io.`
 }
 
+/**
+ * A host path as the target names it, once a WSL distro's drive mount root is known: until its PATH read lands,
+ * `C:\…` would map to `/mnt/c/…`, which doesn't exist on a distro with `[automount] root=/`. Cached after the first read.
+ */
+export async function targetPathReady(target: WorkspaceTarget, p: string): Promise<string> {
+  if (target.kind === 'wsl') await distroEnv(target.distro).catch(() => null)
+  return proc.targetPath(target, p)
+}
+
+/** Where the distro mounts Windows drives: `/mnt/` until its PATH read says otherwise (or when it couldn't). */
+export async function distroDriveRoot(distro: string): Promise<string> {
+  return (await distroEnv(distro))?.driveRoot ?? DEFAULT_DRIVE_ROOT
+}
+
 /** Forget what was read (tests). */
 export function resetWslCaches(): void {
   list = null
   versions = undefined
-  for (const k of envs.keys()) proc.setDistroPath(k, null)
+  for (const k of envs.keys()) {
+    proc.setDistroPath(k, null)
+    proc.setDistroDriveRoot(k, null)
+  }
   envs.clear()
 }

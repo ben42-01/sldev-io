@@ -1,4 +1,5 @@
 import type { GitStatus } from '@shared/types'
+import { samePath as sharedSamePath } from '@shared/workspaceTarget'
 
 /** What the Git view and its toasts say; pure, so it is unit-tested. */
 
@@ -60,8 +61,8 @@ export interface WorktreeOwners {
 const LIVE_MISSION = ['starting', 'working', 'waiting', 'needs-input']
 const LIVE_ATTEMPT = ['queued', 'running', 'checking']
 
-/** Paths as git and the stores write them can differ by a trailing separator. */
-export const samePath = (a: string, b: string): boolean => a.replace(/[\\/]+$/, '') === b.replace(/[\\/]+$/, '')
+/** Paths as git and the stores write them can differ by a trailing separator, the slashes, a drive's case or a UNC head. */
+export const samePath = (a: string, b: string): boolean => sharedSamePath(a, b)
 
 const inside = (dir: string, p: string): boolean => {
   const d = dir.replace(/[\\/]+$/, '')

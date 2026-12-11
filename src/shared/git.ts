@@ -2,6 +2,7 @@
  * Parsers for git's porcelain output, kept pure so they are unit-tested; src/main/git.ts runs the commands.
  */
 import type { GitBranchList, GitBranchRef, GitSnapshot, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from './types'
+import { samePath } from './workspaceTarget'
 
 /** `git status --porcelain=v2 --branch` (without -z): branch headers, then one line per changed path. */
 export function parseStatus(out: string): GitStatus {
@@ -95,7 +96,8 @@ export const BRANCH_LIST_FORMAT = ['%(refname)', '%(HEAD)', '%(committerdate:uni
  */
 export function parseBranchList(out: string, root?: string): GitBranchList {
   const list: GitBranchList = { local: [], remote: [] }
-  const same = (a: string, b?: string): boolean => !!b && a.replace(/[\\/]+$/, '') === b.replace(/[\\/]+$/, '')
+  // git for Windows prints worktree paths with `/`; the root may come with `\`
+  const same = (a: string, b?: string): boolean => !!b && samePath(a, b)
   for (const line of out.split('\n')) {
     if (!line.trim()) continue
     const [ref = '', head = '', date = '', upstream = '', worktree = '', subject = ''] = line.split('\0')

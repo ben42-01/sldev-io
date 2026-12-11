@@ -8,6 +8,7 @@ import { startMission } from './missions'
 import { findRun, isActive } from './runs'
 import { createStore } from './store'
 import { workspace } from './workspace'
+import { knownTargetKey } from './project'
 
 export const tasks = createStore<{ list: Task[]; loaded: boolean }>({ list: [], loaded: false })
 
@@ -42,11 +43,16 @@ export function newTaskId(): string {
   return `task-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 }
 
-/** What a task runs: a shell command line, or an agent's argv. Shown live in the editor (via commandText) so there's no magic. */
+/**
+ * What a task runs: a shell command line, or an agent's argv. Shown live in the editor (via commandText) so there's no
+ * magic. An agent is named as it is installed where the task's project runs (a WSL distro's alias), once that's known
+ * (TasksView warms it); until then, and for a local project, as on this computer.
+ */
 export function buildTaskCommand(task: Task): string | string[] {
   if (task.kind === 'shell') return task.command?.trim() ?? ''
   const o = task.agent ?? {}
-  return agentCommand(getAgent(o.agent), o, task.prompt, task.name, { role: roleFor(o) })
+  const target = knownTargetKey(task.scope ?? workspace.get().rootFolder ?? undefined)
+  return agentCommand(getAgent(o.agent), o, task.prompt, task.name, { role: roleFor(o), ...(target ? { target } : {}) })
 }
 
 export function taskCwd(task: Task): string | undefined {

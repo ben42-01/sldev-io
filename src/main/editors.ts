@@ -1,9 +1,12 @@
-import { spawnDetached } from './exec'
+import * as proc from './exec'
 import { constants, existsSync, promises as fsp } from 'fs'
 import { tmpdir } from 'os'
 import { basename, delimiter, join } from 'path'
 import type { EditorInfo } from '@shared/types'
+import type { ShellKind } from '@shared/argv'
+import { diffArgs, diffInRemote, editorDiff, editorLaunch, terminalGotoCommand, type EditorFile } from '@shared/editors'
 import { baseVersion } from './git'
+import { prepareRunDir } from './factory'
 
 interface EditorDef extends EditorInfo {
   bins: string[]
@@ -68,45 +71,53 @@ export async function detectEditors(): Promise<EditorInfo[]> {
   return detected.map(({ id, name, kind }) => ({ id, name, kind, canDiff: !!diffArgs(id, 'a', 'b') }))
 }
 
-const VSCODE_FAMILY = ['cursor', 'vscode', 'vscode-insiders', 'windsurf']
-const JETBRAINS = ['idea', 'webstorm', 'pycharm', 'goland', 'rustrover']
-
-function diffArgs(id: string, left: string, right: string): string[] | null {
-  if (VSCODE_FAMILY.includes(id)) return ['--diff', left, right]
-  if (JETBRAINS.includes(id)) return ['diff', left, right]
-  return null
+/** A host path, with where it lives: a file in a WSL distro is also named by its distro path. */
+function editorFile(host: string): EditorFile {
+  const target = proc.targetFor(host)
+  if (target.kind === 'local') return { host, target }
+  try {
+    return { host, target, inTarget: proc.targetPath(target, host) }
+  } catch {
+    return { host, target }
+  }
 }
 
 /**
  * Opens the editor's own side-by-side diff: the file as it was at `base` (written to a temp file,
- * named after the base so the editor's tab says which side is which) against the working copy.
+ * named after the base so the editor's tab says which side is which) against the working copy. Through a WSL remote
+ * both sides must be distro paths, so the "before" file goes in the worktree's git-ignored .sldev/runs/editor-diff.
  */
 export async function openDiffInEditor(id: string, cwd: string, base: string, path: string, oldPath?: string): Promise<boolean> {
   if (!detected) await detectEditors()
   const e = detected!.find((d) => d.id === id)
   if (!e?.bin || !diffArgs(id, '', '')) return false
-  const dir = join(tmpdir(), 'sldev-review', `${Date.now().toString(36)}-${base.replace(/[^\w.-]+/g, '_').slice(0, 40)}`)
-  await fsp.mkdir(dir, { recursive: true })
+  const right = editorFile(join(cwd, path))
+  const remote = diffInRemote(id, right)
+  const stamp = `${Date.now().toString(36)}-${base.replace(/[^\w.-]+/g, '_').slice(0, 40)}`
+  let dir = join(tmpdir(), 'sldev-review', stamp)
+  if (remote) {
+    // in the worktree, so only through prepareRunDir (it git-ignores .sldev/runs), or `git add -A` commits it; one at a time
+    const diffs = join(cwd, '.sldev', 'runs', 'editor-diff')
+    await fsp.rm(diffs, { recursive: true, force: true }).catch(() => undefined)
+    dir = join(diffs, stamp)
+    await prepareRunDir(dir)
+  } else await fsp.mkdir(dir, { recursive: true })
   const left = join(dir, basename(oldPath ?? path))
   await fsp.writeFile(left, await baseVersion(cwd, base, oldPath ?? path))
-  spawnDetached([e.bin, ...diffArgs(id, left, join(cwd, path))!])
+  const args = remote ? editorDiff(id, right, proc.targetPath(right.target, left), right.inTarget!) : editorDiff(id, right, left, right.host)
+  proc.spawnDetached([e.bin, ...args!])
   return true
 }
 
-/** Arguments that open `file` at `line:col` for each editor family. */
-function gotoArgs(id: string, file: string, line: number, col: number): string[] {
-  if (VSCODE_FAMILY.includes(id)) return ['-g', `${file}:${line}:${col}`]
-  if (['zed', 'sublime'].includes(id)) return [`${file}:${line}:${col}`]
-  if (JETBRAINS.includes(id)) return ['--line', String(line), '--column', String(col), file]
-  return [file]
-}
-
-/** Shell command for terminal editors at a line (renderer runs it in a terminal panel). */
-export function terminalEditorGoto(id: string, file: string, line: number): string | null {
+/**
+ * Shell command for terminal editors at a line (renderer runs it in a terminal panel, which starts where the file's
+ * project runs): a distro's file goes to its bash, a local one to the renderer's shell `kind`.
+ */
+export function terminalEditorGoto(id: string, file: string, line: number, kind: ShellKind = 'posix'): string | null {
   const cmd = terminalEditorCommand(id)
   if (!cmd) return null
-  const q = JSON.stringify(file)
-  return cmd === 'hx' || cmd === 'helix' ? `${cmd} ${JSON.stringify(`${file}:${line}`)}` : `${cmd} +${line} ${q}`
+  const f = editorFile(file)
+  return f.inTarget ? terminalGotoCommand(cmd, f.inTarget, line, 'posix') : terminalGotoCommand(cmd, file, line, kind)
 }
 
 /** Command line for terminal editors, which the renderer runs inside a terminal panel. */
@@ -119,8 +130,7 @@ export function openInEditor(id: string, target: string, line?: number, col = 1)
   if (!detected) detectEditors()
   const e = detected!.find((d) => d.id === id)
   if (!e || e.kind === 'terminal') return false
-  const fileArgs = line ? gotoArgs(id, target, line, col) : [target]
-  const [cmd, args] = e.bin ? [e.bin, fileArgs] : ['open', ['-a', e.app!, target]]
-  spawnDetached([cmd, ...args])
+  const [cmd, args] = e.bin ? [e.bin, editorLaunch(id, editorFile(target), line, col)] : ['open', ['-a', e.app!, target]]
+  proc.spawnDetached([cmd, ...args])
   return true
 }

@@ -12,6 +12,15 @@ const distroPath = (p) => (process.env.FAKE_WSL_ROOT && typeof p === 'string' &&
 // the hook command through the platform's shell, like the real CLI (sh here, cmd.exe on Windows)
 const fire = (ev, payload) => settings && spawnSync(settings.hooks[ev][0].hooks[0].command, { shell: true, input: JSON.stringify({ session_id: 'sess-123', ...payload, ...(payload.transcript_path ? { transcript_path: distroPath(payload.transcript_path) } : {}) }), env: process.env, stdio: ['pipe', 'inherit', 'inherit'] })
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+// in the fake WSL distro a prompt names files as the distro does (/home/ann/…), and the agent writes them there: under
+// FAKE_WSL_ROOT, since the fake doesn't chroot. A host path under the test root in a prompt is the bug W3 fixed (a real
+// distro agent can't open \\wsl.localhost\…): fail loudly so a scenario can't pass with it.
+const wslRoot = process.env.FAKE_WSL_ROOT
+if (wslRoot && String(args[args.length - 1]).includes(path.dirname(wslRoot) + '/')) {
+  console.error(`host path in a WSL prompt: ${String(args[args.length - 1]).match(new RegExp(path.dirname(wslRoot).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/\\S*'))[0]}`)
+  process.exit(3)
+}
+const inDistro = (p) => (wslRoot && p.startsWith('/') && !p.startsWith(wslRoot + '/') ? path.join(wslRoot, p) : p)
 console.log('\x1b[35m✻ fake claude\x1b[0m  args:', args.slice(2).join(' '))
 // HIT_LIMIT: stop at the plan's usage limit like the real CLI (print mode exits with an error, interactive waits)
 if (args[args.length - 1].includes('HIT_LIMIT')) {
@@ -30,7 +39,7 @@ if (args.includes('-p')) {
   // a long step, so the pipeline can show what a stage is doing while it runs
   if (prompt.includes('SLOW_STEP')) { fire('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test', description: 'Run the test suite' } }); sleep(4000) }
   // the last run file in the prompt is this step's own output; earlier ones are inputs
-  const out = [...prompt.matchAll(/(\/\S+?\.sldev\/runs\/\S+?\.md)/g)].pop()
+  const out = [...prompt.matchAll(/(\/\S+?\.sldev\/runs\/\S+?\.md)/g)].map((m) => [m[0], inDistro(m[1])]).pop()
   const mi = args.indexOf('--mcp-config')
   if (mi >= 0 && prompt.includes('USE_MCP')) {
     // like the real CLI: start the configured stdio server and call its tools
@@ -55,7 +64,7 @@ if (args.includes('-p')) {
   }
   // the review cockpit: a walkthrough of the change (the first file is the asked part, the rest extra), or an answer about one part
   if (prompt.startsWith('Walkthrough:')) {
-    const file = /as JSON to (\S+) \(the one file/.exec(prompt)[1]
+    const file = inDistro(/as JSON to (\S+) \(the one file/.exec(prompt)[1])
     const files = [...prompt.matchAll(/^- (\S+) \((\d+) hunks?/gm)].map((m) => m[1])
     const parts = [{ title: 'The asked change', why: 'This is what the task asks for.', need: 'asked', serves: [1], risk: 'Callers that pass nothing now get the default.', files: [{ path: files[0], hunks: [1] }] }]
     if (files.length > 1) parts.push({ title: 'A helper for later', why: 'Added while there; nothing uses it yet.', need: 'extra', simpler: 'Leave it out until something needs it.', files: files.slice(1) })
@@ -64,7 +73,7 @@ if (args.includes('-p')) {
     sleep(500); fire('Stop', {}); process.exit(0)
   }
   if (prompt.startsWith('Question about the change')) {
-    const file = /as Markdown to (\S+) \(the one file/.exec(prompt)[1]
+    const file = inDistro(/as Markdown to (\S+) \(the one file/.exec(prompt)[1])
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, 'It is not needed: nothing calls it. Remove `helper.js`.\n')
     sleep(500); fire('Stop', {}); process.exit(0)
@@ -133,8 +142,8 @@ if (ip.startsWith('Retro:')) {
   const file = /JSON array to (\S+) \(the one file you may create\)/.exec(ip)
   const mi = args.indexOf('--mcp-config')
   if (file) {
-    fs.mkdirSync(path.dirname(file[1]), { recursive: true })
-    fs.writeFileSync(file[1], JSON.stringify([lesson]))
+    fs.mkdirSync(path.dirname(inDistro(file[1])), { recursive: true })
+    fs.writeFileSync(inDistro(file[1]), JSON.stringify([lesson]))
   } else if (mi >= 0) {
     const { command, args: sargs, env } = JSON.parse(args[mi + 1]).mcpServers.sldev
     const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params })
@@ -164,8 +173,8 @@ if (ip.startsWith('Write stories:') || ip.startsWith('Refine card #')) {
   const file = /JSON array to (\S+) \(the one file you may create\)/.exec(ip)
   const mi = args.indexOf('--mcp-config')
   if (file) {
-    fs.mkdirSync(path.dirname(file[1]), { recursive: true })
-    fs.writeFileSync(file[1], JSON.stringify(stories))
+    fs.mkdirSync(path.dirname(inDistro(file[1])), { recursive: true })
+    fs.writeFileSync(inDistro(file[1]), JSON.stringify(stories))
   } else if (mi >= 0) {
     const { command, args: sargs, env } = JSON.parse(args[mi + 1]).mcpServers.sldev
     const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params })

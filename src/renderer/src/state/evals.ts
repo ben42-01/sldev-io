@@ -8,6 +8,7 @@ import { openInEditor } from '../lib/actions'
 import { getAgent } from './agents'
 import { getKind } from './missionKinds'
 import { getMission, missions, removeMission, startMission, stopMission } from './missions'
+import { agentPath } from './project'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
 import { removeWorktree } from './worktreeRemovals'
@@ -265,9 +266,10 @@ async function runAttempt(runId: string, attemptId: string): Promise<void> {
 async function judge(runId: string, attemptId: string, spec: EvalSpec, rubric: string, cwd: string, base: string): Promise<CheckResult> {
   const agent = getAgent(workspace.get().defaultAgent)
   const file = `${runsDir(cwd, runId)}/judge-${attemptId}.md`
+  const verdict = await agentPath(cwd, file)
   const m: Mission = await quietly(() =>
     startMission({
-      prompt: judgePrompt(spec, rubric, base, file),
+      prompt: judgePrompt(spec, rubric, base, verdict),
       title: `Judge: ${spec.name}`.slice(0, 60),
       root: getRun(runId)!.root,
       cwd,

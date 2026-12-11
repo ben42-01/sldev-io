@@ -39,6 +39,24 @@ export function knownTargetKey(folder: string | undefined): string | undefined {
   return folder ? keys.get(folder) : undefined
 }
 
+/**
+ * Host paths as `folder`'s agent sees them, for prompts that name a file: in a WSL distro `\\wsl.localhost\…` and
+ * `C:\…` become the distro's paths, so an agent there can open them. A folder known to be local gets its paths back
+ * exactly as given, with no call to main, so local prompts stay byte for byte what they were. The app itself keeps
+ * reading the host paths.
+ */
+export async function agentPaths(folder: string, hostPaths: string[]): Promise<string[]> {
+  if (!hostPaths.length) return hostPaths
+  const key = knownTargetKey(folder) ?? (await targetKeyFor(folder))
+  if (key === 'local') return hostPaths
+  return window.api.project.targetPaths(folder, hostPaths)
+}
+
+/** One path through agentPaths. */
+export async function agentPath(folder: string, hostPath: string): Promise<string> {
+  return (await agentPaths(folder, [hostPath]))[0]
+}
+
 export function useProjectTarget(folder: string | null): TargetState {
   const [state, setState] = useState<TargetState>({ loading: true })
   useEffect(() => {

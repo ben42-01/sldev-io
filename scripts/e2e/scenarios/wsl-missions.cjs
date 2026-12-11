@@ -110,8 +110,8 @@ module.exports = async (h) => {
   h.expect(await claude('Ready for you'), 'claude: the Stop hook → Ready for you')
   const argv = agentCall('claude', mark)
   const settings = argv && argv[argv.indexOf('--settings') + 1]
-  h.expect(!!settings && settings === path.join(h.userData, 'claude-hooks-wsl.json'), `--settings names the WSL hook settings (${settings})`)
-  const hooksFile = JSON.parse(fs.readFileSync(path.join(h.userData, 'claude-hooks-wsl.json'), 'utf8'))
+  h.expect(!!settings && settings === path.join(h.userData, 'claude-hooks-wsl-ubuntu.json'), `--settings names the WSL hook settings (${settings})`)
+  const hooksFile = JSON.parse(fs.readFileSync(path.join(h.userData, 'claude-hooks-wsl-ubuntu.json'), 'utf8'))
   const cmd = hooksFile.hooks.Stop[0].hooks[0].command
   h.expect(cmd.includes('w=ELECTRON_RUN_AS_NODE:SLDEV_HOOK_PORT:SLDEV_HOOK_TOKEN:SLDEV_MISSION_ID;') && cmd.includes('ELECTRON_RUN_AS_NODE=1 WSLENV=$w ') && cmd.includes("hook-relay.cjs' Stop"), `the hook command runs the app's executable with the relay (${cmd.slice(0, 90)}…)`)
   const mcp = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.sldev

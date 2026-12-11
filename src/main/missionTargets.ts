@@ -38,7 +38,7 @@ export async function installedAgents(bins: string[], folder?: string): Promise<
 /** Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder. */
 export async function targetPaths(folder: string, paths: string[]): Promise<string[]> {
   const target = await targetOf(folder)
-  return paths.map((p) => (target.kind === 'local' ? p : proc.targetPath(target, p)))
+  return target.kind === 'local' ? paths : Promise.all(paths.map((p) => wsl.targetPathReady(target, p)))
 }
 
 /** A path the folder's agent gave (a hook's transcript_path, a tool's argument) → the host's; keeps the folder's UNC head. */
