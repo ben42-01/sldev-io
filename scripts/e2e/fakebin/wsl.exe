@@ -100,6 +100,10 @@ if (!mode || !rest.length) {
   process.stderr.write('fake wsl.exe: give --exec <prog> or -- <command>\n')
   process.exit(2)
 }
+// forwarders go in before anything is spawned: a SIGTERM landing between spawn() and process.on() would kill this
+// process by default and leave the child holding stdout open (a flaky kill test under load)
+let child = null
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => (child ? child.kill(sig) : process.exit(128 + require('os').constants.signals[sig])))
 const cold = process.env.FAKE_WSL_COLD
 // the PATH read is `bash -lic <script>`, after sldev's `bash -lc 'exec "$@"' sldev` wrapper
 const lic = rest.indexOf('-lic')
@@ -133,8 +137,7 @@ function run() {
     return first && fs.existsSync(path.join(root, first)) ? path.join(root, a) : a
   }
   const [file, ...argv] = mode === 'exec' ? rest.map(inRoot) : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
-  const child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig))
+  child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
   child.on('error', (e) => {
     process.stderr.write(`fake wsl.exe: ${e.message}\n`)
     process.exit(1)
