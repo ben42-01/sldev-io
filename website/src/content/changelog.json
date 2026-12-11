@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.1.0",
+    "date": null,
+    "changes": [
+      "Projects in WSL (Windows): open a folder in a WSL 2 distro (\\\\wsl.localhost\\<distro>\\… or \\\\wsl$\\…), or clone one there with New project → Where: WSL, and the project runs in the distro: git and worktrees, terminals, runtimes, tasks, gh and your Linux agents, with the PATH your distro's ~/.bashrc sets (nvm works). A line under the project's name says where it runs. Missions there keep their live status, reports and the sldev tools through WSL interop, and Review (Explain the change, Ask why, Run checks), the Ship bar, Board pick-up, the Software Factory, Evals, Lead missions and repeats all work in the distro, with prompts naming the distro's paths. Only agents installed in the distro are offered, never a Windows install it can see. VS Code and Cursor open WSL files in their WSL window. Guide at /docs/wsl.",
+      "WSL: right after wsl --shutdown or a reboot a distro can take half a minute to answer. A mission started then waits for it (Waiting for Ubuntu to start… on the Launch button and at the bottom of the window) and starts once it answers; if it doesn't within a minute, the mission doesn't start and says why, and the next try works without restarting the app. With interop turned off in the distro, missions run without hooks, followed from their terminal, and the project says how to turn it on."
+    ]
+  },
+  {
     "version": "1.0.7",
     "date": "2026-12-02",
     "changes": [

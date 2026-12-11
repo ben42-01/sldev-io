@@ -217,7 +217,9 @@ const api = {
     /** the WSL 2 distros a project can be cloned into; empty where WSL can't run */
     distros: (): Promise<WslDistro[]> => ipcRenderer.invoke('wsl:distros'),
     /** the distro user's home as a host path (\\wsl.localhost\<distro>\home\…) */
-    home: (distro: string): Promise<string> => ipcRenderer.invoke('wsl:home', distro)
+    home: (distro: string): Promise<string> => ipcRenderer.invoke('wsl:home', distro),
+    /** a distro is starting (its PATH read timed out and missions wait for it), came up, or didn't within the wait */
+    onDistro: (cb: (e: { distro: string; state: 'starting' | 'ready' | 'failed' }) => void): Unsubscribe => on('wsl:distro', cb)
   },
   newProject: {
     /** creates the empty folder of a project started from scratch (refused when it exists and isn't empty); returns it */

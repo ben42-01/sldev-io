@@ -313,6 +313,11 @@ export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: 
   if (target.kind !== 'local') {
     const wslOpts = wslOptions(target)
     let argv: string[]
+    // A mission's agent starts only once the distro's PATH was read (the renderer waits for its hook info, which
+    // reads it): without it the first `claude` on bash -lc's PATH can be the Windows one under the drive root.
+    if (target.kind === 'wsl' && Array.isArray(opts.command) && opts.env?.SLDEV_MISSION_ID && !distroPaths.has(target.distro.toLowerCase())) {
+      throw new Error(`${target.distro}'s PATH isn't read yet (the distro may still be starting), so the agent wasn't started there. Try again in a moment.`)
+    }
     if (Array.isArray(opts.command)) {
       const w = wrapArgv(target, opts.command, opts.cwd, wslOpts)
       argv = [w.file, ...w.args]

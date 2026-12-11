@@ -1173,6 +1173,9 @@ const workspace: DocPage = {
             When you reopen the app your layout comes back. Restored runtimes and tasks wait for you to press Enter instead of running again,
             and agents resume their session instead of starting over.
           </p>
+          <p>
+            On Windows, a project in a WSL 2 distro runs its runtimes, tasks and terminals there; see <a href="/docs/wsl">projects in WSL</a>.
+          </p>
         </>
       )
     },
@@ -2270,6 +2273,9 @@ const newProject: DocPage = {
             anything is written. <b>Clone</b> runs git on your computer and shows its progress. <b>Cancel clone</b> stops it and removes the
             partial folder. Nothing is pushed.
           </p>
+          <p>
+            On Windows, <b>Where</b> clones into a WSL 2 distro instead, with the distro's own git; see <a href="/docs/wsl">projects in WSL</a>.
+          </p>
         </>
       )
     },
@@ -2332,4 +2338,171 @@ const newProject: DocPage = {
   ]
 }
 
-export const docs: DocPage[] = [newProject, lead, phone, teams, board, pullRequests, evalsGuide, recipes, missions, context, workspace, agents, remote]
+const wsl: DocPage = {
+  id: 'wsl',
+  title: 'Projects in WSL',
+  summary:
+    'On Windows, open a project that lives in a WSL 2 distro and everything runs there: git, terminals, scripts and your Linux agents, with live mission status, review, the board and the factory, as for a project on your own drive.',
+  sections: [
+    {
+      id: 'open',
+      title: 'Open a WSL project',
+      body: (
+        <>
+          <p>
+            A folder under <code>\\wsl.localhost\&lt;distro&gt;\…</code> (or the older <code>\\wsl$\&lt;distro&gt;\…</code>) is a WSL project.
+            Open it like any folder: the folder picker reaches it through <b>Linux</b> in the Explorer's side bar, or paste the path. There is no
+            setting to turn on; the path says where it runs.
+          </p>
+          <p>
+            To get a repository into a distro, use <b>New project… → Clone from GitHub</b> and set <b>Where</b> to <b>WSL: &lt;distro&gt;</b>:
+            the parent folder becomes the distro user's home, and the distro's own git clones it. <b>Start from scratch</b> has the same
+            choice.
+          </p>
+          <p>
+            A line under the project's name says <b>Runs in WSL · &lt;distro&gt;</b>. Hover it for the details. It also tells you when
+            something needs your attention: a WSL 1 distro, interop turned off, or a distro that may still be starting.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'wsl2',
+      title: 'WSL 2 only',
+      body: (
+        <>
+          <p>
+            Projects run in WSL 2 distros. A project in a WSL 1 distro runs on Windows through the network share, and its hint says so. Convert
+            the distro in PowerShell, then reopen the project:
+          </p>
+          <Code>{`wsl --set-version <distro> 2`}</Code>
+          <p>
+            <code>wsl -l -v</code> lists your distros with their version.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'setup',
+      title: 'Set up the distro',
+      body: (
+        <>
+          <p>A distro is its own Linux machine. What you set up on Windows isn't used there, so once per distro:</p>
+          <ul>
+            <li>
+              <b>Git identity.</b> Commits in a mission's worktree fail without one:
+              <Code>{`git config --global user.name "Your Name"
+git config --global user.email you@example.com`}</Code>
+            </li>
+            <li>
+              <b>Git credentials for pushes.</b> A credential helper in the distro, or the Windows Git Credential Manager set as the distro's
+              helper:
+              <Code>{`git config --global credential.helper "/mnt/c/Program\\ Files/Git/mingw64/bin/git-credential-manager.exe"`}</Code>
+              (adjust the path if Git for Windows lives elsewhere, or if your distro mounts drives somewhere other than <code>/mnt/</code>).
+            </li>
+            <li>
+              <b>Node and your agents, installed in Linux.</b> Install a Linux node (nvm is fine) and install Claude Code, Codex and the others
+              through it. Agents installed on Windows show up on the distro's PATH, but they aren't the ones to use, and sldev-io doesn't
+              offer them: the New mission form only lists agents installed in the distro itself.
+            </li>
+            <li>
+              <b>The GitHub CLI.</b> Install <code>gh</code> in the distro and run <code>gh auth login</code> there. The Windows gh's login
+              isn't used. Without it, the pull request list and the Ship bar say gh isn't installed or isn't logged in, in that distro.
+            </li>
+          </ul>
+        </>
+      )
+    },
+    {
+      id: 'where',
+      title: 'What runs where',
+      body: (
+        <>
+          <table className="docs-table">
+            <tbody>
+              <tr><td>In the distro</td><td>git and worktrees, terminals, runtimes, tasks, setup and check commands, gh, and every agent</td></tr>
+              <tr><td>On Windows</td><td>the app itself, reading files through the <code>\\wsl.localhost</code> path (the Explorer, notes, memory, the board file, skills)</td></tr>
+            </tbody>
+          </table>
+          <p>
+            Programs start with the PATH your distro's interactive shell has (what <code>~/.bashrc</code> sets, so nvm works). Worktrees go next to
+            the project inside the distro, in <code>../.sldev-worktrees/&lt;repo&gt;/</code>. Windows can't watch files on a WSL path, so the
+            Explorer checks a WSL project's folders every 2 seconds while they are open.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'missions',
+      title: 'Missions, hooks and the sldev tools',
+      body: (
+        <>
+          <p>
+            Missions work as on your own drive: live status (working, needs you, ready), reports, follow-ups, failover to another agent, resume
+            after a restart, and everything built on them: Review with Explain the change and Run checks, the Ship bar, Board pick-up, the
+            Software Factory, Evals, Lead missions and repeats. Prompts name files by their paths in the distro.
+          </p>
+          <p>
+            Claude Code's hooks and the sldev tools (MCP) report back through <b>WSL interop</b>: an agent in the distro runs the app's own
+            Windows program, which talks to the app on this computer. Nothing changes in your network setup.
+          </p>
+          <p>
+            If interop is off (<code>[interop] enabled=false</code> in the distro's <code>/etc/wsl.conf</code>), missions still run, but their
+            agents can't report back: their status comes from their terminal, as for agents without hooks, and they get no sldev tools. The
+            project hint says so. To turn it on, set this in <code>/etc/wsl.conf</code>, then run <code>wsl --shutdown</code> and restart
+            sldev-io:
+          </p>
+          <Code file="/etc/wsl.conf">{`[interop]
+enabled=true`}</Code>
+        </>
+      )
+    },
+    {
+      id: 'cold-start',
+      title: 'The first start after a shutdown',
+      body: (
+        <>
+          <p>
+            After <code>wsl --shutdown</code> or a reboot, a distro can take a while to answer (half a minute is common with a few services).
+            Until it does, the project hint says <b>may still be starting</b>, and a mission you start waits for it: the Launch button and a
+            message at the bottom of the window say <b>Waiting for &lt;distro&gt; to start…</b>. Once the distro answers, the mission starts
+            as usual.
+          </p>
+          <p>
+            If it doesn't answer within a minute, the mission doesn't start, and you're told why where you started it: the New mission form, a
+            Board card (back in Backlog with the reason) or a factory stage. Nothing is created for it. Try again once the distro is up; there is
+            no need to restart the app. A mission never starts in a distro whose setup couldn't be read, so it can't pick up a Windows agent by
+            mistake.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'editors',
+      title: 'Editors',
+      body: (
+        <>
+          <p>
+            VS Code, Cursor and Windsurf open WSL files in their WSL remote window (<b>WSL: &lt;distro&gt;</b>), at the right line. They need
+            their WSL extension installed. A diff opened in the editor has both sides in the distro. Other editors get the{' '}
+            <code>\\wsl.localhost</code> path, and terminal editors the distro's path.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'limits',
+      title: 'Known limits',
+      body: (
+        <ul>
+          <li>WSL 1 distros run as described above, on Windows; convert them to WSL 2.</li>
+          <li>With interop off there are no hooks or sldev tools (no second way to report back).</li>
+          <li>sldev-io installed on a network share has no path the distro can run, so missions there start without hooks.</li>
+          <li>JetBrains IDEs get the <code>\\wsl.localhost</code> path; whether they open it well depends on the IDE.</li>
+        </ul>
+      )
+    }
+  ]
+}
+
+export const docs: DocPage[] = [newProject, wsl, lead, phone, teams, board, pullRequests, evalsGuide, recipes, missions, context, workspace, agents, remote]

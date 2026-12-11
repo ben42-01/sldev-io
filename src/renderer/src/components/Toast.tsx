@@ -14,6 +14,13 @@ export function toast(text: string, ms = 3200, tone: 'ok' | 'error' = 'ok'): voi
   timer = setTimeout(() => toasts.set({ now: null }), ms)
 }
 
+/** Takes down the toast showing `text` (a wait that ended), leaving any other one up. */
+export function clearToast(text: string): void {
+  if (toasts.get().now?.text !== text) return
+  clearTimeout(timer)
+  toasts.set({ now: null })
+}
+
 export function ToastHost(): React.JSX.Element | null {
   const t = useStore(toasts, (s) => s.now)
   if (!t) return null

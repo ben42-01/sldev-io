@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ProjectTarget } from '@shared/types'
 import { projectTargetKey } from '@shared/workspaceTarget'
+import { clearToast, toast } from '../components/Toast'
+import { createStore, useStore } from './store'
 
 /**
  * Where the open project's processes run, for the hint under its name. Asked once per folder (main warms its
@@ -57,8 +59,55 @@ export async function agentPath(folder: string, hostPath: string): Promise<strin
   return (await agentPaths(folder, [hostPath]))[0]
 }
 
+/**
+ * WSL distros starting now (lowercase name → name): main says `starting` once a distro's PATH read timed out and
+ * missions wait for it, then `ready` or `failed`. `version` bumps when a distro came up, so hints ask again.
+ */
+const distros = createStore<{ starting: Record<string, string>; version: number }>({ starting: {}, version: 0 })
+
+/** what the toast says while a distro starts; the same text takes it down */
+export const waitingText = (distro: string): string => `Waiting for ${distro} to start…`
+
+/** Listens for main's distro states (once, at startup). */
+export function watchDistros(): void {
+  window.api.wsl.onDistro(({ distro, state }) => onDistroState(distro, state))
+}
+
+/** One distro state from main: the wait is shown while it lasts; a distro that came up drops its folders' cached targets. */
+export function onDistroState(distro: string, state: 'starting' | 'ready' | 'failed'): void {
+  const key = distro.toLowerCase()
+  if (state === 'starting') {
+    distros.set((s) => ({ starting: { ...s.starting, [key]: distro } }))
+    // up for as long as the wait can last; the refusal itself is shown where the mission was started
+    toast(waitingText(distro), 65_000)
+    return
+  }
+  distros.set((s) => {
+    const { [key]: _gone, ...starting } = s.starting
+    return { starting }
+  })
+  clearToast(waitingText(distro))
+  if (state !== 'ready') return
+  // the hint said the PATH wasn't read: ask again for this distro's folders
+  for (const [folder, k] of keys) if (k === `wsl:${key}`) known.delete(folder)
+  distros.set((s) => ({ version: s.version + 1 }))
+}
+
+/** The distro `folder` runs in while it is starting (missions there wait for it), else null. */
+export function distroStarting(folder: string | null | undefined): string | null {
+  const key = knownTargetKey(folder ?? undefined)
+  return key?.startsWith('wsl:') ? (distros.get().starting[key.slice(4)] ?? null) : null
+}
+
+/** distroStarting, as a hook: what the New mission form's Launch button says while it waits. */
+export function useDistroStarting(folder: string | null | undefined): string | null {
+  useStore(distros, (s) => s.starting)
+  return distroStarting(folder)
+}
+
 export function useProjectTarget(folder: string | null): TargetState {
   const [state, setState] = useState<TargetState>({ loading: true })
+  const version = useStore(distros, (s) => s.version)
   useEffect(() => {
     if (!folder) return setState({ loading: false, target: null, error: '' })
     let live = true
@@ -70,7 +119,7 @@ export function useProjectTarget(folder: string | null): TargetState {
     return () => {
       live = false
     }
-  }, [folder])
+  }, [folder, version])
   return state
 }
 
@@ -92,5 +141,5 @@ export function targetHint(t: ProjectTarget): { text: string; command?: string; 
       title: `${base} WSL interop is off there, so agents can't run the hooks and sldev tools that report back: missions are followed from their terminal. To turn it on, set [interop] enabled=true in ${t.distro}'s /etc/wsl.conf, run wsl --shutdown, then restart sldev-io.`
     }
   }
-  return t.pathNote ? { text: `Runs in WSL · ${t.distro} · PATH not read`, title: `${base} ${t.pathNote}` } : { text: `Runs in WSL · ${t.distro}`, title: base }
+  return t.pathNote ? { text: `Runs in WSL · ${t.distro} · may still be starting (PATH not read)`, title: `${base} ${t.pathNote}` } : { text: `Runs in WSL · ${t.distro}`, title: base }
 }
