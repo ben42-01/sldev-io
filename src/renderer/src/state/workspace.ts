@@ -11,6 +11,7 @@ import { loadFactory, loadRecipes } from './factory'
 import { loadAutomations } from './automations'
 import { loadBoard } from './board'
 import { loadEvals } from './evals'
+import { watchDistros } from './project'
 // answers Lead missions' sldev_delegate, wait, followup and integrate calls
 import './lead'
 
@@ -48,6 +49,7 @@ export function updateSettings(patch: Partial<AppSettings>): void {
 export async function initWorkspace(): Promise<void> {
   const [settings, editors] = await Promise.all([window.api.settings.get(), window.api.editors.list()])
   workspace.set({ ...settings, editors, ready: true })
+  watchDistros()
   if (settings.rootFolder) void refreshBranch()
   void loadTasks()
   void loadMissions()

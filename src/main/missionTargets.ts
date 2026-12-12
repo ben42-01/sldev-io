@@ -19,11 +19,15 @@ async function targetOf(folder: string | undefined): Promise<WorkspaceTarget> {
   return proc.targetFor(folder)
 }
 
-/** missions:hookInfo. Without a folder (Settings), or for a local one: this machine's. */
+/**
+ * missions:hookInfo. Without a folder (Settings), or for a local one: this machine's. A WSL distro's waits for its env
+ * (a cold start) and rejects when it can't be read, so its agent never starts with a guessed drive root or interop.
+ */
 export async function missionHookInfo(folder?: string): Promise<HookInfo | null> {
   const target = await targetOf(folder)
   if (target.kind !== 'wsl') return target.kind === 'local' ? hookInfo() : hookInfoFor(target, { toTarget: (p) => p })
-  const interop = await wsl.distroInterop(target.distro)
+  // the read also sets the drive root targetPath maps the app's files with
+  const interop = (await wsl.distroEnvReady(target.distro)).interop !== false
   return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), interop, interopOff: wsl.interopOffNote(target.distro) })
 }
 
@@ -35,7 +39,7 @@ export async function installedAgents(bins: string[], folder?: string): Promise<
   return bins.filter((_b, i) => !!found[i])
 }
 
-/** Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder. */
+/** Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder; a WSL one waits for the drive root or rejects. */
 export async function targetPaths(folder: string, paths: string[]): Promise<string[]> {
   const target = await targetOf(folder)
   return target.kind === 'local' ? paths : Promise.all(paths.map((p) => wsl.targetPathReady(target, p)))

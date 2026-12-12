@@ -25,13 +25,19 @@ export async function refreshInstalledAgents(folder?: string): Promise<string> {
     setInstalledBins(found, key)
     installed.set((s) => ({ bins: { ...s.bins, [key]: found }, failed: omit(s.failed, key) }))
   } catch (e) {
-    installed.set((s) => ({ failed: { ...s.failed, [key]: reason(e) } }))
+    if (key === 'local') installed.set((s) => ({ failed: { ...s.failed, [key]: reason(e) } }))
+    else {
+      // a distro that didn't answer (a cold start): no list is kept from before, so nothing is offered on a guess,
+      // and the next check (the form opening again, a mission starting) asks main again
+      setInstalledBins([], key)
+      installed.set((s) => ({ bins: omit(s.bins, key), failed: { ...s.failed, [key]: reason(e) } }))
+    }
     throw e
   }
   return key
 }
 
-const omit = (r: Record<string, string>, key: string): Record<string, string> => {
+function omit<T>(r: Record<string, T>, key: string): Record<string, T> {
   if (!(key in r)) return r
   const { [key]: _gone, ...rest } = r
   return rest

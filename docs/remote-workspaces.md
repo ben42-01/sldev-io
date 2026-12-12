@@ -114,7 +114,7 @@ the UNC path (`editors.ts` decides per editor, with the editor list it already h
 | W1 | **WSL projects.** Detect from the path (nothing stored), git and worktrees in the distro, terminals/runtimes/tasks there, polling instead of `fs.watch`, Clone into WSL, the project hint. | M | Open, branch, worktree, run a script, Git view, all on a WSL project | Done (PR #51) |
 | W2 | **Missions in WSL.** Agents launched in the distro, availability per distro, hooks and MCP through interop, the interop-off fallback, transcripts and usage via `toHost`, needs-you, reports, failover, resume after restart. | L | A Claude mission goes working → needs you → ready with its report; Codex tracked from the terminal; sldev tools answer | Done (PR #52) |
 | W3 | **Everything built on missions.** Review (Explain, Ask why, Run checks, PR worktrees), Ship bar (gh in the distro), Board pick-up, Factory runs, Evals, Lead missions, repeats, editors with `--remote wsl+`; agent tasks name the alias installed in the distro (`state/tasks.ts` passes no `target` to `agentCommand` yet); `git worktree list`'s forward-slash paths compared with backslash paths (`listWorktrees`, `branchList`, `prWorktree`: a PR's worktree not recognised on its second checkout); the distro's drive mount root read with `wslpath` in the PATH read instead of assuming `/mnt/<drive>` (`toTarget`, `onWindowsDrive`, one `claude-hooks-wsl.json` for every distro). | M | Each feature's e2e scenario has a WSL variant that passes | Done (PR #54; the WSL e2e variants pass on the fake distro, and the short check passed in the Windows VM on 2026-12-11) |
-| W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 | Not started |
+| W4 | **Ship it.** The real-Windows checklist below, `/docs/wsl` guide, changelog. | S | Checklist done on a real Windows 11 machine with WSL 2 (narrowed on 2026-12-11 to the cold start; the rest optional) | Partly done: the required cold-start item of the real-Windows checklist below (owner, VM) is not run yet; the cold-start fix, `/docs/wsl` and the changelog are built and pass on the fake distro |
 
 ### W0: where it landed
 
@@ -319,6 +319,67 @@ Not run (left for W4): interop off on a real distro, Codex's usage, `\\wsl$` as 
   hook info for the session (`hookFor` in `state/missions.ts`), so it stays wrong until a restart. Not new in W3 (W2 has
   the same fallback), but a slow machine must get a clear message or a wait, never the Windows agent.
 
+### W4: where it landed
+
+- **A cold distro waits, then refuses.** `distroEnvReady(distro)` in `src/main/wsl.ts`: the PATH read (`bash -lic`, 8 s) that
+  times out is read again until `COLD_START_MS` (60 s) has passed since that caller's first try: each caller gets its own full wait, and only the wsl.exe reads in flight are
+  shared (a caller joining a read that runs longer than its own limit waits only its own limit); any other failure throws at once; the error names the distro and says to try again. Nothing from a failed read is kept. Hook
+  info (`missionHookInfo`), the installed-agents check (`installedIn`), prompt paths (`targetPathReady`, so `project:targetPaths`
+  and Post review's `--input`) go through it (the old non-waiting `distroInterop` and `distroDriveRoot` are gone): no `/mnt/` guess and no unknown interop for
+  anything an agent starts with. Git, terminals, runtimes and the project hint keep the plain 8 s read (`distroEnv`). Tests
+  and e2e shorten both limits with `SLDEV_WSL_PATH_TIMEOUT_MS` / `SLDEV_WSL_COLD_START_MS`, read only under
+  `SLDEV_WSL_ON_LINUX=1`.
+- **The window shows the wait.** Main sends `wsl:distro` (`starting` once a read timed out, then `ready` or `failed`;
+  `ready` also after any earlier failed read). The renderer (`state/project.ts`) shows "Waiting for <distro> to start…" on
+  the New mission form's Launch button, and as a toast only while a mission start or resume waits on it (`whileShown`, from
+  `hookFor(folder, true)`): the warm-up of restored missions at startup and the agent check don't toast; a refusal shows where the mission was started (the form's error,
+  scrolled into view; a Board card goes to Backlog with it; a factory, eval or Lead stage fails with it; a restored panel's
+  Enter shows it and retries). On `ready` the folders of that distro are asked for their target again (every folder whose
+  target was read, the hint's own included), so the hint's "may still be starting (PATH not read)" goes.
+- **Nothing cached from a failure in the window.** `hookFor` keeps only answers, and for a WSL folder asks the agent check
+  and the hook info together (one wait in main, not two); `startMission` asks it before the memory lines and before any
+  worktree, so a refusal leaves nothing behind. A failed agent check in a distro drops that distro's installed list.
+- **Belt and braces in main:** `ptyLaunch` refuses an agent argv carrying `SLDEV_MISSION_ID` for a WSL distro whose PATH
+  isn't read, so a mission's agent can't start on `bash -lc`'s PATH (where the Windows npm shim can come first).
+- **Fake distro:** `FAKE_WSL_COLD=<file>` in `scripts/e2e/fakebin/wsl.exe` holds the PATH read while the file exists.
+  `npm run e2e -- wsl-cold`: the hint, the wait, the mission reaching Ready for you with `claude-hooks-wsl-ubuntu.json` once
+  warm, a refusal in a second distro with no worktree and no agent, then the same Launch working; a decoy `claude` first on
+  the app's PATH proves the distro's own agent ran. `test/wslW4.test.ts` covers the ready read, `/c/` drive paths in the hook
+  and MCP commands once warm, installed agents and prompt paths on a cold `/`-root distro, local folders untouched, and the
+  renderer asking again after a refusal.
+- **Guide and changelog:** `/docs/wsl` (`website/src/content/docs.tsx`, linked from the workspace and New project guides) and
+  an undated 1.1.0 entry in `website/src/content/changelog.json`. No version bump: the release is cut later.
+
+**Real-Windows checklist (owner, in the VM).** Required for W4: the cold start. The others are optional: tick, or write
+"not run" with the reason.
+
+- [ ] **Cold start (required):** `wsl --shutdown`, open the WSL project, start a Claude mission at once. The UI says it is
+      waiting for the distro; once the distro answers the mission starts the distro's `claude` (nvm), its hooks file is
+      `claude-hooks-wsl-ubuntu.json` with the right drive root, and it goes working → ready with its report. Repeat with a
+      wait forced past 60 s (`sleep 70` in `~/.bashrc` for the check): the mission refuses with the message, no worktree
+      left behind, the Windows agent never started. Remove the sleep and start again without a restart: it works.
+      Also note wsl.exe's stderr during the real cold start (a refusal "Couldn't read … PATH" ends with it; About → View logs): if it exits with a service error
+      (`HCS_E_…`, `Wsl/Service/…`) instead of hanging, those are refused at once today and should count as a timeout
+      in `readEnv` (`src/main/wsl.ts`).
+- [ ] Interop off on a real distro (`[interop] enabled=false`, `wsl --shutdown`): the hint says so, a mission runs without
+      hooks and says why.
+- [ ] A project opened as `\\wsl$\…`: worktrees, a PR's worktree reused on its second checkout, transcripts.
+- [ ] Codex's usage read from the distro's home (needs an account).
+- [ ] Windows `npm test`, without the old forward-slash worktree failures.
+- [ ] JetBrains opening a file by its UNC path.
+- [ ] gh installed but not logged in in the distro / not installed: the PR list and Ship bars say so, nothing hangs.
+- [ ] A task timeout on a bash 5.0 distro (Ubuntu 20.04) leaves no process in the distro.
+- [ ] Cancelling a clone into WSL removes the partial folder.
+- [ ] Explorer polling with a big folder expanded stays responsive.
+- [ ] Clone on Windows without WSL installed.
+- [ ] The app run from a network share (missions start without hooks and say why).
+- [ ] binfmt_misc unmounted (interop counted as on).
+- [ ] Evals, Lead missions and repeats on a real distro.
+- [ ] A Board card's PR moving it to Done with gh in the distro.
+
+**Follow-ups:** none from the build. Anything the VM run turns up that is too big for W4 goes here and into `/docs/wsl`'s
+known limits.
+
 ### W0 probe results
 
 `npm run wsl:probe` on Windows 11 with WSL 2 (see the header of `test/wsl.probe.ts`): `wsl.exe` startup per call
@@ -436,9 +497,9 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
   the PR list say so); a Board card's PR moving it to Done with gh in the distro; a project opened as `\\wsl$\…` with a
   PR's worktree (created, then reused: `samePath` across both forms); JetBrains IDEs opening a file by its UNC path.
   From W3's VM check (left optional there): gh missing in the distro (the PR tab says it isn't installed, nothing hangs);
-  Windows `npm test`, where the forward-slash worktree failures from master should be gone. To fix in W4: a PATH read
-  that times out on a cold distro (above, "Found (W4)") must not start the Windows agent or hand out `/mnt/` paths, and the
-  window must ask for the hook info again once the read lands.
+  Windows `npm test`, where the forward-slash worktree failures from master should be gone. Fixed in W4 (see "W4: where it
+  landed"): a PATH read that times out on a cold distro (above, "Found (W4)") no longer starts the Windows agent or hands out
+  `/mnt/` paths; missions wait up to 60 s, then refuse, and the window asks for the hook info again next time.
 - **For `/docs/wsl` (W4):** run `gh auth login` inside the distro (the Windows gh's login isn't used); git credentials
   for pushes must work in the distro too (a credential helper there, or the Windows Git Credential Manager set as the
   distro's `credential.helper`); VS Code opens WSL files only with its WSL extension installed.

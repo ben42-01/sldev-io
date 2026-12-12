@@ -11,7 +11,7 @@ import { ASK_GENERIC, askLine } from '@shared/attention'
 import { playChime } from '../lib/sound'
 import { onTerminalEvent, restartTerminal, stopTerminal, terminalCursor, terminalStatus, terminalTail } from '../lib/terminals'
 import { ensureInstalledAgents, getAgent } from './agents'
-import { knownTargetKey } from './project'
+import { knownTargetKey, targetKeyFor, whileShown } from './project'
 import { getProfile, profilesFor, roleFor } from './profiles'
 import { allKinds, getKind } from './missionKinds'
 import { withMemory } from '@shared/memory'
@@ -39,20 +39,34 @@ const hooks = new Map<string, HookInfo | null>()
 const hookAsks = new Map<string, Promise<HookInfo | null>>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 
-/** The hook info for a mission's folder, asked once per target (main answers for a WSL distro what its agents can reach). */
-async function hookFor(folder: string): Promise<{ key: string; info: HookInfo | null }> {
-  const key = await ensureInstalledAgents(folder)
+/**
+ * The hook info for a mission's folder, asked once per target (main answers for a WSL distro what its agents can reach).
+ * `shown`: a start or resume someone is waiting on, so a starting distro's wait is toasted (a warm-up's isn't).
+ */
+async function hookFor(folder: string, shown = false): Promise<{ key: string; info: HookInfo | null }> {
+  const key = await targetKeyFor(folder)
+  return shown ? whileShown(key, () => hookOf(folder, key)) : hookOf(folder, key)
+}
+
+async function hookOf(folder: string, key: string): Promise<{ key: string; info: HookInfo | null }> {
   if (key === 'local') {
+    await ensureInstalledAgents(folder)
     hook ??= await window.api.missions.hookInfo()
     return { key, info: hook }
   }
-  if (!hooks.has(key)) {
+  // the agent check and the hook info wait for the same distro read in main (a cold start): asked together, so a
+  // distro that doesn't answer costs one wait, not two
+  const checked = ensureInstalledAgents(folder)
+  if (hooks.has(key)) await checked
+  else {
     let p = hookAsks.get(key)
     if (!p) {
       p = window.api.missions.hookInfo(folder).finally(() => hookAsks.delete(key))
       hookAsks.set(key, p)
     }
-    hooks.set(key, await p)
+    // only an answer is kept: a rejected ask (a distro that didn't start) is asked again next time
+    const [, info] = await Promise.all([checked, p])
+    hooks.set(key, info)
   }
   return { key, info: hooks.get(key) ?? null }
 }
@@ -80,7 +94,7 @@ export async function resumeWhenKnown(id: string): Promise<string[] | undefined>
   await loaded
   const m = getMission(id)
   if (!m) return undefined
-  await hookFor(m.cwd).catch((e: unknown) => {
+  await hookFor(m.cwd, true).catch((e: unknown) => {
     throw new Error(`Couldn't read where this mission runs (${m.cwd}): ${String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')}`)
   })
   return missionResumeCommand(id)
@@ -228,13 +242,14 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
     const roles = leadRoles(await profilesFor(input.root))
     if (roles) input = { ...input, prompt: `${input.prompt.trim()}\n\n${roles}` }
   }
+  // the target's hook info before anything is made: a mission that can't start (a WSL distro that didn't answer)
+  // leaves no worktree behind, and the memory lines below find it known
+  await hookFor(input.cwd ?? input.root, true)
   // the prompt stored on the mission is exactly what the agent got
   input = { ...input, prompt: withMemory(input.prompt, await missionMemory(input.root, agent.id, input.kind?.id, input.brief ?? input.prompt)) }
   const title = input.title?.trim() || input.prompt.trim().split('\n')[0].slice(0, 60) || `${agent.name} session`
   const id = `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   let cwd = input.cwd ?? input.root
-  // the target's hook info before anything is made: a mission that can't start leaves no worktree behind
-  await hookFor(cwd)
   let worktree: Mission['worktree']
   const repo = await window.api.git.isRepo(input.root)
   if (input.worktree && repo) {
@@ -243,7 +258,7 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
     cwd = worktree.path
   }
   // what its agent starts with where it runs: hook settings and the MCP server as the target sees them, or neither
-  const { key, info } = await hookFor(cwd)
+  const { key, info } = await hookFor(cwd, true)
   const mission: Mission = {
     id,
     title,
@@ -309,7 +324,7 @@ export async function focusOrResume(id: string): Promise<void> {
   // instead of showing the old output, where Enter would run the whole prompt again
   if (panel && !isLive(m.status) && terminalStatus(panel) === 'exited') {
     // resumed with its target's settings, or (when they can't be read) not here
-    const again = (await hookFor(m.cwd).then(() => true, () => false)) ? missionResumeCommand(id) : undefined
+    const again = (await hookFor(m.cwd, true).then(() => true, () => false)) ? missionResumeCommand(id) : undefined
     if (again && focusPanel(panel)) {
       restartTerminal(panel, again)
       update(id, { status: 'starting' })
@@ -317,7 +332,7 @@ export async function focusOrResume(id: string): Promise<void> {
     }
   }
   if (panel && focusPanel(panel)) return
-  const { key, info } = await hookFor(m.cwd)
+  const { key, info } = await hookFor(m.cwd, true)
   const resume = missionResumeCommand(id)
   const agent = getAgent(m.options.agent)
   openTerminal({

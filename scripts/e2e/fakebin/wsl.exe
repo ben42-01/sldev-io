@@ -17,6 +17,9 @@
 // distro paths, as a real agent there would) and FAKE_WSL_CWD, the Linux folder it started in.
 // wslpath: bash in the distro has `wslpath -u <C:\…>` (an exported function, so a .bashrc PATH can't lose it), answering
 // like the real one with the drive mount root FAKE_WSL_DRIVE_ROOT (default /mnt/: `C:\` → /mnt/c/).
+// Cold start: FAKE_WSL_COLD=<file>: while that file exists, a `bash -lic` call (sldev's PATH read) doesn't answer, as a
+// distro still starting after `wsl --shutdown`; deleting the file "warms" it and a waiting call goes on. Killed meanwhile,
+// it exits like a timed-out wsl.exe. Other calls (git, terminals) answer at once, so a scenario stays usable.
 'use strict'
 const { spawn } = require('child_process')
 const fs = require('fs')
@@ -97,31 +100,47 @@ if (!mode || !rest.length) {
   process.stderr.write('fake wsl.exe: give --exec <prog> or -- <command>\n')
   process.exit(2)
 }
-const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
-for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
-const linuxCwd = !cd ? null : cd === '~' ? '/root' : cd.startsWith('/') ? cd : `/root/${cd}`
-const WSLPATH = `() { [ "$1" = -u ] || { echo "wslpath: only -u here" >&2; return 1; }; local p=$2 r=\${FAKE_WSL_DRIVE_ROOT:-/mnt/}; case $p in [A-Za-z]:|[A-Za-z]:[\\\\/]*) local d=\${p:0:1} rest=\${p:2}; rest=\${rest//\\\\//}; [ -n "$rest" ] || rest=/; printf '%s%s%s\\n' "$r" "\${d,,}" "$rest" ;; *) echo "wslpath: $p: Invalid argument" >&2; return 1 ;; esac; }`
-const env = {
-  HOME: home,
-  WSL_DISTRO_NAME: distro,
-  TMPDIR: tmp,
-  FAKE_WSL_ROOT: root,
-  FAKE_WSL_DRIVE_ROOT: process.env.FAKE_WSL_DRIVE_ROOT || '/mnt/',
-  'BASH_FUNC_wslpath%%': WSLPATH,
-  ...(linuxCwd ? { FAKE_WSL_CWD: linuxCwd } : {})
+// forwarders go in before anything is spawned: a SIGTERM landing between spawn() and process.on() would kill this
+// process by default and leave the child holding stdout open (a flaky kill test under load)
+let child = null
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => (child ? child.kill(sig) : process.exit(128 + require('os').constants.signals[sig])))
+const cold = process.env.FAKE_WSL_COLD
+// the PATH read is `bash -lic <script>`, after sldev's `bash -lc 'exec "$@"' sldev` wrapper
+const lic = rest.indexOf('-lic')
+if (cold && mode === 'exec' && lic > 0 && rest[lic - 1] === 'bash' && fs.existsSync(cold)) {
+  const t = setInterval(() => {
+    if (fs.existsSync(cold)) return
+    clearInterval(t)
+    run()
+  }, 100)
+} else run()
+
+function run() {
+  const crossing = new Set(['PATH', 'TERM', 'LANG', 'USER', 'SHELL'])
+  for (const entry of (process.env.WSLENV || '').split(':')) if (entry) crossing.add(entry.split('/')[0])
+  const linuxCwd = !cd ? null : cd === '~' ? '/root' : cd.startsWith('/') ? cd : `/root/${cd}`
+  const WSLPATH = `() { [ "$1" = -u ] || { echo "wslpath: only -u here" >&2; return 1; }; local p=$2 r=\${FAKE_WSL_DRIVE_ROOT:-/mnt/}; case $p in [A-Za-z]:|[A-Za-z]:[\\\\/]*) local d=\${p:0:1} rest=\${p:2}; rest=\${rest//\\\\//}; [ -n "$rest" ] || rest=/; printf '%s%s%s\\n' "$r" "\${d,,}" "$rest" ;; *) echo "wslpath: $p: Invalid argument" >&2; return 1 ;; esac; }`
+  const env = {
+    HOME: home,
+    WSL_DISTRO_NAME: distro,
+    TMPDIR: tmp,
+    FAKE_WSL_ROOT: root,
+    FAKE_WSL_DRIVE_ROOT: process.env.FAKE_WSL_DRIVE_ROOT || '/mnt/',
+    'BASH_FUNC_wslpath%%': WSLPATH,
+    ...(linuxCwd ? { FAKE_WSL_CWD: linuxCwd } : {})
+  }
+  for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
+  const inRoot = (a) => {
+    if (typeof a === 'string' && a.includes('/proc/sys/fs/binfmt_misc/')) a = a.split('/proc/sys/fs/binfmt_misc/').join(binfmt + '/')
+    if (typeof a !== 'string' || !a.startsWith('/') || a.startsWith(rootDir.replace(/\/+$/, '') + '/')) return a
+    const first = a.split('/')[1]
+    return first && fs.existsSync(path.join(root, first)) ? path.join(root, a) : a
+  }
+  const [file, ...argv] = mode === 'exec' ? rest.map(inRoot) : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
+  child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
+  child.on('error', (e) => {
+    process.stderr.write(`fake wsl.exe: ${e.message}\n`)
+    process.exit(1)
+  })
+  child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 + (require('os').constants.signals[signal] || 0) : 1)))
 }
-for (const k of crossing) if (process.env[k] !== undefined) env[k] = process.env[k]
-const inRoot = (a) => {
-  if (typeof a === 'string' && a.includes('/proc/sys/fs/binfmt_misc/')) a = a.split('/proc/sys/fs/binfmt_misc/').join(binfmt + '/')
-  if (typeof a !== 'string' || !a.startsWith('/') || a.startsWith(rootDir.replace(/\/+$/, '') + '/')) return a
-  const first = a.split('/')[1]
-  return first && fs.existsSync(path.join(root, first)) ? path.join(root, a) : a
-}
-const [file, ...argv] = mode === 'exec' ? rest.map(inRoot) : [process.env.SHELL || '/bin/sh', '-c', rest.join(' ')]
-const child = spawn(file, argv, { cwd, env, stdio: 'inherit' })
-for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig))
-child.on('error', (e) => {
-  process.stderr.write(`fake wsl.exe: ${e.message}\n`)
-  process.exit(1)
-})
-child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 + (require('os').constants.signals[signal] || 0) : 1)))

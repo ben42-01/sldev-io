@@ -301,6 +301,9 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   `src/main` starts processes only through `src/main/exec.ts` (test/exec.test.ts greps for it); a local target takes exactly
   the old code path, and a WSL argv goes after `wsl.exe … --exec bash -lc 'exec "$@"' sldev`, still one element per argument
   (`wrapArgv` in `src/shared/workspaceTarget.ts`), never after `--`, where the distro's shell would parse it again.
+  An agent never starts in a distro whose PATH wasn't read: what it starts with (hook info, installed agents, prompt paths)
+  comes from `distroEnvReady` in `src/main/wsl.ts`, which waits out a cold start (60 s) and otherwise rejects, never guessing
+  `/mnt/` or falling back to `bash -lc`'s PATH (where a Windows install can come first); the window never caches a failure.
   Shell strings (`command: string`) are for user-typed runtime/task commands; on Windows they run in cmd.exe,
   except a command starting with a `.ps1`, which goes to PowerShell (cmd.exe would open it in Notepad).
 - **The CLI** (`cli/`) is open source: it may import only `src/shared/*` and the Electron-free `src/main/` modules it

@@ -525,6 +525,8 @@ app.whenReady().then(async () => {
   // which target each folder's processes run in, from its path: a WSL 2 distro's folder runs there, the rest locally
   setTargetResolver(pathResolver(wsl.knownVersions))
   startUpdateChecks((s) => win?.webContents.send('update:changed', s))
+  // a distro that is starting (its PATH read timed out), came up or didn't: the window shows the wait and refreshes the hint
+  wsl.onDistroState((distro, state) => win?.webContents.send('wsl:distro', { distro, state }))
   // Lead tools start and watch missions, which the window owns: ask it and wait for the answer
   const leadAsks = new Map<string, (r: { text?: string; error?: string }) => void>()
   ipcMain.on('lead:reply', (_e, id: string, r: { text?: string; error?: string }) => {
