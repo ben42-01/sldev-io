@@ -36,7 +36,16 @@ Pushing is outward-facing. Confirm the version and the go-ahead with the user be
    then run `dpkg-deb -x sldev-io_X.Y.Z_amd64.deb deb` and
    `timeout 12 deb/opt/sldev-io/sldev-io --no-sandbox --user-data-dir=<tmp>`. No "Failed to load native module"
    error should appear in the output.
-8. Switch back to master.
+8. **1.1.0 only (first release with WSL projects):** remind the user to run these on the published Windows build in the
+   `win11-wsl` VM before announcing. They were left optional in W4 (`docs/remote-workspaces.md`, "W4: where it landed"),
+   take about 20 minutes and use no agent quota:
+   - `npm test` on Windows (`C:\Users\rogue\dev\sldev-io` at the release commit): no forward-slash worktree failures.
+     The timeouts, EPERM and CRLF failures are known.
+   - Open a WSL project as `\\wsl$\Ubuntu\...`, start a worktree mission: its worktree shows once in the Git view's list.
+   - `gh auth logout` in the distro, open the PR list: it names the distro and says `gh auth login`, nothing hangs
+     (log back in afterwards).
+   Tick them in that doc's checklist. A failure is a 1.1.1 fix, not a reason to pull the release. Then drop this step.
+9. Switch back to master.
 
 **Branches:** every release is cut from `master`.
 

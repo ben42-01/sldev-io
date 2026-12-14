@@ -240,6 +240,10 @@ asks before pushing.
 - [ ] Linux, as a normal user: install the previous version once with `install.sh` (AppImage) and once
       with `install.sh --deb`; the AppImage updates with no password prompt, the .deb's restart dialog
       explains the prompt before pkexec asks
+- [ ] **1.1.0 only (WSL):** on the published Windows build in the VM: Windows `npm test` has no forward-slash
+      worktree failures; a project opened as `\\wsl$\…` shows its mission worktree once in the Git view; with gh logged
+      out in the distro the PR list says `gh auth login` and doesn't hang. Details in the cut-release skill's step 8;
+      tick them in `docs/remote-workspaces.md` ("W4: where it landed"). A failure means a 1.1.1 fix.
 
 Unsigned builds show warnings: on Windows click "More info → Run anyway"; on macOS right-click
 the app → Open (or `xattr -cr /Applications/sldev-io.app`). The website FAQ already says so.
