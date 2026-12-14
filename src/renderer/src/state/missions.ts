@@ -1,5 +1,6 @@
 import { DEFAULT_LEAD, leadRoles } from '@shared/lead'
 import type { AgentOptions, HookEvent, HookInfo, Mission, MissionStatus, SavedMission } from '@shared/types'
+import { inWorktree } from '@shared/workspaceTarget'
 import { closePanel, focusPanel, getDockApi, openPanel, openTerminal, type OpenTerminalOptions } from '../dock/dockApi'
 import { patchMission, pushStatus } from '@shared/missionHistory'
 import { branchName, cleanBranchName } from '@shared/branch'
@@ -255,7 +256,8 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   if (input.worktree && repo) {
     const base = input.base || (await window.api.git.branch(input.root)) || 'HEAD'
     worktree = await window.api.git.addWorktree(input.root, input.branch ? cleanBranchName(input.branch) : branchName(input.brief || title), base)
-    cwd = worktree.path
+    // a project in a subfolder of its repository starts there in the worktree too
+    cwd = inWorktree(worktree)
   }
   // what its agent starts with where it runs: hook settings and the MCP server as the target sees them, or neither
   const { key, info } = await hookFor(cwd, true)

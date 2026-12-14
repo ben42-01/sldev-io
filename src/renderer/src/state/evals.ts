@@ -2,6 +2,7 @@ import { stageMode } from '@shared/agents'
 import { attemptBrief, contestantKey, diffCheckResult, judgePrompt, judgeResult, nextAttempts, parseEval, plannedAttempts, runCheckResult, attemptDone, attemptStatus, slugifyEval, evalTemplate, promptTemplate, type CheckResult, type Contestant, type EvalAttempt, type EvalRun, type EvalSpec } from '@shared/evals'
 import { renderKind } from '@shared/missionKinds'
 import type { Mission } from '@shared/types'
+import { inWorktree } from '@shared/workspaceTarget'
 import { activatePanel, activePanelId, closePanel } from '../dock/dockApi'
 import { openMissionControl } from '../dock/MissionControlPanel'
 import { openInEditor } from '../lib/actions'
@@ -209,10 +210,15 @@ async function runAttempt(runId: string, attemptId: string): Promise<void> {
     const slug = `eval-${slugifyEval(spec.name).slice(0, 24)}-${slugifyEval(contestantKey(a.contestant)).slice(0, 16)}-${attemptId.slice(-4)}`
     const wt = await window.api.git.addWorktree(run.root, slug, spec.base || run.head)
     patchAttempt(runId, attemptId, { worktree: wt })
-    await window.api.factory.prepare(runsDir(wt.path, runId))
-    const setup = await window.api.factory.setupPlan(wt.path, spec.setup).catch(() => null)
+    // a project in a subfolder of its repository: the agent, setup and checks work in that folder of the worktree
+    const at = inWorktree(wt)
+    await window.api.factory.prepare(runsDir(at, runId))
+    let setupDir = at
+    let setup = await window.api.factory.setupPlan(at, spec.setup).catch(() => null)
+    // nothing to install there (a workspace whose lockfile is at the top): the top installs, as before
+    if (!setup && wt.sub && spec.setup === undefined) setup = await window.api.factory.setupPlan((setupDir = wt.path), undefined).catch(() => null)
     if (setup) {
-      const r = await window.api.factory.setup(wt.path, setup)
+      const r = await window.api.factory.setup(setupDir, setup)
       if (!r.ok) return fail('error', `Setup failed (${setup}): ${r.log.trim().split('\n').slice(-2).join(' ').slice(0, 240)}`)
     }
     // what setup left is not the agent's work
@@ -227,7 +233,7 @@ async function runAttempt(runId: string, attemptId: string): Promise<void> {
         brief: attemptBrief(spec, a.contestant),
         title: `Eval: ${spec.name} · ${agent.name}${a.contestant.model ? ` ${a.contestant.model}` : ''}${a.contestant.prompt ? ` · ${a.contestant.prompt.name}` : ''}`.slice(0, 60),
         root: run.root,
-        cwd: wt.path,
+        cwd: at,
         // nobody approves tool calls in print mode: the same unattended mode as factory stages
         options: { agent: agent.id, model: a.contestant.model, print: true, permissionMode: stageMode(agent, workspace.get().factoryModes) },
         worktree: false,
@@ -248,9 +254,9 @@ async function runAttempt(runId: string, attemptId: string): Promise<void> {
 
     const checks: CheckResult[] = []
     for (const c of spec.checks) {
-      if (c.type === 'run') checks.push(runCheckResult(c, await window.api.evals.check(wt.path, c.command, 10 * 60_000)))
+      if (c.type === 'run') checks.push(runCheckResult(c, await window.api.evals.check(at, c.command, 10 * 60_000)))
       else if (c.type === 'diff') checks.push(diffCheckResult(c, diff))
-      else checks.push(await judge(runId, attemptId, spec, c.rubric, wt.path, base))
+      else checks.push(await judge(runId, attemptId, spec, c.rubric, at, base))
       patchAttempt(runId, attemptId, { checks: [...checks] })
     }
     const note = end === 'timeout' ? `The agent was stopped after ${spec.timeout} min` : end === 'failed' ? `${agent.name} exited with an error` : undefined

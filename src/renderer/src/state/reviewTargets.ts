@@ -83,7 +83,8 @@ function fromMission(m: Mission): ReviewSource {
     key: m.id,
     title: m.title,
     caption: wt ? `${wt.branch} ← ${wt.base}` : 'changes since mission start',
-    cwd: m.cwd,
+    // the worktree's top: git's diff paths are from there, even when the agent works in a subfolder of it
+    cwd: wt?.path ?? m.cwd,
     root: m.root,
     base: missionBase(m),
     ask: m.brief ?? m.prompt,
@@ -106,7 +107,7 @@ const missionResolver: Resolver<Extract<ReviewTarget, { kind: 'mission' }>> = {
   async read(t) {
     const m = getMission(t.id)
     if (!m) throw new Error('That mission is gone')
-    const text = await window.api.git.diff(m.cwd, missionBase(m))
+    const text = await window.api.git.diff(m.worktree?.path ?? m.cwd, missionBase(m))
     void refreshStats(m.id)
     return text
   },

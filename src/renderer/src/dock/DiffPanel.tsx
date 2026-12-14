@@ -103,7 +103,7 @@ function ReviewPanel(props: IDockviewPanelProps<DiffPanelParams> & { target: Rev
   }, [sinceAsked, load])
 
   // an agent at work on this change (a follow-up after Send back, too) just finished: read the diff again
-  const cwd0 = source?.mission ? source.cwd : undefined
+  const cwd0 = source?.mission?.cwd
   const agentHere = useStore(missions, (s) => !!cwd0 && s.list.some((m) => samePath(m.cwd, cwd0) && !m.explains && !m.eval && isLive(m.status)))
   const wasHere = useRef(agentHere)
   useEffect(() => {

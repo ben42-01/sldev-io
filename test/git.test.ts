@@ -1,9 +1,10 @@
 import { execFileSync } from 'child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { branchNameProblem, parseBranchList, parseRemoteBranches, parseStatus, parseWorktrees } from '@shared/git'
+import { inWorktree } from '@shared/workspaceTarget'
 import { addWorktree, branchList, createBranch, fetch, listWorktrees, pruneWorktrees, pull, remoteBranches, removeWorktree, status, switchBranch, worktreeStatus } from '../src/main/git'
 
 describe('parseStatus', () => {
@@ -311,6 +312,19 @@ describe('git operations against temp repos', () => {
     const list = await listWorktrees(work)
     expect(list.some((w) => w.prunable)).toBe(false)
     expect(list.some((w) => w.branch === 'wt-branch')).toBe(true)
+  })
+
+  it('addWorktree from a project in a subfolder: the worktree is the whole repo, sub says where the project is', async () => {
+    const sub = join(work, 'packages', 'app')
+    mkdirSync(sub, { recursive: true })
+    const wt = await addWorktree(sub, 'from-sub', '')
+    expect(wt).toMatchObject({ repo: work, sub: 'packages/app' })
+    expect(inWorktree(wt)).toBe(join(wt.path, 'packages', 'app'))
+    const top = await addWorktree(work, 'from-top', '')
+    expect(top.sub).toBeUndefined()
+    expect(inWorktree(top)).toBe(top.path)
+    for (const w of [wt, top]) await removeWorktree(w, { deleteBranch: true, discard: true })
+    rmSync(join(work, 'packages'), { recursive: true, force: true })
   })
 
   it('addWorktree by hand: a new branch as typed, or an existing one, in .sldev-worktrees', async () => {

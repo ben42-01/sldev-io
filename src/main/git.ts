@@ -372,9 +372,11 @@ export async function addWorktree(root: string, name: string, base: string, opts
     path = join(dir, `${folder}-${i}`)
     if (!byHand) branch = `${wanted}-${i}`
   }
+  // a project opened in a subfolder of its repository: where that folder is in the new worktree
+  const sub = (await git(['rev-parse', '--show-prefix'], root)).stdout.trim().replace(/\/+$/, '')
   if (opts.existing) await ok(['worktree', 'add', toGit(top, path), branch], top, CHECKOUT_MS)
   else await ok(['worktree', 'add', '-b', branch, toGit(top, path), start], top, CHECKOUT_MS)
-  return { path, branch, base: start, repo: top }
+  return sub ? { path, branch, base: start, repo: top, sub } : { path, branch, base: start, repo: top }
 }
 
 /** Drop git's records of worktrees whose folders are gone. Their branches stay. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXEC_ARGS, isWslPath, PATH_PRELUDE, targetForPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
+import { EXEC_ARGS, inWorktree, isWslPath, PATH_PRELUDE, targetForPath, parseDistroList, parseDistroVersions, shellArgv, toHost, toTarget, wrapArgv, type WorkspaceTarget } from '../src/shared/workspaceTarget'
 import { NASTY_PROMPTS } from './wslPrompts'
 
 const local: WorkspaceTarget = { kind: 'local' }
@@ -269,5 +269,14 @@ describe('targetForPath (the resolver)', () => {
     expect(targetForPath('/tmp/wsl-root/Ubuntu/home/ann/shop', { ...on, testRoot: '/tmp/wsl-root' })).toEqual(ubuntu)
     expect(targetForPath('/tmp/wsl-root/Legacy/srv', { ...on, testRoot: '/tmp/wsl-root' })).toEqual(local)
     expect(targetForPath('/tmp/wsl-root/Ubuntu/home/ann/shop', on)).toEqual(local)
+  })
+})
+
+describe('inWorktree', () => {
+  it('is the worktree itself at the top, else the project folder inside it, in the path\'s own separators', () => {
+    expect(inWorktree({ path: '/w/fix' })).toBe('/w/fix')
+    expect(inWorktree({ path: '/w/fix/', sub: 'packages/app' })).toBe('/w/fix/packages/app')
+    expect(inWorktree({ path: 'C:\\dev\\.sldev-worktrees\\r\\fix', sub: 'packages/app' })).toBe('C:\\dev\\.sldev-worktrees\\r\\fix\\packages\\app')
+    expect(inWorktree({ path: '\\\\wsl.localhost\\Ubuntu\\home\\a\\fix', sub: 'tools/cli' })).toBe('\\\\wsl.localhost\\Ubuntu\\home\\a\\fix\\tools\\cli')
   })
 })

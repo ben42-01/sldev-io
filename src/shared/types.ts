@@ -311,6 +311,11 @@ export interface WorktreeInfo {
   base: string
   /** main repository top-level */
   repo: string
+  /**
+   * The opened project's folder inside the worktree, with forward slashes (`packages/app`), when the project is a
+   * subfolder of its repository; absent at the top. Work starts there (`inWorktree`); git works on `path`.
+   */
+  sub?: string
 }
 
 export interface WorktreeStatus {
