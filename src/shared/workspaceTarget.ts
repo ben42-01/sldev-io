@@ -364,6 +364,17 @@ export function samePath(a: string, b: string, opts: PathOptions = {}): boolean 
   return canonicalPath(a, opts) === canonicalPath(b, opts)
 }
 
+/**
+ * Where work in a worktree starts: the opened project's folder inside it (`sub`), or its top. A worktree holds the
+ * whole repository, so a project opened at `repo/packages/app` runs its agents, setup and checks in
+ * `<worktree>/packages/app`, never at the worktree's top, where its scripts aren't.
+ */
+export function inWorktree(wt: { path: string; sub?: string }): string {
+  if (!wt.sub) return wt.path
+  const sep = wt.path.includes('\\') ? '\\' : '/'
+  return `${wt.path.replace(/[\\/]+$/, '')}${sep}${wt.sub.split('/').join(sep)}`
+}
+
 /** A local Windows path git printed (`C:/Users/a`) in the app's spelling (`C:\Users\a`); anything else as it is. */
 export function windowsSlashes(p: string): string {
   return /^[A-Za-z]:\//.test(p) ? p.replace(/\//g, '\\') : p

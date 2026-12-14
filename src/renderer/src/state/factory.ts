@@ -37,6 +37,7 @@ import { makeBundle, readBundle } from '@shared/recipeBundle'
 import { BUILTIN_RECIPES } from '@shared/recipes'
 import { freeName, recipeSlug, renameRecipeText } from '@shared/recipeDraft'
 import type { AgentOptions, GhPrComment, WorktreeInfo } from '@shared/types'
+import { inWorktree } from '@shared/workspaceTarget'
 import { groupOf, openPanel, openTerminal, type OpenTerminalOptions } from '../dock/dockApi'
 import { allAgents, findAgent, skillPrompt, slugify, stageMode } from '../lib/agents'
 import { onTerminalEvent, terminalTail } from '../lib/terminals'
@@ -233,9 +234,10 @@ export async function startRun(input: StartRunInput): Promise<FactoryRun> {
   const base = input.base || (await window.api.git.branch(input.root)) || 'HEAD'
   const id = `f-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   const worktree = await window.api.git.addWorktree(input.root, input.branch?.trim() ? cleanBranchName(input.branch) : branchName(input.intent), base)
-  const outDir = `${worktree.path}/.sldev/runs/${id}`
+  // a project opened in a subfolder of its repository works in that folder of the worktree (its .sldev, its scripts)
+  const outDir = `${inWorktree(worktree)}/.sldev/runs/${id}`
   await window.api.factory.prepare(outDir)
-  if (input.seed) await window.api.factory.write(outFile(worktree.path, id, input.seed.node), input.seed.text)
+  if (input.seed) await window.api.factory.write(outFile(inWorktree(worktree), id, input.seed.node), input.seed.text)
   const now = Date.now()
   let run: FactoryRun = {
     id,
@@ -293,6 +295,9 @@ function placement(run: FactoryRun): Pick<OpenTerminalOptions, 'referencePanel' 
 }
 
 const outFile = (dir: string, runId: string, node: string): string => `${dir}/.sldev/runs/${runId}/${node}.md`
+
+/** A stage's own worktree is of the whole repository: it works in the same subfolder as the run's. */
+const likeRun = (wt: WorktreeInfo, run: FactoryRun): WorktreeInfo => (run.worktree.sub ? { ...wt, sub: run.worktree.sub } : wt)
 
 function pause(runId: string, note: string): void {
   const run = getRun(runId)
@@ -374,10 +379,18 @@ async function stagePrompt(run: FactoryRun, node: RecipeNode, nr: NodeRun, host:
   return nodePrompt(node, nr, c, (args) => skillPrompt(agent, skill, args))
 }
 
-/** Installs dependencies in a worktree before its first stage. False = it failed and the run is paused. */
-async function setUp(runId: string, dir: string): Promise<boolean> {
+/**
+ * Installs dependencies in a worktree before its first stage. False = it failed and the run is paused. A project in a
+ * subfolder installs there; if it has nothing to install (a workspace whose lockfile is at the top), the top does.
+ */
+async function setUp(runId: string, wt: WorktreeInfo): Promise<boolean> {
   const run = getRun(runId)!
-  const command = await window.api.factory.setupPlan(dir, run.recipe.setup).catch(() => null)
+  let dir = inWorktree(wt)
+  let command = await window.api.factory.setupPlan(dir, run.recipe.setup).catch(() => null)
+  if (!command && wt.sub && run.recipe.setup === undefined) {
+    dir = wt.path
+    command = await window.api.factory.setupPlan(dir, undefined).catch(() => null)
+  }
   if (!command) return true
   put({ ...run, note: `Setting up the worktree: ${command}`, updatedAt: Date.now() })
   const r = await window.api.factory.setup(dir, command)
@@ -399,14 +412,14 @@ async function startNode(runId: string, nodeId: string, together: string[]): Pro
   run = getRun(runId)!
 
   const own = !isBakeoff(node) && needsOwnWorktree(run, nodeId, together)
-  const worktree = own ? await window.api.git.addWorktree(run.worktree.repo, `${run.worktree.branch.replace(/^sldev\//, '')}-${nodeId}`, run.worktree.branch) : undefined
-  const cwd = worktree?.path ?? run.worktree.path
+  const worktree = own ? likeRun(await window.api.git.addWorktree(run.worktree.repo, `${run.worktree.branch.replace(/^sldev\//, '')}-${nodeId}`, run.worktree.branch), run) : undefined
+  const cwd = inWorktree(worktree ?? run.worktree)
   if (worktree) await window.api.factory.prepare(`${cwd}/.sldev/runs/${run.id}`)
-  if (node.kind !== 'pr' && !(await setUp(runId, cwd))) return
+  if (node.kind !== 'pr' && !(await setUp(runId, worktree ?? run.worktree))) return
   run = getRun(runId)!
   run = put(nodeStarted(run, nodeId, Date.now(), { worktree, merged: undefined, missionIds: [], panelId: undefined, winner: undefined }))
   const nr = run.nodes[nodeId]
-  const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(run.worktree.path, run.id, n.id)]))
+  const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(inWorktree(run.worktree), run.id, n.id)]))
 
   if (node.kind === 'pr') {
     put({ ...run, nodes: { ...run.nodes, [nodeId]: { ...nr, status: 'approval', note: `Push ${run.worktree.branch} and open a pull request into ${run.worktree.base}?` } } })
@@ -450,11 +463,12 @@ async function startBakeoff(runId: string, nodeId: string, outs: Record<string, 
     for (const spec of node.agents) {
       const options = stageOptions(spec, node)
       const slug = `${run.worktree.branch.replace(/^sldev\//, '')}-${nodeId}-${slugify(spec)}`
-      const worktree = await window.api.git.addWorktree(run.worktree.repo, slug, run.worktree.branch)
-      await window.api.factory.prepare(`${worktree.path}/.sldev/runs/${run.id}`)
-      if (!(await setUp(runId, worktree.path))) return
-      const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(worktree.path, run.id, nodeId), outs, log: nr.feedback }, options.agent, worktree.path)
-      const m = await startMission({ prompt, title: `${nodeId} (${spec}): ${run.intent}`.slice(0, 60), root: run.root, cwd: worktree.path, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(getRun(runId)!) })
+      const worktree = likeRun(await window.api.git.addWorktree(run.worktree.repo, slug, run.worktree.branch), run)
+      const at = inWorktree(worktree)
+      await window.api.factory.prepare(`${at}/.sldev/runs/${run.id}`)
+      if (!(await setUp(runId, worktree))) return
+      const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(at, run.id, nodeId), outs, log: nr.feedback }, options.agent, at)
+      const m = await startMission({ prompt, title: `${nodeId} (${spec}): ${run.intent}`.slice(0, 60), root: run.root, cwd: at, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(getRun(runId)!) })
       candidates.push({ spec, missionId: m.id, worktree, status: 'running' })
       const cur = getRun(runId)!
       put({ ...cur, nodes: { ...cur.nodes, [nodeId]: { ...cur.nodes[nodeId], candidates: [...candidates], missionIds: candidates.map((c) => c.missionId) } } })
@@ -470,7 +484,7 @@ export async function keep(runId: string, nodeId: string, missionId: string): Pr
   const nr = run?.nodes[nodeId]
   const winner = nr?.candidates?.find((c) => c.missionId === missionId)
   if (!run || !nr || !winner) return
-  await window.api.factory.copy(outFile(winner.worktree.path, run.id, nodeId), outFile(run.worktree.path, run.id, nodeId))
+  await window.api.factory.copy(outFile(inWorktree(winner.worktree), run.id, nodeId), outFile(inWorktree(run.worktree), run.id, nodeId))
   const next = put(pickWinner(run, nodeId, missionId, Date.now()))
   // picking the winner is the user's decision to drop the others (every stage was committed)
   for (const c of nr.candidates ?? []) if (c !== winner) await removeWorktree(c.worktree, { deleteBranch: true, discard: true }).catch(() => undefined)
@@ -497,7 +511,7 @@ async function completeNode(run: FactoryRun, nodeId: string, f: Finish): Promise
   const runId = run.id
   const nr = run.nodes[nodeId]
   const node = run.recipe.nodes.find((n) => n.id === nodeId)!
-  const cwd = nr.worktree?.path ?? run.worktree.path
+  const cwd = inWorktree(nr.worktree ?? run.worktree)
   let diffLines: number | undefined
   if (isBakeoff(node)) {
     const candidates = await Promise.all(
@@ -521,7 +535,7 @@ async function completeNode(run: FactoryRun, nodeId: string, f: Finish): Promise
       finish(runId, nodeId, { ok: false, reason, log: `The agent ended without writing ${outFile(cwd, run.id, nodeId)}.${tail ? `\n\nIts last output:\n${tail}` : ''}` })
       return
     }
-    if (nr.worktree) await window.api.factory.copy(outFile(cwd, run.id, nodeId), outFile(run.worktree.path, run.id, nodeId))
+    if (nr.worktree) await window.api.factory.copy(outFile(cwd, run.id, nodeId), outFile(inWorktree(run.worktree), run.id, nodeId))
     if (node.maxDiff !== undefined) diffLines = totalLines(await window.api.git.diffStat(cwd, run.worktree.base).catch(() => ({ files: 0, insertions: 0, deletions: 0 })))
   }
   finish(runId, nodeId, { ...f, diffLines })
@@ -621,7 +635,7 @@ export async function removeRun(runId: string, opts: { worktrees: boolean; disca
 
 async function openPr(run: FactoryRun, nodeId: string): Promise<void> {
   const node = run.recipe.nodes.find((n) => n.id === nodeId)!
-  const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(run.worktree.path, run.id, n.id)]))
+  const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(inWorktree(run.worktree), run.id, n.id)]))
   // {stage.out} in a PR is the file's text, not its path
   const texts: Record<string, string> = {}
   for (const [id, p] of Object.entries(outs)) texts[id] = (await window.api.factory.read(p)) ?? ''
@@ -658,7 +672,7 @@ export async function addressPrFeedback(runId: string, spec: string, comments: G
   const run = getRun(runId)
   if (!run?.pr || !comments.length) return
   const prompt = feedbackPrompt(run.intent, run.pr.number, comments)
-  const m = await startMission({ prompt, title: `PR #${run.pr.number} feedback: ${run.intent}`.slice(0, 60), root: run.root, cwd: run.worktree.path, options: nodeOptions(spec), worktree: false, placement: placement(run) })
+  const m = await startMission({ prompt, title: `PR #${run.pr.number} feedback: ${run.intent}`.slice(0, 60), root: run.root, cwd: inWorktree(run.worktree), options: nodeOptions(spec), worktree: false, placement: placement(run) })
   const cur = getRun(runId)!
   put({ ...cur, pr: { ...cur.pr!, addressedAt: Date.now(), missionId: m.id }, updatedAt: Date.now() })
 }
@@ -703,7 +717,7 @@ export async function continueStage(runId: string, nodeId: string, agentId: stri
     const spec = respec(node.agents[0], agentId, allAgents(workspace.get().customAgents).map((a) => a.id))
     // the stage's model and mode were for the agent that stopped
     const options = stageOptions(spec, { interactive: node.interactive })
-    const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(run!.worktree.path, run!.id, n.id)]))
+    const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(inWorktree(run!.worktree), run!.id, n.id)]))
     const body = await stagePrompt(run, node, run.nodes[nodeId], { intent: run.intent, base: run.worktree.base, out: outFile(last.cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent, last.cwd)
     const nm = await startMission({ prompt: `${note}\n\n---\n\n${body}`, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd: last.cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(run) })
     markContinued(last.id, nm.id)

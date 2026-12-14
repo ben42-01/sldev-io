@@ -8,6 +8,7 @@ import { getAgent } from '../state/agents'
 import { StageActivity, duration } from '../components/StageActivity'
 import { openInEditor } from '../lib/actions'
 import type { GhPrComment } from '@shared/types'
+import { inWorktree } from '@shared/workspaceTarget'
 import { addressPrFeedback, approve, continueStage, keep, markDone, prFeedback, pushPrUpdate, reject, resume, retry, sendBack, stop, useRun } from '../state/factory'
 import { getMission } from '../state/missions'
 import { allAgents } from '../lib/agents'
@@ -234,7 +235,7 @@ function PipelineNode({ run, node, nr, readOnly }: { run: FactoryRun; node: Reci
   const [details, setDetails] = useState(false)
   const setRejecting = (on: boolean): void => setAsking(on ? 'reject' : null)
   const targets = nr.status === 'failed' ? sendBackTargets(run, node.id) : []
-  const cwd = nr.worktree?.path ?? run.worktree.path
+  const cwd = inWorktree(nr.worktree ?? run.worktree)
   const Icon = node.kind === 'agent' ? Bot : node.kind === 'run' ? SquareTerminal : GitPullRequest
   const who = node.kind === 'agent' ? `${node.agents.join(' vs ')}${node.skill ? ` · ${node.skill}` : ''}` : node.kind === 'run' ? node.run.join(' · ') : `into ${run.worktree.base}`
   const out = `${run.outDir}/${node.id}.md`

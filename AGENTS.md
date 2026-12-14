@@ -145,6 +145,10 @@ after every stage, merging parallel branches at the fan-in. Hand-offs between st
 `<worktree>/.sldev/runs/<run>/`. A restart pauses runs; nothing re-runs on its own. Each new worktree
 gets its dependencies installed once (`setupCommand`, or the recipe's `setup:`), and print-mode stages
 run with the agent's `unattendedMode` (Settings → Software Factory), because nobody is there to approve.
+A worktree holds the whole repository, so a project opened in a subfolder of it (`WorktreeInfo.sub`, from `git rev-parse
+--show-prefix`) works in that folder of every worktree (`inWorktree` in `src/shared/workspaceTarget.ts`): stages, run files,
+setup (the top only if the folder has nothing to install), worktree missions and evals. Git and the review diff stay on the
+worktree's top, where git's paths start.
 
 ### Data flow for a feature
 
