@@ -207,8 +207,10 @@ jobs:
 
       # Old installers shouldn't float around: once the new release is out, releases published more than
       # KEEP_DAYS ago are deleted with their files. Their git tags stay as history. Runs only after
-      # publishing succeeded, and never touches the release just published.
+      # publishing succeeded, and never touches the release just published. Skipped when macOS wasn't built
+      # (dispatched with mac unticked): the older release is then the only one with macOS installers.
       - name: Remove releases older than KEEP_DAYS
+        if: github.event_name != 'workflow_dispatch' || inputs.mac
         run: |
           gh release view "$TAG" >/dev/null
           cutoff=$(date -u -d "-$KEEP_DAYS days" +%s)
