@@ -102,7 +102,8 @@ jobs:
             name: windows
             args: --win
             installers: dist/*.exe
-          - os: macos-latest
+          # unticked "mac" (dispatch): skipped on a Linux runner, so a release never waits for a macOS one
+          - os: ${{ github.event_name == 'workflow_dispatch' && !inputs.mac && 'ubuntu-latest' || 'macos-latest' }}
             name: macos
             args: --mac --x64 --arm64
             installers: |
