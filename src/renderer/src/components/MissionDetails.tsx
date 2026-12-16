@@ -40,7 +40,8 @@ function Section({ title, children, action }: { title: string; children: React.R
 
 function MissionDetails({ id, onClose }: { id: string; onClose: () => void }): React.JSX.Element | null {
   const m = useMission(id)
-  const agents = useAgents()
+  // installed where this mission runs (a WSL project's distro), not only on this computer
+  const agents = useAgents(m?.cwd)
   const [handoff, setDraft] = useState(m?.handoff ?? '')
   const [following, setFollowing] = useState(false)
   const [next, setNext] = useState('')
@@ -140,7 +141,7 @@ function MissionDetails({ id, onClose }: { id: string; onClose: () => void }): R
             <span>Agent</span>
             <select value={nextAgent || 'claude'} onChange={(e) => setNextAgent(e.target.value)}>
               {agents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}{a.installed === false ? ' (not installed)' : ''}</option>
+                <option key={a.id} value={a.id}>{a.name}{a.missing}</option>
               ))}
             </select>
           </label>

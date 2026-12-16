@@ -311,7 +311,7 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
-                    {a.installed === false ? ' (not installed)' : ''}
+                    {a.missing}
                   </option>
                 ))}
               </select>

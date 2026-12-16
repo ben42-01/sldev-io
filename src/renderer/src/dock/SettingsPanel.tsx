@@ -7,6 +7,7 @@ import { applyTerminalFont } from '../lib/terminals'
 import { scrollToTop } from '../lib/scroll'
 import { useStore } from '../state/store'
 import { updateSettings, workspace } from '../state/workspace'
+import { useProjectTarget } from '../state/project'
 import { openSetup } from '../state/setup'
 import { AboutSection } from '../components/About'
 import { AgentProfiles } from '../components/AgentProfiles'
@@ -228,7 +229,9 @@ function SectionNav({ page }: { page: React.RefObject<HTMLDivElement | null> }):
 
 /** Where work goes when an agent stops at its plan's usage limit. */
 function FailoverSettings(): React.JSX.Element {
-  const agents = useAgents().filter((a) => !a.custom)
+  // installed where the open project runs: a WSL project's agents are the distro's
+  const root = useStore(workspace, (w) => w.rootFolder)
+  const agents = useAgents(root).filter((a) => !a.custom)
   const order = useStore(workspace, (w) => w.failoverOrder ?? [])
   const auto = useStore(workspace, (w) => w.failoverAuto)
   const toggle = (id: string, on: boolean): void => updateSettings({ failoverOrder: on ? [...order.filter((x) => x !== id), id] : order.filter((x) => x !== id) })
@@ -245,7 +248,7 @@ function FailoverSettings(): React.JSX.Element {
                 <span>
                   {i >= 0 ? <b className="failover-rank">{i + 1}</b> : null}
                   {a.name}
-                  {a.installed === false ? ' (not installed)' : ''}
+                  {a.missing}
                 </span>
               </label>
             )
@@ -346,7 +349,11 @@ function FactorySettings(): React.JSX.Element {
 }
 
 function AgentSettings(): React.JSX.Element {
-  const agents = useAgents()
+  // installed where the open project runs: a WSL project's agents are the distro's, whatever this computer has
+  const root = useStore(workspace, (w) => w.rootFolder)
+  const agents = useAgents(root)
+  const where = useProjectTarget(root)
+  const distro = !where.loading && where.target?.kind === 'wsl' && where.target.version === 2 ? where.target.distro : ''
   const defaultAgent = useStore(workspace, (w) => w.defaultAgent)
   const saved = useStore(workspace, (w) => w.customAgents)
   const [custom, setCustom] = useState<CustomAgent[]>(saved)
@@ -365,7 +372,7 @@ function AgentSettings(): React.JSX.Element {
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
-              {a.installed === false ? ' (not installed)' : ''}
+              {a.missing}
             </option>
           ))}
         </select>
@@ -381,6 +388,11 @@ function AgentSettings(): React.JSX.Element {
             </div>
           ))}
       </div>
+      <span className="field-hint">
+        {distro
+          ? `Checked in the WSL distro ${distro}, where the open project runs: its missions use the agents installed there, not this computer's.`
+          : 'Checked on this computer. A project in WSL uses the agents installed in its distro instead.'}
+      </span>
       <div className="field">
         <span>Custom agents</span>
         <span className="field-hint">Any CLI. In commands, {'{prompt}'} {'{model}'} {'{name}'} are filled in; without {'{prompt}'} the prompt is appended.</span>
