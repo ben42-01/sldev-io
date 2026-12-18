@@ -111,3 +111,17 @@ describe('the spec kind', () => {
     expect(p).not.toMatch(/git fetch/)
   })
 })
+
+describe('Lessons and suggestions on a kind', () => {
+  it('comes from a custom kind file or the setting, never for Freeform', async () => {
+    const { kindHasClosing, serializeKind } = await import('@shared/missionKinds')
+    const k = parseKindFile('---\nname: Fix\nlessons: true\n---\nFix {title}', 'fix.md', 'project')!
+    expect(k.lessons).toBe(true)
+    expect(serializeKind(k)).toContain('lessons: true')
+    expect(parseKindFile('---\nname: Fix\n---\nFix {title}', 'fix.md', 'project')!.lessons).toBeUndefined()
+    expect(kindHasClosing(k, [])).toBe(true)
+    expect(kindHasClosing(findKind(BUILTIN_KINDS, 'build'), undefined)).toBe(false)
+    expect(kindHasClosing(findKind(BUILTIN_KINDS, 'build'), ['build'])).toBe(true)
+    expect(kindHasClosing(findKind(BUILTIN_KINDS, 'freeform'), ['freeform'])).toBe(false)
+  })
+})

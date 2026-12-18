@@ -147,6 +147,18 @@ describe('tool calls', () => {
     expect(await handleMcp({ mission: 'l', tool: 'sldev_integrate', args: { ids: ['x'] }, cwd: '/p' }, withLead)).toEqual({ text: 'ok' })
     expect(asked).toEqual(['sldev_integrate'])
   })
+  it('hands a suggested issue to the window, but not from evals, helpers, the CLI or without a title', async () => {
+    const asked: Array<{ tool: string; args: Record<string, unknown> }> = []
+    const suggest = async (r: { tool: string; args: Record<string, unknown> }) => (asked.push(r), { text: 'Suggested.' })
+    expect(await handleMcp({ mission: 'a', tool: 'sldev_suggest_issue', args: { title: 'Fix the flaky test' }, cwd: '/p' }, { ...deps([]), suggest })).toEqual({ text: 'Suggested.' })
+    expect(asked.map((r) => r.args.title)).toEqual(['Fix the flaky test'])
+    expect((await handleMcp({ mission: 'a', tool: 'sldev_suggest_issue', args: { title: ' ' }, cwd: '/p' }, { ...deps([]), suggest })).error).toBe('title is empty')
+    expect((await handleMcp({ mission: 'a', tool: 'sldev_suggest_issue', args: { title: 'x' }, cwd: '/p' }, deps([]))).error).toContain('go through the sldev-io app')
+    const helper = { missions: () => [m('e', '/p', { eval: { run: 'r', attempt: 'a' } }), m('h', '/p', { explains: { mission: 'spec:x.md' } })], send: () => undefined, suggest }
+    expect((await handleMcp({ mission: 'e', tool: 'sldev_suggest_issue', args: { title: 'x' }, cwd: '/p' }, helper)).error).toContain('does not suggest issues')
+    expect((await handleMcp({ mission: 'h', tool: 'sldev_suggest_issue', args: { title: 'x' }, cwd: '/p' }, helper)).error).toContain('does not suggest issues')
+    expect(asked).toHaveLength(1)
+  })
   it('has no board outside the app (the CLI)', async () => {
     expect((await handleMcp({ mission: 'a', tool: 'sldev_board_add', args: { title: 'x' }, cwd: '/p' }, deps([]))).error).toContain('lives in the sldev-io app')
   })

@@ -128,7 +128,9 @@ async function delegate(lead: Mission, args: Record<string, unknown>): Promise<A
     },
     worktree: true,
     base: lead.worktree.branch,
-    kind: { id: kind.id, name: kind.name, readOnly: kind.readOnly }
+    kind: { id: kind.id, name: kind.name, readOnly: kind.readOnly },
+    // the Lead looks back over the whole goal, not each worker
+    closing: false
   }).finally(() => front && activatePanel(front))
   update(m.id, { delegate: { lead: lead.id, why: route.why, role: profile?.name } })
   const model = m.options.model

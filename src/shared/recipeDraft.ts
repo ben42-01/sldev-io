@@ -18,6 +18,8 @@ export interface DraftStage {
   skill: string
   prompt: string
   interactive: boolean
+  /** agent: the "Lessons and suggestions" stage; its prompt is optional, added to the app's */
+  lessons: boolean
   model: string
   effort: string
   mode: string
@@ -55,6 +57,7 @@ export function emptyStage(kind: StageKind, id: string): DraftStage {
     skill: '',
     prompt: '',
     interactive: false,
+    lessons: false,
     model: '',
     effort: '',
     mode: '',
@@ -97,6 +100,7 @@ export function draftFromRecipe(r: Recipe): RecipeDraft {
         skill: n.skill ?? '',
         prompt: n.skill && n.prompt === '{intent}' ? '' : n.prompt,
         interactive: n.interactive,
+        lessons: !!n.lessons,
         model: n.model ?? '',
         effort: n.effort ?? '',
         mode: n.mode ?? '',
@@ -123,7 +127,8 @@ export function draftToYaml(d: RecipeDraft): string {
     if (s.kind === 'agent') {
       const agents = s.agents.map((a) => a.trim()).filter(Boolean)
       if (agents.length) o.agent = one(agents)
-      if (s.skill.trim()) o.skill = s.skill.trim()
+      if (s.lessons) o.lessons = true
+      else if (s.skill.trim()) o.skill = s.skill.trim()
       if (s.prompt.trim()) o.prompt = s.prompt.trim() + (s.prompt.includes('\n') ? '\n' : '')
       if (s.interactive) o.interactive = true
       if (s.model.trim()) o.model = s.model.trim()
@@ -180,7 +185,7 @@ export function checkDraft(d: RecipeDraft): DraftCheck {
   for (const s of d.stages) {
     const id = s.id.trim()
     if (!id) return { error: 'Every stage needs a name', stage: s.id, warnings }
-    if (s.kind === 'agent' && !s.prompt.trim() && !s.skill.trim()) return { error: `Stage "${id}" needs a prompt: tell the agent what to do`, stage: id, warnings }
+    if (s.kind === 'agent' && !s.lessons && !s.prompt.trim() && !s.skill.trim()) return { error: `Stage "${id}" needs a prompt: tell the agent what to do`, stage: id, warnings }
     if (s.kind === 'run' && !s.run.some((c) => c.trim())) return { error: `Stage "${id}" needs a command to run`, stage: id, warnings }
   }
   const r = parseRecipe(draftToYaml(d))

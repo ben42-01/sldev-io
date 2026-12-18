@@ -7,6 +7,7 @@ import { remember } from './memory'
 import { recall } from './context'
 import { normalizePath, recallText } from '@shared/context'
 import { checkSkillFile, checkText, DRAFTS_DIR } from '@shared/sldevSkills'
+import { suggestionDraft } from '@shared/suggest'
 
 /** Tool calls from the sldev MCP server, answered here; status, output and done also go to the window. */
 
@@ -24,6 +25,8 @@ export interface McpDeps {
   board?: () => BoardItem[]
   /** Lead tools (sldev_delegate, wait, followup, integrate), answered by the window; the CLI has none */
   lead?: (r: McpRequest) => Promise<{ text?: string; error?: string }>
+  /** sldev_suggest_issue, answered by the window (it knows whether the board is linked to GitHub); the CLI has none */
+  suggest?: (r: McpRequest) => Promise<{ text?: string; error?: string }>
   /**
    * Paths between this machine and where the mission's agent runs (a WSL distro): a host path as the agent sees it,
    * and an absolute path the agent gave → the host's. Absent (the CLI), or for a local mission, identity.
@@ -122,6 +125,13 @@ export async function handleMcp(r: McpRequest, deps: McpDeps): Promise<{ text?: 
       if (!card) return { error: 'title is empty' }
       deps.send({ mission: self.id, type: 'board-update', key, card: { title: card.title, body: card.details, labels: card.labels, priority: card.priority, after: card.after } })
       return { text: `Rewrote #${key}; it waits in Proposed for approval.` }
+    }
+    case 'sldev_suggest_issue': {
+      if (!deps.suggest) return { error: 'Suggested issues go through the sldev-io app; this session has none.' }
+      // an eval attempt runs the same task again and again, and a helper only explains: neither files work for people
+      if (self.eval || self.explains) return { error: 'This session is an eval attempt or a helper: it does not suggest issues. Mention it in your report instead.' }
+      if (!suggestionDraft(r.args)) return { error: 'title is empty' }
+      return deps.suggest(r)
     }
     case 'sldev_delegate':
     case 'sldev_wait':

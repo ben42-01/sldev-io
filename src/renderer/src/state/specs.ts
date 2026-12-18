@@ -1,5 +1,6 @@
 import { stageMode } from '@shared/agents'
-import { parseSpec, parseSplit, specSlug, splitAfter, splitIssueBody, specLine, withMeta, draftSpecPrompt, refineSpecPrompt, splitSpecPrompt, SPECS_DIR, type SpecMeta, type SplitItem } from '@shared/specs'
+import { specFinished } from '@shared/suggest'
+import { parseSpec, parseSplit, specSlug, splitAfter, splitIssueBody, specLine, withMeta, draftSpecPrompt, refineSpecPrompt, splitSpecPrompt, SPECS_DIR, type SpecInfo, type SpecMeta, type SplitItem } from '@shared/specs'
 import { TRACKER_LABEL_LOOK, trackerLabels } from '@shared/tracker'
 import { createStore, useStore } from './store'
 import { getAgent } from './agents'
@@ -17,7 +18,8 @@ import { addItem, board, refreshTracker, updateItem } from './board'
  * edited and created on a click. Created issues get only the proposed label; making them ready stays the person's.
  */
 
-export type SpecHelper = 'draft' | 'refine' | 'split'
+/** `edit`: not a helper the person started, but the spec as a mission's closing step says it should now read */
+export type SpecHelper = 'draft' | 'refine' | 'split' | 'edit'
 
 export interface SpecJob {
   id: string
@@ -34,6 +36,8 @@ export interface SpecJob {
   /** the agent's version (draft, refine) or items (split), once it's in */
   text?: string
   items?: SplitItem[]
+  /** an edit: the title of the mission (or run stage) that proposed it */
+  from?: string
   at: number
 }
 
@@ -136,6 +140,61 @@ export async function runSpecHelper(root: string, path: string, kind: SpecHelper
     const ok = /^#\s+\S/m.test(parseSpec(out).body)
     patchJob(id, ok ? { status: 'ready', text: out } : { status: 'failed', note: end === 'timeout' ? 'It took longer than 20 minutes' : `${agent.name} didn't write a spec` })
   }
+}
+
+/**
+ * A mission's closing step left the spec as it says it should now read: shown in the spec's editor as parts to take in
+ * one by one, like a refinement. Nothing is written to the spec until the person takes a part. A helper already working
+ * on the spec keeps its place; an edit that changes nothing is dropped.
+ */
+export async function addSpecEdit(root: string, path: string, text: string, o: { agent: string; from: string }): Promise<void> {
+  if (specJobs.get().jobs.some((j) => j.path === path && j.status === 'writing')) return
+  const now = await currentText(root, path).catch(() => null)
+  if (now === null || !/^#\s+\S/m.test(parseSpec(text).body) || now.trim() === text.trim()) return
+  const job: SpecJob = { id: Date.now().toString(36), root, path, kind: 'edit', mission: '', agent: o.agent, file: '', status: 'ready', text, from: o.from, at: Date.now() }
+  specJobs.set((s) => ({ ...s, jobs: [job, ...s.jobs.filter((j) => j.path !== path)].slice(0, 20) }))
+}
+
+// ── done when everything it was split into is ─────────────────────────
+
+/** building specs whose issues are all closed and cards all Done: they offer `status: done` (never set on their own) */
+export const finishedSpecs = createStore<{ paths: string[] }>({ paths: [] })
+const finishChecked = new Map<string, number>()
+const FINISH_MS = 60_000
+
+export const useSpecFinished = (path: string): boolean => useStore(finishedSpecs, (s) => s.paths.includes(path))
+
+/** Asks gh which of each building spec's issues are still open (at most once a minute per spec) and looks at its cards. */
+export async function checkFinished(root: string, list: Array<Pick<SpecInfo, 'path' | 'status' | 'issues' | 'cards'>>): Promise<void> {
+  for (const sp of list) {
+    const set = (on: boolean): void => {
+      const has = finishedSpecs.get().paths.includes(sp.path)
+      if (on !== has) finishedSpecs.set((s) => ({ paths: on ? [...s.paths, sp.path] : s.paths.filter((p) => p !== sp.path) }))
+    }
+    if (sp.status !== 'building') {
+      set(false)
+      // asked again as soon as it is building
+      finishChecked.delete(sp.path)
+      continue
+    }
+    if (Date.now() - (finishChecked.get(sp.path) ?? 0) < FINISH_MS) continue
+    finishChecked.set(sp.path, Date.now())
+    const openIssues: number[] = []
+    try {
+      for (let i = 0; i < sp.issues.length; i += 20) openIssues.push(...(await window.api.tracker.open(root, sp.issues.slice(i, i + 20))))
+    } catch {
+      // gh can't tell: not finished
+      openIssues.push(...sp.issues)
+    }
+    const openCards = board.get().items.filter((c) => c.root === root && c.column !== 'done').map((c) => c.key)
+    set(specFinished(sp, { openIssues, openCards }))
+  }
+}
+
+/** Marking it done (the person's click) also forgets the offer. */
+export async function markSpecDone(root: string, path: string): Promise<void> {
+  await setSpecMeta(root, path, { status: 'done' })
+  finishedSpecs.set((s) => ({ paths: s.paths.filter((p) => p !== path) }))
 }
 
 // ── split into issues ─────────────────────────────────────────────────

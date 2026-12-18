@@ -458,3 +458,25 @@ describe('bake-off choices per agent', () => {
     expect(out.nodes[0].perAgent).toEqual({ claude: { model: 'opus' }, codex: { model: 'gpt-5', effort: 'high' } })
   })
 })
+
+describe('lessons stage', () => {
+  it('needs no prompt or agent, runs on the default agent and puts its closing lines first', () => {
+    const r = parseRecipe('name: L\nstages:\n  - id: build\n    prompt: Build it\n  - id: lessons\n    lessons: true\n').recipe!
+    const n = r.nodes[1]
+    expect(n).toMatchObject({ kind: 'agent', lessons: true, prompt: '', agents: [] })
+    expect(applyOverrides(r, {}, 'codex').nodes[1].agents).toEqual(['codex'])
+    expect(nodePrompt(n, newNodeRun(), { intent: 'x', out: '/o.md', outs: {}, lessons: 'Lessons and suggestions.' })).toBe('Lessons and suggestions.\n\nWrite a short summary of what you did to /o.md.')
+    const extra = parseRecipe('name: L\nstages:\n  - id: lessons\n    lessons: true\n    prompt: The review is in {review.out}.\n').recipe!.nodes[0]
+    expect(nodePrompt(extra, newNodeRun(), { intent: 'x', out: '/o.md', outs: { review: '/r.md' }, lessons: 'L.' })).toBe('L.\n\nThe review is in /r.md.\n\nWrite a short summary of what you did to /o.md.')
+  })
+  it('is one agent stage: no skill, run, pr or bake-off', () => {
+    expect(parseRecipe('name: L\nstages:\n  - id: l\n    lessons: true\n    skill: review\n').error).toContain("can't run a skill")
+    expect(parseRecipe('name: L\nstages:\n  - id: l\n    lessons: true\n    run: [test]\n').error).toContain('lessons: true is an agent stage')
+    expect(parseRecipe('name: L\nstages:\n  - id: l\n    lessons: true\n    agent: [claude, codex]\n').error).toContain('not a bake-off')
+  })
+  it('is in the built-in Feature recipe, between the review and the pull request', () => {
+    const r = parseRecipe(BUILTIN_RECIPES.find((x) => x.slug === 'feature')!.text).recipe!
+    expect(r.nodes.map((n) => n.id)).toEqual(['spec', 'build', 'verify', 'review', 'lessons', 'pr'])
+    expect(r.nodes[4]).toMatchObject({ lessons: true, needs: ['review'] })
+  })
+})

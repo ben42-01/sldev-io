@@ -1,6 +1,6 @@
 // The fake gh's issues (FAKE_GH_ISSUES=<file>, a JSON { labels: [names], issues: [{ number, title, body, url, labels:
 // [names], state, comments: [bodies] }] }): issue list/edit/comment/view/create and label list/create, the calls the board's
-// tracker makes. Exits 2 for a call it doesn't know, so the fake gh goes on to its other answers.
+// tracker and suggested issues make. Exits 2 for a call it doesn't know, so the fake gh goes on to its other answers.
 const fs = require('fs')
 const file = process.env.FAKE_GH_ISSUES
 const db = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -13,6 +13,9 @@ const cmd = `${a[0]} ${a[1]}`
 if (cmd === 'issue list' && opt('--label')) {
   const label = opt('--label')
   out(db.issues.filter((i) => i.state === 'OPEN' && i.labels.includes(label)).map((i) => ({ number: i.number, title: i.title, body: i.body, url: i.url, labels: i.labels.map((name) => ({ name })) })))
+} else if (cmd === 'issue list' && opt('--json') === 'number,title') {
+  // every open issue's title: the duplicate check of a suggested issue
+  out(db.issues.filter((i) => i.state === 'OPEN').map((i) => ({ number: i.number, title: i.title })))
 } else if (cmd === 'issue edit') {
   const i = find(a[2])
   if (!i) process.exit((process.stderr.write(`no issue #${a[2]}\n`), 1))
