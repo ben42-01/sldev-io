@@ -92,7 +92,7 @@ src/shared/     types.ts shared by all processes (settings, Task, Mission, Agent
                   missionPrompt.ts (mission/follow-up/second-opinion prompts and handoff), missionKinds.ts (Build,
                   Research, Plan… templates), failover.ts (usage-limit handoff), context.ts (context parsing, ranking, staleness, prompt lines), screenReport.ts (terminal screen as a report), diagram.ts (import/Prisma/SQL parsers, Files tree, layered and tree layouts, Mermaid export), diagramLangs.ts (per-language import parsers and resolvers over one index), attention.ts (approval prompts on screen), automations.ts (schedules, CI and
                   issue triggers), memory.ts,
-                  board.ts (the work board: columns, pick-up order and dependencies, how a card follows its run, story prompts and parsing, PR descriptions, release notes, retro prompts, the board file and its merge), recap.ts (Mission Control's Recap: standup/today/week Markdown from missions, local only),
+                  board.ts (the work board: columns, pick-up order and dependencies, how a card follows its run, story prompts and parsing, PR descriptions, release notes, retro prompts, the board file and its merge), suggest.ts (suggested issues: cap, duplicate check, the footer naming where one came from, the Lessons and suggestions closing lines and file, when a spec is finished), recap.ts (Mission Control's Recap: standup/today/week Markdown from missions, local only),
                   specs.ts (specs: front matter, sections and GitHub anchors, taking an agent's version in section by section, the Draft/Refine/Split prompts, a split's items with their Blocked by and Spec lines),
                   review.ts (the review cockpit: hunks, noise, risk flags, unused new code, the walkthrough an agent writes over the real diff, its prompts), diff.ts (git diff parsing), prs.ts (open PRs and PR detail from gh's JSON, the PR review worktree's create/reuse/move plan), gitGraph.ts (the commit graph: log parsing, lane layout, PR numbers),
                   gitStats.ts (the GitHub stats panel's activity charts: commits and PRs per local day/week),
@@ -107,7 +107,7 @@ src/renderer/src/
   state/          tiny stores (createStore/useStore in store.ts): workspace (settings), missions, savedMissions (briefs kept
                   to launch later), focus (review focus / focus mode),
                   tasks, runs, runtimes, agents, profiles, factory (the run executor), notes, remote,
-                  missionKinds, evals (eval runs: a worktree, a print-mode mission and the checks per attempt), lead (answers a Lead's sldev_delegate/wait/followup/integrate: workers, merges), review (the review cockpit's walkthrough and Ask why helpers, verdicts per part, Send back), specs (a spec's Draft/Refine/Split helpers, edits through its open editor, Split → proposed issues or cards), drafts (takes the drafts agents leave in .sldev/drafts into saved missions and Proposed), automations (the trigger loop and repeat passes, while the app is open), board (work board cards
+                  missionKinds, evals (eval runs: a worktree, a print-mode mission and the checks per attempt), lead (answers a Lead's sldev_delegate/wait/followup/integrate: workers, merges), review (the review cockpit's walkthrough and Ask why helpers, verdicts per part, Send back), specs (a spec's Draft/Refine/Split helpers, edits through its open editor, Split → proposed issues or cards), drafts (takes the drafts agents leave in .sldev/drafts into saved missions and Proposed), suggest (answers sldev_suggest_issue, reads the closing step's files), automations (the trigger loop and repeat passes, while the app is open), board (work board cards
                   and the pick-up loop that starts Agent ready cards as runs or missions)
   dock/           dockview panels: Terminal, Diff, Note, MissionControl (missions board, factory runs, usage; opened from
                   the top of the left ActivityBar), Pipeline, Recipes (recipe library, step-by-step builder, import/export),
@@ -230,6 +230,17 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   result of a person's move (`personMoved`: drag or Approve), never by a poll, tool, agent or automation. A label change seen on GitHub
   moves a card only between Proposed, Agent ready and Backlog and never while its work runs; `tracked.label` (what GitHub last said)
   tells a person's change from the app's own pending write. `Blocked by: #n` lines are the order; open issues off the board are `waitsOn`.
+- **Suggested issues** (`src/shared/suggest.ts`, `state/suggest.ts`, G3): `sldev_suggest_issue` goes main → window (`suggest:request`,
+  like the Lead's tools) and makes an issue with only the proposed label on a linked board, else a card in Proposed; never ready, never
+  past Proposed. At most `SUGGEST_MAX` (3) per mission (`Mission.suggested`), and a title an open issue or card already has is refused
+  (one at a time per project, so parallel calls can't slip past). Eval attempts and helpers can't suggest. The body's footer names the
+  mission or run stage, and the card shows it (`suggestionSource`). "Lessons and suggestions" is a closing step, never hard-coded: a kind
+  turned on in Settings → Agents (`lessonsKinds`) or a custom kind's `lessons: true` gets `closingPrompt` appended in `startMission` (not
+  Freeform, follow-ups, factory stages, evals, helpers, repeats or a Lead's workers); a recipe has it as its own `lessons: true` stage (in
+  the built-in Feature recipe). Agents without the sldev tools write a JSON file; a spec the work came from (its `Spec:` line) gets an
+  edit in a file of its own. `Mission.closing` names those files; when the mission stops they are read once: lessons to memory,
+  suggestions through the same cap and check, a spec edit to the spec's editor as parts to take in, never written by itself. A building
+  spec whose issues are all closed (and cards Done or gone) offers Done; only the person's click sets it.
 - **Evals** (`src/shared/evals.ts`, Mission Control → Evals): every attempt gets its own worktree from the eval's `base`
   (default: HEAD when the run started), setup is committed before the agent starts so the diff is the agent's alone, and the
   agent runs in print mode with the factory's unattended mode. Checks run after it exits; a judge is a second print-mode

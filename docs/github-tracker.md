@@ -1,6 +1,6 @@
 # GitHub issues as the work tracker: plan
 
-> **Status (2026-12-18):** G1 merged (#59); G2 merged (#60); G3 in progress on branch `tracker-g3`; G4 not started. Spec → issues → pick-up → PR: specs in `.sldev/specs/` (G2) are split into ordered issues that the board works off. Jira and other trackers are out of scope for now; the design keeps the
+> **Status (2026-12-18):** G1 merged (#59); G2 merged (#60); G3 built on branch `tracker-g3` (not merged); G4 not started. Spec → issues → pick-up → PR: specs in `.sldev/specs/` (G2) are split into ordered issues that the board works off. Jira and other trackers are out of scope for now; the design keeps the
 > tracker behind one small interface so one could be added later. First real use: the Docker phases (D1–D3 in
 > `docs/remote-workspaces.md`), specced as issues and worked off by pick-up.
 
@@ -125,13 +125,40 @@ current item shouldn't grow into).
 - **The invariant:** agents can only ever create `agent:proposed`. Only a person moves an issue to `agent:ready`, so the
   loop can't feed itself. Same rule as the board's Proposed column today.
 
+### G3 as built
+
+- **The tool:** `sldev_suggest_issue(title, body, blockedBy?)`. Main checks the caller (eval attempts and helpers are refused) and
+  hands the call to the window (`suggest:request`), which knows whether the board is linked. Linked: the open issues' titles are listed
+  (`gh issue list --json number,title`), then `gh issue create` with only the proposed label, the agent's body, a `Blocked by:` line
+  and a footer (`Suggested by <agent> during mission "<title>" (sldev)`, plus an HTML comment with the mission or run id). Otherwise:
+  a card in Proposed with the same footer and `blockedBy`. Calls are queued per project, so the cap (3 per mission, counted in
+  `Mission.suggested`) and the duplicate check (normalised title against open issues, this session's suggestions and the board's cards
+  outside Done) hold when an agent calls in parallel. The reply tells the agent how many it has left.
+- **The closing step** (`closingPrompt`): per mission kind, Settings → Agents → "Lessons and suggestions after missions of these
+  kinds" (`lessonsKinds`, off for all by default), or `lessons: true` in a custom kind's file; appended in `startMission`, so every way a
+  mission starts (form, saved mission, automation, board pick-up) gets it, except Freeform, follow-ups, factory stages, evals,
+  helpers, repeats and a Lead's workers. In a recipe it is a stage: `lessons: true` (an agent stage on the default agent, prompt
+  optional, no skill or bake-off; in the recipe builder too), and the built-in Feature recipe has one between review and PR. It changes
+  no code; the runner's out file is its summary.
+- **Without the sldev tools** the step writes `{ "lessons": [...], "suggestions": [...] }` to a file under `.sldev/runs`; with them it
+  calls `sldev_remember` and `sldev_suggest_issue`. **A spec edit**: when the brief (or a run's intent) has a `Spec:` line, the agent
+  may write the whole spec as it should now read to a file of its own. `Mission.closing` names both files; when the mission stops
+  (`waiting` or ended) they are read once: lessons to memory, suggestions through the same path (cap and check), and the spec edit
+  becomes a job in the spec's editor (`addSpecEdit`, kind `edit`), taken in section by section like a refinement. The Specs list says
+  "edit proposed". The job lives in memory only, like G2's helpers: a restart drops the offer, the file stays in `.sldev/runs`.
+- **Where it came from:** a card whose body has the footer shows "Suggested by <agent> · "<mission>"" (or `run "<recipe>", <stage>`),
+  which opens the mission or the run. That works for issues too, since the card's body is the issue's.
+- **Spec done:** a `building` spec whose issues are all closed (asked through gh, at most once a minute per spec) and whose cards are
+  Done or gone shows "all finished" in the list and **Mark done** in its toolbar. Nothing sets `done` on its own.
+- **Not in G3:** Refine's ask still has no field; a suggestion from the CLI (it has no board) is refused.
+
 ## Phases
 
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
 | G1 | **Issues as the board's source.** The tracker interface (`list`, `setStatus`, `comment`, `create`) with a `gh` implementation; label ↔ column mapping and its settings; `Blocked by` parsing in `src/shared/board.ts`; the poll/merge into the board; status labels and comments written on start, PR, can't-start; drags between person columns change labels. Pick-up itself unchanged. | M | An issue labelled `agent:ready` on a test repo is picked up, its label goes working → review with the PR link, its PR's merge moves it to Done; an issue `Blocked by` an open one waits | merged (#59): `src/shared/tracker.ts`, e2e `tracker`; `create` left for G2/G3, its first user |
 | G2 | **Specs.** `.sldev/specs/` files and front matter (parsing in `src/shared/specs.ts`), the Specs view on the note editor, the `spec` mission kind, Draft/Refine as one-file helpers with accept-by-part, Split into issues → `agent:proposed`, spec sections linked from issue briefs, the context index reading `.sldev/specs`, "Make it a spec" on notes. | M | A spec drafted by a fake agent, refined, agreed and split into 3 ordered issues on the fake `gh`, each brief pointing at its section | merged (#60): `src/shared/specs.ts`, e2e `specs`; see "G2 as built" |
-| G3 | **Suggested issues.** `sldev_suggest_issue` (MCP, plus the JSON-file fallback), cap and duplicate check, the "Lessons and suggestions" stage/closing lines (memory, issues, spec edits), the board showing an agent's suggestion with where it came from. | S | A fake-agent mission suggests an issue; it lands as `agent:proposed`, never ready; a second identical suggestion is refused | in progress (`tracker-g3`) |
+| G3 | **Suggested issues.** `sldev_suggest_issue` (MCP, plus the JSON-file fallback), cap and duplicate check, the "Lessons and suggestions" stage/closing lines (memory, issues, spec edits), the board showing an agent's suggestion with where it came from. | S | A fake-agent mission suggests an issue; it lands as `agent:proposed`, never ready; a second identical suggestion is refused | built (`tracker-g3`): `src/shared/suggest.ts`, e2e `suggest`; see "G3 as built" |
 | G4 | **Docker through it.** Move the Docker part of `docs/remote-workspaces.md` into `.sldev/specs/docker-workspaces.md`, refine it with the agent, split D1–D3 into issues, and run them with pick-up. Record what needed a human and why. | — | D1 merged through pick-up; notes on autonomy written below | |
 
 G1–G3 are built the usual way (one PR each). The status writes are new outbound requests from the app (through the
