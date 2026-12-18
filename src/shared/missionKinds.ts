@@ -1,6 +1,7 @@
 import { parse, stringify } from 'yaml'
 import { MAP_INSTRUCTIONS } from './context'
 import { LEAD_METHOD } from './lead'
+import { SPEC_HEADINGS, SPECS_DIR } from './specs'
 
 /**
  * What kind of work a mission is: it decides how the brief is framed, how the agent should end, and
@@ -108,6 +109,23 @@ export const BUILTIN_KINDS: MissionKind[] = [
       '{criteria}',
       `Write a plan, not code. Read whatever you need. ${NO_EDITS}`,
       'Your final reply is the plan: goal, scope and non-goals, the approach, the files likely to change, the steps in order, risks, how to verify it, and open questions. Someone else will build from it, so be specific.'
+    ].join('\n\n')
+  },
+  {
+    id: 'spec',
+    name: 'Spec',
+    description: `Think a feature through before any issue exists: writes or updates one spec in ${SPECS_DIR}/, no code.`,
+    worktree: false,
+    readOnly: false,
+    placeholder: 'e.g. Run projects in Docker containers: what runs where, the settings, the phases',
+    scope: 'builtin',
+    template: [
+      'Spec: {title}',
+      '{brief}',
+      '{criteria}',
+      `Write a spec, not code. Read the code, docs and tests this touches first. Write it in Markdown to ${SPECS_DIR}/<a-short-slug>.md (or update the spec there that this is about), starting with front matter \`---\\nstatus: draft\\n---\`, then a \`# \` title and these sections:\n${SPEC_HEADINGS.map(([h, hint]) => `- ## ${h}: ${hint}`).join('\n')}`,
+      `Be concrete: name the files, functions and data it touches, number the decisions, and make each phase one agent session (one pull request) with a "done when" anyone can check. Put what only the user can decide under Open questions instead of guessing. Create or change only that one file in ${SPECS_DIR}/, and do not commit.`,
+      'End with: the spec\'s path, and the questions still open.'
     ].join('\n\n')
   },
   {

@@ -97,3 +97,17 @@ describe('the New project kind', () => {
     expect(parseKindFile('---\nname: Plain\n---\nDo it', '/y.md', 'user')!.cheap).toBeUndefined()
   })
 })
+
+describe('the spec kind', () => {
+  const k = findKind(BUILTIN_KINDS, 'spec')
+  it('writes one spec in .sldev/specs, no code, in place', () => {
+    expect(k.id).toBe('spec')
+    expect(k.worktree).toBe(false)
+    const p = renderKind(k, { title: 'Docker workspaces', brief: 'Run projects in containers', worktree: false })
+    expect(p.startsWith('Spec: Docker workspaces\n\nRun projects in containers')).toBe(true)
+    expect(p).toContain('.sldev/specs/')
+    expect(p).toContain('## Open questions')
+    expect(p).toMatch(/Create or change only that one file/)
+    expect(p).not.toMatch(/git fetch/)
+  })
+})

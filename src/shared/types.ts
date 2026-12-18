@@ -536,7 +536,7 @@ export interface Mission {
   review?: ReviewState
   /** what was done to it from the phone channel (Approve, a reply, a stop…), newest last; shown on its card */
   remote?: { at: number; action: string }[]
-  /** a helper of the review cockpit (a walkthrough or a question about another mission): hidden from the boards, no notifications */
+  /** a helper (the review cockpit's walkthrough or question about another mission, or a spec's Draft/Refine/Split as `spec:<file>`): hidden from the boards, no notifications */
   explains?: { mission: string }
 }
 

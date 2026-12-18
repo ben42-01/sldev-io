@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { TokenUsage } from '@shared/usage'
 import type { MissionKind } from '@shared/missionKinds'
+import type { SpecInfo } from '@shared/specs'
 import type { ContextHit, ContextStats } from '@shared/context'
 import type { DraftFile, SkillState } from '@shared/sldevSkills'
 import type { CodeGraph, SchemaGraph, StructureGraph } from '@shared/diagram'
@@ -259,7 +260,9 @@ const api = {
     setStatus: (cwd: string, n: number, add: string, remove: string[]): Promise<void> => ipcRenderer.invoke('tracker:setStatus', cwd, n, add, remove),
     comment: (cwd: string, n: number, body: string): Promise<void> => ipcRenderer.invoke('tracker:comment', cwd, n, body),
     /** which of these issue numbers are still open */
-    open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers)
+    open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers),
+    /** a new issue with one label (Split into issues: the proposed one); its number */
+    create: (cwd: string, title: string, body: string, label: string): Promise<number> => ipcRenderer.invoke('tracker:create', cwd, title, body, label)
   },
   gh: {
     repo: (cwd: string): Promise<GhRepoInfo> => ipcRenderer.invoke('gh:repo', cwd),
@@ -306,6 +309,14 @@ const api = {
     write: (path: string, text: string): Promise<void> => ipcRenderer.invoke('notes:write', path, text),
     remove: (path: string): Promise<void> => ipcRenderer.invoke('notes:delete', path),
     openFolder: (scope: string | null): Promise<string> => ipcRenderer.invoke('notes:openFolder', scope)
+  },
+  /** the project's specs: Markdown in .sldev/specs (src/shared/specs.ts) */
+  specs: {
+    list: (root: string): Promise<SpecInfo[]> => ipcRenderer.invoke('specs:list', root),
+    read: (root: string, path: string): Promise<string> => ipcRenderer.invoke('specs:read', root, path),
+    write: (root: string, path: string, text: string): Promise<void> => ipcRenderer.invoke('specs:write', root, path, text),
+    create: (root: string, title: string, text?: string): Promise<string> => ipcRenderer.invoke('specs:create', root, title, text),
+    remove: (root: string, path: string): Promise<void> => ipcRenderer.invoke('specs:remove', root, path)
   },
   usage: {
     tokens: (reqs: Array<{ id: string; agent: string; cwd: string; from: number; to: number; transcriptPath?: string }>): Promise<Record<string, TokenUsage | null>> =>

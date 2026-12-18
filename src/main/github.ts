@@ -197,6 +197,17 @@ export async function commentIssue(cwd: string, n: number, body: string): Promis
   if (r.code !== 0) throw new Error(r.stderr.trim() || `Couldn't comment on issue #${n}`)
 }
 
+/**
+ * A new issue with one label (G2's Split into issues creates them as proposed, never ready). Returns its number, read
+ * from the URL gh prints.
+ */
+export async function createIssue(cwd: string, title: string, body: string, label: string): Promise<number> {
+  const r = await gh(['issue', 'create', '--title', title, '--body', body, '--label', label], cwd)
+  const n = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim())
+  if (r.code !== 0 || !n) throw new Error(r.stderr.trim() || `Couldn't create the issue "${title}"`)
+  return Number(n[1])
+}
+
 /** Which of these issues are still open (the ones a tracked issue waits for that aren't on the board). One gh can't read counts as open. */
 export async function openIssues(cwd: string, numbers: number[]): Promise<number[]> {
   const states = await Promise.all(numbers.slice(0, 20).map((n) => ghJson<{ state?: string } | null>(['issue', 'view', String(n), '--json', 'state'], cwd, null).then((r) => r?.state?.toUpperCase() ?? 'OPEN', () => 'OPEN')))
