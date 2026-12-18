@@ -8,6 +8,7 @@ import { evals } from '../state/evals'
 import { useStore } from '../state/store'
 import { forgetRemoved, worktreeRemovals } from '../state/worktreeRemovals'
 import { preferredEditor } from '../state/workspace'
+import { useProjectTarget } from '../state/project'
 import { openTerminal } from '../dock/dockApi'
 import { openInEditor } from '../lib/actions'
 import { worktreeSummary, type WorktreeUser } from '../lib/git'
@@ -184,7 +185,10 @@ function UserChip({ u }: { u: WorktreeUser }): React.JSX.Element {
   )
 }
 
-/** New worktree: a new branch from a base, or an existing branch, in ../.sldev-worktrees/<repo>/ like mission worktrees. */
+/**
+ * New worktree: a new branch from a base, or an existing branch, in ../.sldev-worktrees/<repo>/ like mission worktrees
+ * (a docker project's in <repo>/.sldev/worktrees/, inside the folder its container mounts).
+ */
 function NewWorktreeDialog({ root, list, onClose }: { root: string; list: GitWorktree[]; onClose: () => void }): React.JSX.Element {
   const main = list.find((w) => w.isMain) ?? list[0]
   const [mode, setMode] = useState<'new' | 'existing'>('new')
@@ -210,7 +214,10 @@ function NewWorktreeDialog({ root, list, onClose }: { root: string; list: GitWor
 
   const branch = mode === 'new' ? name.trim() : existing
   const top = main?.path ?? root
-  const where = branch ? `${dirname(top)}/.sldev-worktrees/${basename(top)}/${branch.replace(/\//g, '-')}` : ''
+  const target = useProjectTarget(root)
+  const inRepo = !target.loading && target.target?.kind === 'docker'
+  const folder = branch.replace(/\//g, '-')
+  const where = !branch ? '' : inRepo ? `${top}/.sldev/worktrees/${folder}` : `${dirname(top)}/.sldev-worktrees/${basename(top)}/${folder}`
 
   const create = async (): Promise<void> => {
     if (!branch) return

@@ -10,6 +10,7 @@ import {
   parseSections,
   parseStatus,
   parseWorktrees,
+  relativeGitFile,
   SNAPSHOT_SCRIPT,
   snapshotFromSections,
   WORKTREE_STATUS_SCRIPT,
@@ -22,7 +23,7 @@ import { parseGrep, type Use } from '@shared/review'
 import type { BaseMoved } from '@shared/ship'
 import { ghCallProblem, ghProblemMessage } from '@shared/github'
 import { cloneError, folderNameProblem } from '@shared/newProject'
-import { samePath, windowsSlashes } from '@shared/workspaceTarget'
+import { inRepoWorktreeRoot, IN_REPO_WORKTREES, samePath, windowsSlashes } from '@shared/workspaceTarget'
 import { checkPrNumber, planPrWorktree, prFolder, prRef, progressPercent, type PrProgress, type PrWorktree } from '@shared/prs'
 import type { ActivityCommit, DiffStat, GitBranchList, GitSnapshot, GitStatus, GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
 import * as proc from './exec'
@@ -347,9 +348,43 @@ export interface AddWorktreeOptions {
   exact?: boolean
 }
 
+/** A project that runs in a container keeps its worktrees inside the folder the container mounts. */
+const worktreesInRepo = (folder: string): boolean => proc.targetFor(folder, 'run').kind === 'docker'
+
+/** `<main checkout>/.sldev/worktrees`, made and git-ignored (a `.gitignore` holding `*`, as prepareRunDir does for runs). */
+async function inRepoWorktreeDir(main: string): Promise<string> {
+  const dir = join(main, ...IN_REPO_WORKTREES.split('/'))
+  await fsp.mkdir(dir, { recursive: true })
+  await fsp.writeFile(join(dir, '.gitignore'), '*\n')
+  return dir
+}
+
+/**
+ * Keep the `.git` file of the app's in-repo worktree that `path` is in (a docker project's) relative, so the
+ * container's git finds the repository: the app writes it after creating the worktree, and a host `git worktree
+ * repair` or `move` writes it absolute again, so it's checked before anything starts there. True when it was rewritten;
+ * false for any other folder (a main checkout, a worktree in ../.sldev-worktrees), left as it is.
+ */
+export async function keepGitFileRelative(path: string | undefined): Promise<boolean> {
+  const root = path ? inRepoWorktreeRoot(path) : null
+  if (!root) return false
+  const file = join(root, '.git')
+  // a folder (not a worktree) can't be read as a file: left alone
+  const text = await fsp.readFile(file, 'utf8').catch(() => null)
+  if (text === null) return false
+  // git writes the record's real path, so measure from the worktree's real path too (a symlinked projects folder)
+  const next = relativeGitFile(await fsp.realpath(root).catch(() => root), text)
+  if (!next) return false
+  const tmp = `${file}.sldev-tmp`
+  await fsp.writeFile(tmp, next)
+  await fsp.rename(tmp, file)
+  return true
+}
+
 /**
  * Create an isolated worktree next to the repo: ../.sldev-worktrees/<repo>/<folder>, for missions and
- * by hand from the Git view. For missions, `name` is the branch: "feature/dark-mode" as it is, or a
+ * by hand from the Git view. A project that runs in a container gets it in <main checkout>/.sldev/worktrees/<folder>
+ * instead, inside the mount, with a relative `.git` file (keepGitFileRelative). For missions, `name` is the branch: "feature/dark-mode" as it is, or a
  * bare slug, which goes under sldev/ as before, and both branch and folder get -2, -3… when taken.
  * The folder is the name with its slashes turned into dashes. `base` '' is the current branch.
  */
@@ -363,7 +398,8 @@ export async function addWorktree(root: string, name: string, base: string, opts
   const taken = await branchExists(top, wanted)
   if (opts.existing && !taken) throw new Error(`There is no branch "${wanted}"`)
   if (opts.exact && !opts.existing && taken) throw new Error(`A branch "${wanted}" already exists. Pick it as an existing branch, or choose another name.`)
-  const dir = join(dirname(top), '.sldev-worktrees', basename(top))
+  const inRepo = worktreesInRepo(root)
+  const dir = inRepo ? await inRepoWorktreeDir(await mainCheckout(top)) : join(dirname(top), '.sldev-worktrees', basename(top))
   mkdirSync(dir, { recursive: true })
   const folder = (byHand ? wanted : name).replace(/\//g, '-')
   let path = join(dir, folder)
@@ -376,6 +412,7 @@ export async function addWorktree(root: string, name: string, base: string, opts
   const sub = (await git(['rev-parse', '--show-prefix'], root)).stdout.trim().replace(/\/+$/, '')
   if (opts.existing) await ok(['worktree', 'add', toGit(top, path), branch], top, CHECKOUT_MS)
   else await ok(['worktree', 'add', '-b', branch, toGit(top, path), start], top, CHECKOUT_MS)
+  if (inRepo) await keepGitFileRelative(path)
   return sub ? { path, branch, base: start, repo: top, sub } : { path, branch, base: start, repo: top }
 }
 
@@ -668,7 +705,9 @@ async function mainCheckout(cwd: string): Promise<string> {
   return main?.path ?? (await toplevel(cwd))
 }
 
-const prWorktreePath = (top: string, n: number): string => join(dirname(top), '.sldev-worktrees', basename(top), prFolder(n))
+/** PR `n`'s review worktree of the main checkout `top`: next to it, or inside it for a docker project (`root` decides). */
+const prWorktreePath = (root: string, top: string, n: number): string =>
+  worktreesInRepo(root) ? join(top, ...IN_REPO_WORKTREES.split('/'), prFolder(n)) : join(dirname(top), '.sldev-worktrees', basename(top), prFolder(n))
 
 /**
  * Check out the head of pull request `n` for review: fetch `pull/<n>/head` from `remote` (GitHub serves it for
@@ -681,7 +720,7 @@ export async function prWorktree(root: string, n: number, headSha?: string, remo
   checkPrNumber(n)
   if (!remote || remote.startsWith('-')) throw new Error(`Not a remote: "${remote}"`)
   const top = await mainCheckout(root)
-  return onePerPr(top, n, () => checkOutPrHead(top, n, headSha, remote, onProgress))
+  return onePerPr(top, n, () => checkOutPrHead(top, prWorktreePath(root, top, n), n, headSha, remote, onProgress))
 }
 
 const prBusy = new Map<string, Promise<unknown>>()
@@ -706,7 +745,7 @@ async function dropPrWorktree(top: string, path: string): Promise<void> {
   await git(['worktree', 'prune'], top)
 }
 
-async function checkOutPrHead(top: string, n: number, headSha: string | undefined, remote: string, onProgress: (p: PrProgress) => void): Promise<PrWorktree> {
+async function checkOutPrHead(top: string, path: string, n: number, headSha: string | undefined, remote: string, onProgress: (p: PrProgress) => void): Promise<PrWorktree> {
   const ref = prRef(n)
   const f = await gitProgress(['fetch', '--progress', '--no-tags', remote, `+refs/pull/${n}/head:${ref}`], top, 10 * 60 * 1000, onProgress, 'fetch')
   if (f.code !== 0) {
@@ -716,7 +755,6 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
   const sha = (await ok(['rev-parse', '--verify', `${ref}^{commit}`], top)).trim()
   // the list the user picked from can be older than a push or a force push: what GitHub serves now wins
   const listedOther = !!headSha && !sha.startsWith(headSha)
-  const path = prWorktreePath(top, n)
   let existing = (await listWorktrees(top)).find((w) => sameIn(top, w.path, path))
   if (existing?.prunable || (existing && !existsSync(path))) {
     await git(['worktree', 'prune'], top)
@@ -733,7 +771,8 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
   const plan = planPrWorktree(existing ? { head: existing.head, branch: existing.branch, dirty } : null, sha, n)
   if (plan.do === 'refuse') throw new Error(plan.reason)
   if (plan.do === 'create') {
-    mkdirSync(dirname(path), { recursive: true })
+    if (inRepoWorktreeRoot(path)) await inRepoWorktreeDir(top)
+    else mkdirSync(dirname(path), { recursive: true })
     // `worktree add` shows progress only to a terminal: make it empty, then fill it with `checkout --progress`. It stays
     // locked until it is full, so one cut short (the app quit) is recognised above and started again, never reused
     const add = await git(['worktree', 'add', '--no-checkout', '--lock', '--reason', 'initializing', '--detach', toGit(top, path), sha], top)
@@ -744,6 +783,7 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
       throw new Error(fill.stderr.trim() || 'git worktree add failed')
     }
     await ok(['worktree', 'unlock', toGit(top, path)], top)
+    await keepGitFileRelative(path)
     return { number: n, path, head: sha, repo: top, action: 'created', listedOther }
   }
   if (plan.do === 'move') {
@@ -761,7 +801,7 @@ async function checkOutPrHead(top: string, n: number, headSha: string | undefine
 export async function findPrWorktree(root: string, n: number): Promise<{ path: string; head: string | null } | null> {
   checkPrNumber(n)
   const top = await mainCheckout(root)
-  const path = prWorktreePath(top, n)
+  const path = prWorktreePath(root, top, n)
   const w = (await listWorktrees(top)).find((x) => sameIn(top, x.path, path))
   return w && !w.prunable && existsSync(path) ? { path, head: w.head } : null
 }
@@ -773,7 +813,7 @@ export async function findPrWorktree(root: string, n: number): Promise<{ path: s
 export async function removePrWorktree(root: string, n: number, opts: { discard: boolean } = { discard: false }): Promise<void> {
   checkPrNumber(n)
   const top = await mainCheckout(root)
-  const path = prWorktreePath(top, n)
+  const path = prWorktreePath(root, top, n)
   return onePerPr(top, n, async () => {
     const listed = (await listWorktrees(top)).some((w) => sameIn(top, w.path, path))
     if (listed && existsSync(path)) await ok(['worktree', 'remove', ...(opts.discard ? ['--force'] : []), toGit(top, path)], top)

@@ -1,5 +1,5 @@
 import { promises as fsp, watch, type FSWatcher } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import type { WebContents } from 'electron'
 import type { DirEntry } from '@shared/types'
 
@@ -9,7 +9,8 @@ export async function readDir(dir: string): Promise<DirEntry[]> {
   const dirents = await fsp.readdir(dir, { withFileTypes: true })
   const entries = await Promise.all(
     dirents
-      .filter((d) => !HIDDEN.has(d.name))
+      // a docker project's worktrees (.sldev/worktrees) are whole copies of the repository: not part of the tree
+      .filter((d) => !HIDDEN.has(d.name) && !(d.name === 'worktrees' && basename(dir) === '.sldev'))
       .map(async (d): Promise<DirEntry> => {
         const path = join(dir, d.name)
         let isDir = d.isDirectory()
