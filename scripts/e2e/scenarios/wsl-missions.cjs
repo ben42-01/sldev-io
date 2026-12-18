@@ -94,7 +94,7 @@ module.exports = async (h) => {
   await h.wait(500)
   await h.click('.btn', 'New mission')
   const option = (id) => h.js(`document.querySelector('.form select option[value=${id}]')?.textContent ?? ''`)
-  h.expect(await h.until(async () => (await option('distro-bot')) === 'Distro Bot' && (await option('opencode')).includes('(not installed)'), 6000), `the form lists the distro's agents (distro-bot: ${await option('distro-bot')}, opencode: ${await option('opencode')})`)
+  h.expect(await h.until(async () => (await option('distro-bot')) === 'Distro Bot' && (await option('opencode')).includes('(not in Ubuntu)'), 6000), `the form lists the distro's agents (distro-bot: ${await option('distro-bot')}, opencode: ${await option('opencode')})`)
   await h.setValue('.form select', 'opencode', `e.querySelector('option[value=opencode]')`)
   h.expect(await h.until(() => h.js(`[...document.querySelectorAll('.form .hint')].some(e => e.textContent.includes("isn't installed in the WSL distro Ubuntu"))`), 3000), '"not installed" names the distro')
   await h.wait(300)

@@ -45,7 +45,7 @@ export function AgentOptionsFields({ value, onChange, showPrint = true, part, fo
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
-              {a.installed === false ? ' (not installed)' : ''}
+              {a.missing}
             </option>
           ))}
         </select>

@@ -11,7 +11,7 @@ import { screenReport } from '@shared/screenReport'
 import { ASK_GENERIC, askLine } from '@shared/attention'
 import { playChime } from '../lib/sound'
 import { onTerminalEvent, restartTerminal, stopTerminal, terminalCursor, terminalStatus, terminalTail } from '../lib/terminals'
-import { ensureInstalledAgents, getAgent } from './agents'
+import { ensureInstalledAgents, getAgent, requireInstalled } from './agents'
 import { knownTargetKey, targetKeyFor, whileShown } from './project'
 import { getProfile, profilesFor, roleFor } from './profiles'
 import { allKinds, getKind } from './missionKinds'
@@ -246,6 +246,8 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   // the target's hook info before anything is made: a mission that can't start (a WSL distro that didn't answer)
   // leaves no worktree behind, and the memory lines below find it known
   await hookFor(input.cwd ?? input.root, true)
+  // and its agent is there: a WSL project runs the distro's agent, whatever this computer has
+  await requireInstalled(agent, input.cwd ?? input.root)
   // the prompt stored on the mission is exactly what the agent got
   input = { ...input, prompt: withMemory(input.prompt, await missionMemory(input.root, agent.id, input.kind?.id, input.brief ?? input.prompt)) }
   const title = input.title?.trim() || input.prompt.trim().split('\n')[0].slice(0, 60) || `${agent.name} session`

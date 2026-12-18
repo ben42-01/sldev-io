@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { allAgents, findAgent, installedBin, setInstalledBins, type AgentDef } from '../lib/agents'
 import { createStore, useStore } from './store'
 import { workspace } from './workspace'
-import { knownTargetKey, targetKeyFor } from './project'
+import { installPlace } from '@shared/workspaceTarget'
+import { knownTargetKey, projectTarget, targetKeyFor } from './project'
 
 /**
  * bins found per target key (`local`: this computer's PATH; `wsl:<distro>`: a WSL project's distro); a key is
@@ -61,9 +62,26 @@ export async function ensureInstalledAgents(folder: string): Promise<string> {
   return key
 }
 
+/**
+ * Refuses an agent that isn't installed in the WSL distro `folder` runs in, before anything is made: one-click starts
+ * (Map project, Explain, Board cards, factory stages) skip the form that says so, and the agent would only fail in its
+ * terminal. A list known from before is checked once more first (it may have been installed since). Local folders,
+ * and a distro whose check failed, aren't refused: a guess there could block an agent that works.
+ */
+export async function requireInstalled(agent: AgentDef, folder: string): Promise<void> {
+  const key = await ensureInstalledAgents(folder)
+  if (key === 'local' || !installed.get().bins[key] || installedBin(agent, key)) return
+  await refreshInstalledAgents(folder).catch(() => undefined)
+  if (!installed.get().bins[key] || installedBin(agent, key)) return
+  const where = installPlace(await projectTarget(folder).catch(() => null))
+  throw new Error(`${agent.name} isn't ${where}, where this project runs. Install it there (\`${agent.bin}\`), or pick another agent.`)
+}
+
 export interface AgentEntry extends AgentDef {
   /** undefined while detection is pending */
   installed?: boolean
+  /** for lists: ` (not installed)` on this computer, ` (not in Ubuntu)` for a WSL project's distro, else '' */
+  missing: string
 }
 
 /**
@@ -89,10 +107,24 @@ export function useAgents(folder?: string | null): AgentEntry[] {
     // a failure is in the store (useAgentCheckError); nothing else to do here
     if (at) refreshInstalledAgents(at.key === 'local' ? undefined : at.folder).catch(() => undefined)
   }, [custom, at])
+  // the distro's name as it is spelled (the key is lower case), for saying where an agent is missing
+  const [distro, setDistro] = useState('')
+  useEffect(() => {
+    let live = true
+    setDistro('')
+    if (at?.folder && at.key !== 'local') void projectTarget(at.folder).then((t) => live && t.kind === 'wsl' && setDistro(t.distro), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [at])
   // until the folder's target is known, nothing is said either way
   const key = folder ? knownTargetKey(folder) : 'local'
   const bins = key ? all[key] : undefined
-  return allAgents(custom).map((a) => ({ ...a, installed: bins ? !!installedBin(a, key) : undefined }))
+  const missing = key && key !== 'local' ? ` (not in ${distro || 'the WSL distro'})` : ' (not installed)'
+  return allAgents(custom).map((a) => {
+    const installed = bins ? !!installedBin(a, key) : undefined
+    return { ...a, installed, missing: installed === false ? missing : '' }
+  })
 }
 
 const LOCAL = { key: 'local' }

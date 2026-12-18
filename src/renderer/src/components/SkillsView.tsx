@@ -239,7 +239,7 @@ function RunAssetForm({ asset, onDone }: { asset: ClaudeAsset; onDone: () => voi
   useEffect(() => void window.api.fs.isDir(root).then(setFolderOk), [root])
   const [args, setArgs] = useState('')
   const [worktree, setWorktree] = useState(false)
-  const agents = useAgents()
+  const agents = useAgents(folderOk ? root : undefined)
   const defaultAgent = useStore(workspace, (w) => w.defaultAgent)
   const choices = asset.kind === 'skill' ? agents : agents.filter((a) => a.claudeSkills)
   const [agentId, setAgentId] = useState(choices.some((a) => a.id === defaultAgent) ? defaultAgent : (choices[0]?.id ?? 'claude'))
@@ -279,7 +279,7 @@ function RunAssetForm({ asset, onDone }: { asset: ClaudeAsset; onDone: () => voi
           {choices.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
-              {a.installed === false ? ' (not installed)' : ''}
+              {a.missing}
             </option>
           ))}
         </select>
