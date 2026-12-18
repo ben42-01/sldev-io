@@ -260,7 +260,9 @@ const api = {
     setStatus: (cwd: string, n: number, add: string, remove: string[]): Promise<void> => ipcRenderer.invoke('tracker:setStatus', cwd, n, add, remove),
     comment: (cwd: string, n: number, body: string): Promise<void> => ipcRenderer.invoke('tracker:comment', cwd, n, body),
     /** which of these issue numbers are still open */
-    open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers)
+    open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers),
+    /** a new issue with one label (Split into issues: the proposed one); its number */
+    create: (cwd: string, title: string, body: string, label: string): Promise<number> => ipcRenderer.invoke('tracker:create', cwd, title, body, label)
   },
   gh: {
     repo: (cwd: string): Promise<GhRepoInfo> => ipcRenderer.invoke('gh:repo', cwd),

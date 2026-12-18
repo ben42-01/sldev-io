@@ -1,5 +1,5 @@
 // The fake gh's issues (FAKE_GH_ISSUES=<file>, a JSON { labels: [names], issues: [{ number, title, body, url, labels:
-// [names], state, comments: [bodies] }] }): issue list/edit/comment/view and label list/create, the calls the board's
+// [names], state, comments: [bodies] }] }): issue list/edit/comment/view/create and label list/create, the calls the board's
 // tracker makes. Exits 2 for a call it doesn't know, so the fake gh goes on to its other answers.
 const fs = require('fs')
 const file = process.env.FAKE_GH_ISSUES
@@ -32,6 +32,15 @@ if (cmd === 'issue list' && opt('--label')) {
   const i = find(a[2])
   if (!i) process.exit((process.stderr.write(`no issue #${a[2]}\n`), 1))
   out({ state: i.state })
+} else if (cmd === 'issue create') {
+  const label = opt('--label')
+  if (label && !db.labels.includes(label)) process.exit((process.stderr.write(`could not add label: '${label}' not found\n`), 1))
+  const number = Math.max(0, ...db.issues.map((i) => i.number)) + 1
+  const url = `https://github.com/acme/shop/issues/${number}`
+  db.issues.push({ number, title: opt('--title'), body: opt('--body') ?? '', url, labels: label ? [label] : [], state: 'OPEN', comments: [] })
+  save()
+  // like gh: the new issue's URL as plain text
+  process.stdout.write(url + '\n')
 } else if (cmd === 'label list') {
   out(db.labels.map((name) => ({ name })))
 } else if (cmd === 'label create') {

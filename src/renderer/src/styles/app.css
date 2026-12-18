@@ -3536,6 +3536,154 @@ body.resizing-y * {
     display: none;
   }
 }
+/* a spec in the note editor: its status and helpers, then what an agent's helper wrote */
+.spec-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.spec-status select {
+  background: transparent;
+  color: var(--fg);
+  border: none;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.spec-status:focus-within {
+  border-color: var(--accent);
+}
+.spec-parts {
+  max-height: 45%;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.spec-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border);
+}
+.spec-parts .spec-bar {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.spec-parts .spec-bar.end {
+  position: static;
+  border-bottom: none;
+}
+.spec-bar.failed {
+  color: var(--status-error);
+}
+.spec-part {
+  margin: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+}
+.spec-part.dropped {
+  opacity: 0.5;
+}
+.spec-part-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.spec-part-kind {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--tint);
+}
+.spec-part.added .spec-part-kind {
+  color: var(--status-working);
+}
+.spec-part.removed .spec-part-kind {
+  color: var(--status-error);
+}
+.spec-part-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.spec-part-text {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  background: var(--code-bg);
+  border-radius: var(--radius-sm);
+  user-select: text;
+}
+.spec-part-before {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.spec-part-before summary {
+  cursor: pointer;
+}
+.spec-item-title {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-input);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+.spec-item-title:focus,
+.spec-item-details:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.spec-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 0 26px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.spec-item-details {
+  width: 100%;
+  margin-top: 6px;
+  background: var(--bg-input);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+}
+.spec-row .rt-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .save-dot {
   width: 7px;
   height: 7px;

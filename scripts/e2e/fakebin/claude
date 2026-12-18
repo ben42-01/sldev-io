@@ -72,6 +72,30 @@ if (args.includes('-p')) {
     fs.writeFileSync(file, 'Here it is:\n```json\n' + JSON.stringify({ summary: `Changes ${files.length} files. The first is what was asked; the rest was not.`, parts, criteria: [{ n: 1, met: true, note: 'done in part 1' }] }) + '\n```\n')
     sleep(500); fire('Stop', {}); process.exit(0)
   }
+  // a spec's helpers (src/shared/specs.ts): Draft and Refine write the whole spec to their file, Split writes its items
+  if (prompt.startsWith('Draft a spec:') || prompt.startsWith('Refine the spec:')) {
+    const file = inDistro(/ to (\S+)\. That is the one file/.exec(prompt)[1])
+    const spec = inDistro(/(?:is in|The spec is) (\S+?\.md)\./.exec(prompt)[1])
+    const now = fs.readFileSync(spec, 'utf8')
+    const title = /^# (.+)$/m.exec(now)[1]
+    const text = prompt.startsWith('Draft')
+      ? `---\nstatus: draft\n---\n\n# ${title}\n\nA GET /health endpoint for the load balancer.\n\n## Goal\n\nThe load balancer can tell a healthy instance from a broken one.\n\n## Model\n\nsrc/health.js answers GET /health with the git sha and uptime.\n\n## Phases\n\n1. The endpoint. Done when GET /health returns 200.\n2. The version in it. Done when it shows the git sha.\n3. The docs. Done when the README explains it.\n\n## Open questions\n\n1. Should it check the database?\n`
+      : now.replace(/## Open questions[\s\S]*$/, '## Open questions\n\n1. Should it check the database? **(needs you)** Checking makes it slower; not checking hides a dead database.\n').replace('## Goal', '## Decisions\n\n1. Plain JSON, no auth (found in src/server.js).\n\n## Goal')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text)
+    sleep(500); fire('Stop', {}); process.exit(0)
+  }
+  if (prompt.startsWith('Split the spec into')) {
+    const file = inDistro(/as a JSON array to (\S+) \(the one file/.exec(prompt)[1])
+    const items = [
+      { title: 'Add the /health endpoint', details: '**Why** The load balancer needs it.\n\n**Acceptance criteria**\n- [ ] GET /health returns 200', labels: ['feature'], priority: 'high', section: 'Phases' },
+      { title: 'Show the git sha on /health', details: '**Acceptance criteria**\n- [ ] the sha is in the reply', labels: ['feature'], after: ['Add the /health endpoint'], section: 'Model' },
+      { title: 'Document /health in the README', details: 'A short section.', labels: ['docs'], priority: 'low', after: [1, 2], section: 'Phases' }
+    ]
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(items))
+    sleep(500); fire('Stop', {}); process.exit(0)
+  }
   if (prompt.startsWith('Question about the change')) {
     const file = inDistro(/as Markdown to (\S+) \(the one file/.exec(prompt)[1])
     fs.mkdirSync(path.dirname(file), { recursive: true })

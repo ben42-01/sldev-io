@@ -1,6 +1,6 @@
 # GitHub issues as the work tracker: plan
 
-> **Status (2026-12-18):** G1 merged (#59); G2 in progress on branch `tracker-g2`; G3–G4 not started. Spec → issues → pick-up → PR: specs in `.sldev/specs/` (G2) are split into ordered issues that the board works off. Jira and other trackers are out of scope for now; the design keeps the
+> **Status (2026-12-18):** G1 merged (#59); G2 built on branch `tracker-g2` (not merged); G3–G4 not started. Spec → issues → pick-up → PR: specs in `.sldev/specs/` (G2) are split into ordered issues that the board works off. Jira and other trackers are out of scope for now; the design keeps the
 > tracker behind one small interface so one could be added later. First real use: the Docker phases (D1–D3 in
 > `docs/remote-workspaces.md`), specced as issues and worked off by pick-up.
 
@@ -92,6 +92,23 @@ their state and their issues:
 Notes stay as they are (personal scratch, global or per project); a note gets "Make it a spec" (moves it into
 `.sldev/specs/`).
 
+### G2 as built
+
+- **Where:** a **Specs** section at the top of the Notes view (only with a project open), not a view of its own; a spec
+  opens in the note editor with its own toolbar (status, Draft, Refine, Split, the agent). Files and front matter as
+  above, plus `cards: [...]` when a split went to a board that isn't linked.
+- **Draft / Refine** run as print-mode helpers (`explains: spec:<file>`), write the whole spec to
+  `.sldev/runs/spec-<slug>-<id>/spec.md`; the editor lists the sections that differ (changed, new, removed) to take in or
+  skip one by one, applied to what the editor holds at that moment. Refine takes an optional ask in its code, no field yet.
+- **Split** (agreed specs only) writes `items.json`; the person edits titles and details, unticks items, then clicks
+  Create. On a linked board: `gh issue create` with only the proposed label, `Blocked by:` and `Spec:` lines, then the
+  tracker poll brings them into Proposed. Otherwise: cards in Proposed with `blockedBy`. The spec gets the numbers and
+  `status: building`. `after` is resolved against the list as proposed, so renaming or dropping an item keeps the order.
+- **Briefs:** pick-up adds one line pointing at the `Spec:` section (absolute path and line, read when the card starts).
+- **Spec kind:** a built-in `spec` mission kind (writes one file in `.sldev/specs`), for doing it by hand from New mission.
+- **Not in G2** (moved to G3, with the closing step): offering `status: done` when all a spec's issues are closed, and
+  runs proposing spec edits.
+
 ## Suggested issues: the self-improvement loop
 
 Today an agent's lessons go to `.sldev/memory.md` (how to work here) and its card ideas to Proposed. This adds the third
@@ -113,7 +130,7 @@ current item shouldn't grow into).
 | # | Phase | Size | Done when | Status |
 |---|---|---|---|---|
 | G1 | **Issues as the board's source.** The tracker interface (`list`, `setStatus`, `comment`, `create`) with a `gh` implementation; label ↔ column mapping and its settings; `Blocked by` parsing in `src/shared/board.ts`; the poll/merge into the board; status labels and comments written on start, PR, can't-start; drags between person columns change labels. Pick-up itself unchanged. | M | An issue labelled `agent:ready` on a test repo is picked up, its label goes working → review with the PR link, its PR's merge moves it to Done; an issue `Blocked by` an open one waits | merged (#59): `src/shared/tracker.ts`, e2e `tracker`; `create` left for G2/G3, its first user |
-| G2 | **Specs.** `.sldev/specs/` files and front matter (parsing in `src/shared/specs.ts`), the Specs view on the note editor, the `spec` mission kind, Draft/Refine as one-file helpers with accept-by-part, Split into issues → `agent:proposed`, spec sections linked from issue briefs, the context index reading `.sldev/specs`, "Make it a spec" on notes. | M | A spec drafted by a fake agent, refined, agreed and split into 3 ordered issues on the fake `gh`, each brief pointing at its section | in progress (`tracker-g2`) |
+| G2 | **Specs.** `.sldev/specs/` files and front matter (parsing in `src/shared/specs.ts`), the Specs view on the note editor, the `spec` mission kind, Draft/Refine as one-file helpers with accept-by-part, Split into issues → `agent:proposed`, spec sections linked from issue briefs, the context index reading `.sldev/specs`, "Make it a spec" on notes. | M | A spec drafted by a fake agent, refined, agreed and split into 3 ordered issues on the fake `gh`, each brief pointing at its section | built (`tracker-g2`): `src/shared/specs.ts`, e2e `specs`; see "G2 as built" |
 | G3 | **Suggested issues.** `sldev_suggest_issue` (MCP, plus the JSON-file fallback), cap and duplicate check, the "Lessons and suggestions" stage/closing lines (memory, issues, spec edits), the board showing an agent's suggestion with where it came from. | S | A fake-agent mission suggests an issue; it lands as `agent:proposed`, never ready; a second identical suggestion is refused | |
 | G4 | **Docker through it.** Move the Docker part of `docs/remote-workspaces.md` into `.sldev/specs/docker-workspaces.md`, refine it with the agent, split D1–D3 into issues, and run them with pick-up. Record what needed a human and why. | — | D1 merged through pick-up; notes on autonomy written below | |
 

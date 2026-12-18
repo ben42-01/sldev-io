@@ -8,6 +8,7 @@ import { startAction } from './automations'
 import { factory } from './factory'
 import { missions, startMission } from './missions'
 import { agentPath } from './project'
+import { specBriefLine } from './specBrief'
 import { getAgent } from './agents'
 import { workspace } from './workspace'
 import { createStore, useStore } from './store'
@@ -461,7 +462,9 @@ export async function startItem(id: string): Promise<void> {
     // cards build on each other: always from the default branch as it is on the remote now (with every merged card),
     // never from whatever the main checkout is on; a fetch that fails stops here (Backlog, with the reason)
     const base = await window.api.git.pickupBase(i.root, s.base)
-    const started = await startAction(i.root, work, { intent: (text) => cardBrief(i, text), title: `#${i.key} ${i.title}`, issue: i.issue?.number, base: base.ref })
+    // a card from a spec points its agent at the spec's section (path and line, never pasted)
+    const spec = await specBriefLine(i.root, i.body).catch(() => '')
+    const started = await startAction(i.root, work, { intent: (text) => [cardBrief(i, text), spec].filter(Boolean).join('\n\n'), title: `#${i.key} ${i.title}`, issue: i.issue?.number, base: base.ref })
     if ('error' in started) updateItem(id, { column: 'backlog', started: undefined, state: undefined, note: started.error })
     else updateItem(id, { started: { type: started.type, id: started.id, at: now(), base: base.commit }, note: undefined })
   } catch (e) {

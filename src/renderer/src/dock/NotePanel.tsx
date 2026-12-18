@@ -10,7 +10,10 @@ import DOMPurify from 'dompurify'
 import { Columns2, Eye, Factory, Pencil, Rocket, SendHorizontal } from 'lucide-react'
 import { factoryFromNote, missionFromNote, sendNoteToTerminal } from '../components/NotesView'
 import { bumpNotes } from '../state/notes'
+import { bumpSpecs, registerSpecEditor } from '../state/specs'
+import { SpecHelperBar, SpecToolbar } from '../components/SpecTools'
 import { appearance } from '../lib/theme'
+import { parseSpec } from '@shared/specs'
 
 const base = {
   '&': { height: '100%', backgroundColor: 'var(--bg)', fontSize: '13.5px' },
@@ -27,7 +30,8 @@ const themeFor = (t: 'dark' | 'light'): typeof darkTheme | typeof lightTheme => 
 
 type Mode = 'edit' | 'split' | 'preview'
 
-export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.JSX.Element {
+/** A note, or a spec when `spec` is set (the project root): same editor, the spec's file in .sldev/specs and its own toolbar. */
+export function NotePanel(props: IDockviewPanelProps<{ path: string; spec?: string }>): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [text, setText] = useState<string | null>(null)
@@ -35,6 +39,10 @@ export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.J
   const [mode, setMode] = useState<Mode>('edit')
   const [error, setError] = useState('')
   const path = props.params.path
+  const spec = props.params.spec
+  const io = spec
+    ? { read: () => window.api.specs.read(spec, path), write: (t: string) => window.api.specs.write(spec, path, t), bump: bumpSpecs }
+    : { read: () => window.api.notes.read(path), write: (t: string) => window.api.notes.write(path, t), bump: bumpNotes }
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -43,16 +51,17 @@ export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.J
       if (pending === null) return
       const t = pending
       pending = null
-      void window.api.notes.write(path, t).then(() => {
+      void io.write(t).then(() => {
         setSaved(true)
         const title = /^#\s+(.+)$/m.exec(t)?.[1]?.trim()
         if (title) props.api.setTitle(title)
-        bumpNotes()
+        io.bump()
       }, (e) => setError(String(e)))
     }
     const themeSlot = new Compartment()
     const stopTheme = appearance.subscribe(() => view.current?.dispatch({ effects: themeSlot.reconfigure(themeFor(appearance.get().theme)) }))
-    void window.api.notes.read(path).then(
+    let unregister = (): void => undefined
+    void io.read().then(
       (doc) => {
         setText(doc)
         view.current = new EditorView({
@@ -74,13 +83,17 @@ export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.J
             })
           ]
         })
+        const v = view.current
+        // Draft/Refine parts and the status picker change the spec through the editor, so they save like typing
+        if (spec) unregister = registerSpecEditor(path, { get: () => v.state.doc.toString(), set: (t) => v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t } }) })
       },
-      () => setError('This note no longer exists.')
+      () => setError(spec ? 'This spec no longer exists.' : 'This note no longer exists.')
     )
     const active = props.api.onDidActiveChange((e) => e.isActive && view.current?.focus())
     return () => {
       clearTimeout(timer)
       flush()
+      unregister()
       active.dispose()
       stopTheme()
       view.current?.destroy()
@@ -88,23 +101,29 @@ export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.J
     }
   }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const html = mode !== 'edit' && text !== null ? DOMPurify.sanitize(marked.parse(text, { async: false }) as string) : ''
+  // a spec's front matter is the app's, not part of what it says (and `status: x` over `---` would render as a heading)
+  const shown = spec && text !== null ? parseSpec(text).body : text
+  const html = mode !== 'edit' && shown !== null ? DOMPurify.sanitize(marked.parse(shown, { async: false }) as string) : ''
 
   return (
     <div className="note-panel">
       <div className="note-toolbar">
-        <div className="note-send" role="group" aria-label="Send this note to">
-          <span className="note-send-label">Send to</span>
-          <button className="btn sm" title="Paste this note into the active terminal" aria-label="Send to the active terminal" onClick={() => void sendNoteToTerminal(path)}>
-            <SendHorizontal size={12} /> <span className="btn-text">Terminal</span>
-          </button>
-          <button className="btn sm" title="Open the New mission form with this note as the brief: choose agent, model, effort and mode there" aria-label="Send to a new mission" onClick={() => void missionFromNote(path, props.api.title ?? 'Note')}>
-            <Rocket size={12} /> <span className="btn-text">Mission…</span>
-          </button>
-          <button className="btn sm" title="Open the New factory run form with this note as what to build: choose the recipe and each stage's agent and model there" aria-label="Send to a new factory run" onClick={() => void factoryFromNote(path, props.api.title ?? 'Note')}>
-            <Factory size={12} /> <span className="btn-text">Factory…</span>
-          </button>
-        </div>
+        {spec ? (
+          <SpecToolbar root={spec} path={path} text={text ?? ''} />
+        ) : (
+          <div className="note-send" role="group" aria-label="Send this note to">
+            <span className="note-send-label">Send to</span>
+            <button className="btn sm" title="Paste this note into the active terminal" aria-label="Send to the active terminal" onClick={() => void sendNoteToTerminal(path)}>
+              <SendHorizontal size={12} /> <span className="btn-text">Terminal</span>
+            </button>
+            <button className="btn sm" title="Open the New mission form with this note as the brief: choose agent, model, effort and mode there" aria-label="Send to a new mission" onClick={() => void missionFromNote(path, props.api.title ?? 'Note')}>
+              <Rocket size={12} /> <span className="btn-text">Mission…</span>
+            </button>
+            <button className="btn sm" title="Open the New factory run form with this note as what to build: choose the recipe and each stage's agent and model there" aria-label="Send to a new factory run" onClick={() => void factoryFromNote(path, props.api.title ?? 'Note')}>
+              <Factory size={12} /> <span className="btn-text">Factory…</span>
+            </button>
+          </div>
+        )}
         <span className="spacer" />
         <span className={`save-dot${saved ? '' : ' dirty'}`} title={saved ? 'Saved' : 'Saving…'} />
         <span className="muted small note-saved">{saved ? 'Saved' : 'Editing'}</span>
@@ -115,6 +134,7 @@ export function NotePanel(props: IDockviewPanelProps<{ path: string }>): React.J
         </div>
       </div>
       {error && <div className="form-error pad">{error}</div>}
+      {spec && text !== null && <SpecHelperBar root={spec} path={path} text={text} />}
       <div className={`note-body ${mode}`}>
         <div className="note-editor" ref={host} />
         {mode !== 'edit' && <div className="note-preview markdown" dangerouslySetInnerHTML={{ __html: html }} />}

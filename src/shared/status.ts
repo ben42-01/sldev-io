@@ -3,6 +3,7 @@ import type { NodeStatus, RunStatus } from './factory'
 import type { ContextStale } from './context'
 import type { PassOutcome } from './repeat'
 import type { PrChecks } from './prs'
+import type { SpecStatus } from './specs'
 
 /**
  * Every state in the app maps through here to one of six tones, so a colour always means the same
@@ -112,3 +113,14 @@ export function prReviewSignal(decision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REV
   if (decision === 'REVIEW_REQUIRED') return sig('review', 'Needs review')
   return sig('neutral', 'No review')
 }
+
+const SPEC: Record<SpecStatus, Signal> = {
+  draft: sig('neutral', 'Draft'),
+  review: sig('attention', 'In review'),
+  agreed: sig('review', 'Agreed'),
+  building: sig('working', 'Building'),
+  done: sig('done', 'Done')
+}
+
+/** A spec's state (src/shared/specs.ts): in review waits on people, agreed is ready to split, building has issues out. */
+export const specSignal = (s: SpecStatus): Signal => SPEC[s]

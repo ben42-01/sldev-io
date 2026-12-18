@@ -362,6 +362,7 @@ function registerIpc(): void {
   ipcMain.handle('tracker:ensureLabels', (_e, cwd: string, labels: Array<{ name: string; color: string; description: string }>) => gh.ensureLabels(cwd, labels))
   ipcMain.handle('tracker:setStatus', (_e, cwd: string, n: number, add: string, remove: string[]) => gh.setIssueStatus(cwd, Number(n), String(add), remove.map(String)))
   ipcMain.handle('tracker:comment', (_e, cwd: string, n: number, body: string) => gh.commentIssue(cwd, Number(n), String(body)))
+  ipcMain.handle('tracker:create', (_e, cwd: string, title: string, body: string, label: string) => gh.createIssue(cwd, String(title), String(body), String(label)))
   ipcMain.handle('tracker:open', (_e, cwd: string, numbers: number[]) => gh.openIssues(cwd, numbers.map(Number)))
   ipcMain.handle('gh:prState', (_e, cwd: string, n: number) => gh.prState(cwd, Number(n)))
   ipcMain.handle('gh:ship', (_e, cwd: string, branch: string) => gh.shipStatus(cwd, String(branch)))
