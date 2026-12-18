@@ -118,6 +118,13 @@ rather than wrong numbers.
 6. **Processes in the container run as the container's user** (`docker exec -u`, the uid:gid the container's config
    names, else the owner of the mounted folder): run as root, the files agents write are owned by root on the host,
    and the host's git then stops with "detected dubious ownership" (seen in the same check).
+7. **Docker on Linux only** (2026-12-18, the owner). On Windows a project's answer is WSL, and that's it: no Docker
+   Desktop support, not now and not as a later phase. macOS isn't built at all today, so it's out of this spec. On any
+   platform but Linux the "Run in container" picker says Docker projects run on Linux only and offers nothing.
+8. **One mailbox per project, in the main checkout** (2026-12-18, the owner): `<repo>/.sldev/runs/hooks/`, one file
+   set per mission id, for every mission (in place, worktree, factory stage, eval attempt, Lead worker). One folder to
+   watch, always inside the mount, and a mission's report stays readable after its worktree is removed. A mission's
+   files are deleted when the mission is deleted, so the folder doesn't grow for ever.
 
 ## D1: Container projects
 
@@ -170,18 +177,9 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 
 ## Open questions
 
-- **(needs you) Docker Desktop on Windows and macOS.** Can't be answered from here: this box runs Docker Engine on
-  Linux, where `Mounts[].Source` is the host path as is. On Docker Desktop it may be a VM path, and there are no
-  macOS runners (and only the `win11-wsl` VM for Windows). Choices:
-  - **Linux only in the first version:** D1–D3 as written; on Docker Desktop the picker says containers there
-    aren't supported yet. Smallest, ships soonest, but Windows/macOS users (most Dev Containers users) wait.
-  - **Linux plus Windows (Docker Desktop with WSL 2):** check what `docker inspect` prints in the Windows VM before
-    D1 and add that mapping (it may pass through WSL paths, `src/main/wsl.ts`). Adds a VM check and maybe a mapping
-    layer to D1; macOS still waits.
-  - **All three:** also map macOS's paths, without a Mac to test on; risky to ship untested.
-- **(needs you) Where the hook mailbox lives for a worktree mission.** Under the main checkout's
-  `<repo>/.sldev/runs/hooks/` (one place to watch, always in the mount) or under each worktree's own `.sldev/runs`
-  (cleaned up with the worktree, but one more folder to watch per mission). The spec assumes the main checkout.
+- ~~Docker Desktop on Windows and macOS~~ Answered by the owner: Linux only, Windows has WSL → Decision 7.
+- ~~Where the hook mailbox lives for a worktree mission~~ Answered by the owner: the main checkout, cleaned up with the
+  mission → Decision 8.
 - ~~Verify `git worktree add --relative-paths`~~ Answered: checked 2026-12-18 with git 2.54 in a container; it breaks
   git < 2.48 on the whole repo, so it's not used. The relative `.git` file works on 2.43 → Decision 5 and the Model.
 - ~~Which git runs a worktree's commands~~ Answered from `src/main/git.ts` (every git call goes through
