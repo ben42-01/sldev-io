@@ -40,10 +40,11 @@ import { JsonStore } from './store'
 import { detectRuntimes, detectScripts } from './runtimes'
 import { loadShellEnv } from './shellEnv'
 import { containerResolver, pathResolver, setTargetResolver, targetFor } from './exec'
+import { containerSettingFor } from '@shared/workspaceTarget'
 import * as targets from './missionTargets'
 import * as wsl from './wsl'
 import { checkSetup } from './setup'
-import { containerAction, containerProjectTarget, listContainers, readyTarget, startContainer } from './docker'
+import { containerAction, containerProjectTarget, containersForFolder, containerSettingFrom, listContainers, readyTarget, startContainer } from './docker'
 import { checkForUpdates, installUpdate, startUpdateChecks, updateStatus } from './updater'
 
 const isMac = process.platform === 'darwin'
@@ -282,6 +283,20 @@ function registerIpc(): void {
     const f = String(folder ?? '')
     const t = targetFor(f, 'run')
     return t.kind === 'docker' ? containerProjectTarget(t.container) : wsl.projectTarget(f)
+  })
+  // "Run in container" (Linux): the running containers that mount the folder, its setting now, and saving or clearing it
+  ipcMain.handle('project:containers', (_e, folder: string) => containersForFolder(String(folder ?? '')))
+  ipcMain.handle('project:container', (_e, folder: string) => containerSettingFor(String(folder ?? ''), stores.projectTargets.get().targets))
+  ipcMain.handle('project:setContainer', async (_e, folder: string, container: string | null) => {
+    const f = String(folder ?? '').replace(/\/+$/, '') || '/'
+    if (!f.startsWith('/')) throw new Error('Docker projects need a folder on this computer.')
+    // looked up again here: only a running container that mounts the folder is saved, with its mapping and user
+    const setting = container ? await containerSettingFrom(f, String(container)) : null
+    const { targets } = stores.projectTargets.get()
+    // "This computer" clears whichever setting the folder falls under (its own, or a parent's), so it runs here again
+    const clear = setting ? f : containerSettingFor(f, targets)?.folder
+    const next = Object.fromEntries(Object.entries(targets).filter(([k]) => (k.replace(/\/+$/, '') || '/') !== clear))
+    stores.projectTargets.set({ targets: setting ? { ...next, [f]: setting } : next })
   })
   ipcMain.handle('project:ready', async (_e, folder: string) => void (await readyTarget(String(folder ?? ''))))
   ipcMain.handle('project:targetPaths', (_e, folder: string, paths: string[]) => targets.targetPaths(String(folder ?? ''), Array.isArray(paths) ? paths.map(String) : []))

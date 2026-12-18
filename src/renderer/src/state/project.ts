@@ -119,6 +119,21 @@ export function refreshContainerTargets(): void {
   if (any) distros.set((s) => ({ version: s.version + 1 }))
 }
 
+/**
+ * A folder's "Run in container" setting changed: every folder's target is asked again (a parent's setting covers its
+ * subfolders and worktrees), so the hint, agents and hook info follow at once. Open terminals keep where they started.
+ */
+export async function setProjectContainer(folder: string, container: string | null): Promise<void> {
+  try {
+    await window.api.project.setContainer(folder, container)
+  } finally {
+    known.clear()
+    // the folders asked about before learn their new key (missions' agents and hook info go by it)
+    for (const f of [...keys.keys()]) void projectTarget(f).catch(() => undefined)
+    distros.set((s) => ({ version: s.version + 1 }))
+  }
+}
+
 /** The Start button next to "isn't running": starts the container by name, then the hints ask again. */
 export async function startProjectContainer(container: string): Promise<void> {
   try {

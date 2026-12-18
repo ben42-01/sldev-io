@@ -10,6 +10,7 @@ import type { BaseMoved, MergeMethod, ReviewPayload, ShipPr, ShipRun, ShipStatus
 import type { Use } from '@shared/review'
 import type { OpenPrList, PrDetail, PrProgress, PrWorktree } from '@shared/prs'
 import type { LogFiles } from '@shared/errorLog'
+import type { ContainerChoices } from '@shared/containers'
 import type { CreateRepoRequest, GhRepoList, RepoOwners, RepoPushPlan } from '@shared/newProject'
 import type { PhoneAlert, PhoneChannel, PhoneReply, PhoneRequest } from '@shared/phone'
 import type {
@@ -58,6 +59,7 @@ import type {
   GitBranchList,
   GitSnapshot,
   ProjectTarget,
+  ContainerSetting,
   HookInfo,
   WslDistro
 } from '../shared/types'
@@ -214,7 +216,13 @@ const api = {
     /** host paths as the folder's processes see them (a WSL distro's /home/…, /mnt/c/…); the same paths for a local folder */
     targetPaths: (folder: string, paths: string[]): Promise<string[]> => ipcRenderer.invoke('project:targetPaths', folder, paths),
     /** resolves once the folder's project can run (a container project's container is running), else rejects with the reason */
-    ready: (folder: string): Promise<void> => ipcRenderer.invoke('project:ready', folder)
+    ready: (folder: string): Promise<void> => ipcRenderer.invoke('project:ready', folder),
+    /** "Run in container" (Linux only): running containers that bind-mount the folder or a parent, with mapping and user */
+    containers: (folder: string): Promise<ContainerChoices> => ipcRenderer.invoke('project:containers', folder),
+    /** the container setting the folder falls under now (its own or a parent folder's), or null */
+    container: (folder: string): Promise<{ folder: string; setting: ContainerSetting } | null> => ipcRenderer.invoke('project:container', folder),
+    /** saves the container by name (main looks it up again: running and mounting the folder), or null: runs on this computer */
+    setContainer: (folder: string, container: string | null): Promise<void> => ipcRenderer.invoke('project:setContainer', folder, container)
   },
   wsl: {
     /** the WSL 2 distros a project can be cloned into; empty where WSL can't run */

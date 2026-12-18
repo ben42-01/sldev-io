@@ -164,6 +164,12 @@ export function showAbout(): void {
   requestAnimationFrame(() => scrollToTop(document.getElementById('settings-about')))
 }
 
+/** Settings → Project, where "Run in container" is. */
+export function openProjectSettings(): void {
+  openSettings()
+  requestAnimationFrame(() => scrollToTop(document.getElementById('settings-project')))
+}
+
 export function staticCommands(): Command[] {
   return [
     { id: 'palette.show', title: 'Show all commands', keys: { mac: 'Cmd+Shift+P', other: 'Ctrl+Shift+P' }, run: showCommandPalette },
@@ -244,6 +250,7 @@ export function staticCommands(): Command[] {
     { id: 'git.pull', category: 'Git', title: 'Pull (fast-forward only)', run: () => (showView('git'), void gitPull()) },
     { id: 'preview.open', category: 'View', title: 'Open browser preview (localhost:3000)', run: () => openPanel('preview', `preview-${Date.now()}`, 'localhost:3000', { url: 'http://localhost:3000' }, 'right') },
     { id: 'settings.open', category: 'Preferences', title: 'Open settings', keys: { mac: 'Cmd+,', other: 'Ctrl+,' }, run: openSettings },
+    { id: 'settings.container', category: 'Preferences', title: 'Run this project in a container…', run: openProjectSettings },
     { id: 'app.about', category: 'Help', title: 'About sldev-io', run: showAbout },
     { id: 'app.whatsNew', category: 'Help', title: "What's new", run: () => openWhatsNew() },
     { id: 'app.logs', category: 'Help', title: 'View logs (errors and freezes)', run: () => openLogs() },

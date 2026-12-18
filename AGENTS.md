@@ -61,7 +61,10 @@ src/main/       Electron main process (Node): everything privileged
   notes.ts, fs.ts, editors.ts, shellEnv.ts (login-shell PATH), store.ts (atomic JSON files)
   diagram.ts      code map (imports between folders: TS/JS, Python, Java/Kotlin/Scala, Go, C#, Rust, C/C++, Ruby, PHP), Files (folders
                   and source files of any language) and schema ERD (Prisma, SQL DDL) for the Diagrams panel; parsing in src/shared/diagram*.ts
-  docker.ts       container list and start/stop/rm through the docker CLI (shell/logs run in terminals)
+  docker.ts       container list and start/stop/rm through the docker CLI (shell/logs run in terminals); `containersForFolder`:
+                  Settings → Project → "Run in container" (components/ContainerPicker.tsx), running containers that bind-mount the
+                  folder or a parent, mapping and user from `docker inspect` (parsed in src/shared/containers.ts); main saves a
+                  pick only after looking it up again (`project:setContainer`)
   setup.ts        first-run tool check (git, gh, node, docker, ssh) with per-package-manager install commands
   factory.ts      recipe files (.sldev/factory) and run output files (.sldev/runs, git-ignored)
   newProject.ts   New project → Start from scratch: the empty folder (same checks as a clone's target) and the

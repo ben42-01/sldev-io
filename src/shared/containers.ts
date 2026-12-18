@@ -49,3 +49,74 @@ const STOPPED = /The container "([A-Za-z0-9][\w.-]*)" isn't running, so nothing 
 export function containerToStart(message: string | null | undefined): string | null {
   return (message && STOPPED.exec(message)?.[1]) || null
 }
+
+/**
+ * A running container the "Run in container" picker offers for a folder: one that bind-mounts the folder or a parent
+ * of it. `mounts` is the mapping the setting saves: the folder itself first (a parent's mount mapped down to it), then
+ * any bind of a folder inside it. `user` is the container's configured user; absent when it names none, and main
+ * then uses the owner of the mounted folder (Decision 6 of the Docker workspaces spec).
+ */
+export interface ContainerCandidate {
+  container: string
+  image: string
+  mounts: { host: string; inside: string }[]
+  user?: string
+}
+
+/** `/a/b/` → `/a/b`; the root stays `/` */
+const trimmed = (p: string): string => p.replace(/\/+$/, '') || '/'
+
+const under = (p: string, base: string): boolean => p === base || base === '/' || p.startsWith(`${base}/`)
+
+const join = (base: string, rest: string): string => (rest ? `${base === '/' ? '' : base}${rest}` : base)
+
+/**
+ * `docker inspect <running ids…>`'s JSON → the containers that bind-mount `folder` (or a parent), in the order given.
+ * `aliases` are other spellings of the folder Docker may report (its real path behind a symlink); the mapping keeps
+ * `folder`, the path the project was opened at. Volumes, tmpfs and stopped containers are never offered.
+ */
+export function containerCandidates(inspectJson: string, folder: string, aliases: string[] = []): ContainerCandidate[] {
+  let list: unknown
+  try {
+    list = JSON.parse(inspectJson)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list) || !folder.startsWith('/')) return []
+  const target = trimmed(folder)
+  const spellings = [...new Set([target, ...aliases.filter((a) => a.startsWith('/')).map(trimmed)])]
+  const out: ContainerCandidate[] = []
+  for (const c of list as Array<Record<string, any>>) {
+    if (!c || c.State?.Running !== true) continue
+    const name = String(c.Name ?? '').replace(/^\//, '')
+    if (!/^[A-Za-z0-9][\w.-]*$/.test(name)) continue
+    const binds = (Array.isArray(c.Mounts) ? c.Mounts : []).filter(
+      (m: any) => m?.Type === 'bind' && typeof m.Source === 'string' && m.Source.startsWith('/') && typeof m.Destination === 'string' && m.Destination.startsWith('/')
+    ) as Array<{ Source: string; Destination: string }>
+    // the deepest bind holding the folder decides where the container sees it
+    let best: { spelling: string; source: string; inside: string } | null = null
+    for (const m of binds) {
+      const source = trimmed(m.Source)
+      for (const s of spellings) if (under(s, source) && (!best || source.length > best.source.length)) best = { spelling: s, source, inside: trimmed(m.Destination) }
+    }
+    if (!best) continue
+    const mounts = [{ host: target, inside: join(best.inside, best.spelling.slice(best.source === '/' ? 0 : best.source.length)) }]
+    // binds of folders inside this one (node_modules from elsewhere, a nested checkout) keep their own place
+    for (const m of binds) {
+      const source = trimmed(m.Source)
+      const s = spellings.find((sp) => source !== sp && under(source, sp))
+      if (!s) continue
+      const host = join(target, source.slice(s === '/' ? 0 : s.length))
+      if (!mounts.some((x) => x.host === host)) mounts.push({ host, inside: trimmed(m.Destination) })
+    }
+    const user = typeof c.Config?.User === 'string' ? c.Config.User.trim() : ''
+    out.push({ container: name, image: String(c.Config?.Image ?? ''), mounts, ...(user ? { user } : {}) })
+  }
+  return out
+}
+
+/** What the picker gets for a folder: the containers it can choose, or why there are none to choose from. */
+export type ContainerChoices =
+  | { kind: 'unsupported'; platform: string }
+  | { kind: 'no-docker'; error: string }
+  | { kind: 'ok'; candidates: ContainerCandidate[] }
