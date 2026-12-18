@@ -204,12 +204,13 @@ describe.skipIf(process.platform === 'win32')('WSL through the fake wsl.exe', ()
 
   it("reaches run() through the target resolver, and the default resolver keeps every folder local", async () => {
     on()
-    expect(targetFor(repoHost)).toEqual(local)
+    expect(targetFor(repoHost, 'app')).toEqual(local)
     setTargetResolver((cwd) => {
       const w = cwd ? isWslPath(cwd) : null
       return w ? { kind: 'wsl', distro: w.distro } : local
     })
-    expect(targetFor(repoHost)).toEqual(ubuntu)
+    expect(targetFor(repoHost, 'app')).toEqual(ubuntu)
+    expect(targetFor(repoHost, 'run')).toEqual(ubuntu)
     expect(await run('git', ['status', '--porcelain'], repoHost)).toEqual({ code: 0, stdout: '?? "a b.txt"\n', stderr: '' })
     expect((await run('git', ['no-such-command'], repoHost)).code).not.toBe(0)
   })

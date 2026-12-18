@@ -8,6 +8,7 @@ import { pickRootFolder, preferredEditor, setRootFolder, updateSettings, workspa
 import { useStore } from '../state/store'
 import { targetHint, useProjectTarget } from '../state/project'
 import { FileTree, type FileTreeHandle } from './FileTree'
+import { ContainerStartButton } from './ContainerStart'
 import { RuntimesView } from './RuntimesView'
 import { TasksView } from './TasksView'
 import { NotesView } from './NotesView'
@@ -134,13 +135,18 @@ function ProjectHint({ root }: { root: string }): React.JSX.Element | null {
   const hint = state.target ? targetHint(state.target) : null
   if (!hint) return null
   return (
-    <div className="project-hint" role="status" title={hint.title} data-target={state.target?.kind === 'wsl' ? `wsl${state.target.version}` : undefined}>
+    <div className="project-hint" role="status" title={hint.title} data-target={state.target?.kind === 'wsl' ? `wsl${state.target.version}` : state.target?.kind === 'docker' ? 'docker' : undefined}>
       {hint.text}
       {hint.command && (
         <>
           {' '}
           <code>{hint.command}</code>
         </>
+      )}
+      {hint.start && (
+        <div className="project-hint-action">
+          <ContainerStartButton container={hint.start} />
+        </div>
       )}
     </div>
   )

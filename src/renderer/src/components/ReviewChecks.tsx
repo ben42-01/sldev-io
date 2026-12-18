@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, FlaskConical, LoaderCircle, Play, RotateCcw, SquareTerminal } from 'lucide-react'
 import { checkLabel, checksState, checksSummary } from '@shared/reviewChecks'
+import { containerToStart } from '@shared/containers'
 import type { ReviewCheck } from '@shared/types'
 import { focusPanel } from '../dock/dockApi'
 import { terminalInfo } from '../lib/terminals'
@@ -8,6 +9,7 @@ import { runChecks, runningChecks } from '../state/reviewChecks'
 import { useCheckingOut, type ReviewSource } from '../state/reviewTargets'
 import { useStore } from '../state/store'
 import { StatusDot, StatusPill } from './StatusDot'
+import { ContainerStartButton } from './ContainerStart'
 
 /**
  * Run checks, in the review cockpit: the project's typecheck and tests on exactly the code under review, in its
@@ -78,6 +80,7 @@ export function ReviewChecks({ source, diff }: { source: ReviewSource; diff: str
           ))}
           {c.skipped.length > 0 && <div className="muted rc-check">No {c.skipped.join(' or ')} in this project</div>}
           {c.error && <pre className="rc-check-out selectable">{c.error}</pre>}
+          {!live && containerToStart(c.error) && <ContainerStartButton container={containerToStart(c.error)!} then={run} />}
         </div>
       )}
     </section>

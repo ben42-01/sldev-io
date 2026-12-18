@@ -73,7 +73,7 @@ export async function detectEditors(): Promise<EditorInfo[]> {
 
 /** A host path, with where it lives: a file in a WSL distro is also named by its distro path. */
 function editorFile(host: string): EditorFile {
-  const target = proc.targetFor(host)
+  const target = proc.targetFor(host, 'app')
   if (target.kind === 'local') return { host, target }
   try {
     return { host, target, inTarget: proc.targetPath(target, host) }

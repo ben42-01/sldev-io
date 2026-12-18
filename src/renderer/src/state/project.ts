@@ -101,9 +101,31 @@ export async function whileShown<T>(key: string, wait: () => Promise<T>): Promis
   }
 }
 
-/** Listens for main's distro states (once, at startup). */
+/** Listens for main's distro states (once, at startup), and asks containers again when the window comes back. */
 export function watchDistros(): void {
   window.api.wsl.onDistro(({ distro, state }) => onDistroState(distro, state))
+  // a container started or stopped outside the app (a terminal, docker compose) shows in the hint on return
+  window.addEventListener('focus', () => refreshContainerTargets())
+}
+
+/** Container folders' targets are asked again (whether their container runs changes outside the app). */
+export function refreshContainerTargets(): void {
+  let any = false
+  for (const [folder, k] of keys) {
+    if (!k.startsWith('docker:')) continue
+    known.delete(folder)
+    any = true
+  }
+  if (any) distros.set((s) => ({ version: s.version + 1 }))
+}
+
+/** The Start button next to "isn't running": starts the container by name, then the hints ask again. */
+export async function startProjectContainer(container: string): Promise<void> {
+  try {
+    await window.api.docker.startByName(container)
+  } finally {
+    refreshContainerTargets()
+  }
 }
 
 /** One distro state from main: the wait is shown while it lasts; a distro that came up drops its folders' cached targets. */
@@ -156,9 +178,23 @@ export function useProjectTarget(folder: string | null): TargetState {
   return state
 }
 
-/** The hint's short line (with a command to show as code), its long form (the title), or null for a local project. */
-export function targetHint(t: ProjectTarget): { text: string; command?: string; title: string } | null {
+/**
+ * The hint's short line (with a command to show as code), its long form (the title), the container a Start button
+ * starts, or null for a local project.
+ */
+export function targetHint(t: ProjectTarget): { text: string; command?: string; title: string; start?: string } | null {
   if (t.kind === 'local') return null
+  if (t.kind === 'docker') {
+    const base = `Terminals, scripts, tasks, checks and agents run in the container ${t.container}; git, gh and the files stay on this computer.`
+    if (t.running) return { text: `Runs in container · ${t.container}`, title: base }
+    const text =
+      t.state === 'stopped'
+        ? `Container ${t.container} isn't running: nothing of this project runs until it's started`
+        : t.state === 'missing'
+          ? `No container named ${t.container}: nothing of this project runs until there is one`
+          : `Docker didn't answer: nothing runs in ${t.container}`
+    return { text, title: `${base} ${t.problem ?? ''}`.trim(), ...(t.state === 'stopped' ? { start: t.container } : {}) }
+  }
   if (t.version === 1) {
     return {
       text: 'WSL 1 distro: runs on Windows. Convert with',

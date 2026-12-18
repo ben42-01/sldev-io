@@ -1,4 +1,5 @@
-import { spawnShell, targetFor } from './exec'
+import { readyTarget } from './docker'
+import { spawnShell, type WorkspaceTarget } from './exec'
 import { promises as fsp } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 
@@ -59,12 +60,19 @@ export interface CheckRun {
  * Runs one check command in an attempt's worktree through the platform shell, like a task, and
  * returns its exit code and the end of its output. Killed after `timeoutMs`.
  */
-export function runCheck(cwd: string, command: string, timeoutMs: number): Promise<CheckRun> {
+export async function runCheck(cwd: string, command: string, timeoutMs: number): Promise<CheckRun> {
+  // a container project's stopped container fails the check with the reason, never runs it here
+  let target: WorkspaceTarget
+  try {
+    target = await readyTarget(cwd)
+  } catch (e) {
+    return { code: null, output: (e as Error).message }
+  }
   return new Promise((done) => {
     // its own process group on Unix, so a timeout kills what the shell started too
     let child: ReturnType<typeof spawnShell>
     try {
-      child = spawnShell(targetFor(cwd), command, cwd, { detached: process.platform !== 'win32', env: { ...process.env, CI: '1' } })
+      child = spawnShell(target, command, cwd, { detached: process.platform !== 'win32', env: { ...process.env, CI: '1' } })
     } catch (e) {
       return done({ code: null, output: (e as Error).message })
     }

@@ -39,11 +39,11 @@ import type { CreateRepoRequest } from '@shared/newProject'
 import { JsonStore } from './store'
 import { detectRuntimes, detectScripts } from './runtimes'
 import { loadShellEnv } from './shellEnv'
-import { pathResolver, setTargetResolver, targetFor } from './exec'
+import { containerResolver, pathResolver, setTargetResolver, targetFor } from './exec'
 import * as targets from './missionTargets'
 import * as wsl from './wsl'
 import { checkSetup } from './setup'
-import { containerAction, listContainers } from './docker'
+import { containerAction, containerProjectTarget, listContainers, readyTarget, startContainer } from './docker'
 import { checkForUpdates, installUpdate, startUpdateChecks, updateStatus } from './updater'
 
 const isMac = process.platform === 'darwin'
@@ -68,7 +68,7 @@ let blurredAt = 0
 const ptys = new PtyManager()
 const ssh = new SshManager(() => stores.connections.get().connections)
 // fs.watch sees nothing on a WSL distro's share: those folders are polled
-const watchers = new DirWatchers(() => win?.webContents ?? null, (dir) => targetFor(dir).kind !== 'local')
+const watchers = new DirWatchers(() => win?.webContents ?? null, (dir) => targetFor(dir, 'app').kind !== 'local')
 let settings: JsonStore<AppSettings>
 let layout: JsonStore<{ layout: unknown }>
 let stores: { [K in keyof StoreFiles]: JsonStore<StoreFiles[K]> }
@@ -159,7 +159,11 @@ function registerIpc(): void {
   // what main was doing before a stall: every handler's channel, time and result size (stalls.ts), a pty by its program's name
   traceIpc(ipcMain, { 'pty:create': (_id: string, opts: PtyCreateOptions) => `pty:spawn ${spawnName(opts?.command)}` })
   // terminals
-  ipcMain.handle('pty:create', (e, id: string, opts: PtyCreateOptions) => ptys.create(windowSink(e.sender), id, opts))
+  // a container project's terminal starts only while its container runs: otherwise the reason (Start it), never a local shell
+  ipcMain.handle('pty:create', async (e, id: string, opts: PtyCreateOptions) => {
+    await readyTarget(opts?.cwd)
+    return ptys.create(windowSink(e.sender), id, opts)
+  })
   // write/resize/ack/kill go to whichever backend (local pty or SSH shell) owns the id
   const backend = (id: string): PtyManager | SshManager => (ssh.has(id) ? ssh : ptys)
   ipcMain.on('pty:write', (_e, id: string, data: string) => backend(id).write(id, data))
@@ -274,7 +278,12 @@ function registerIpc(): void {
   ipcMain.handle('git:worktreeStatuses', (_e, infos: WorktreeInfo[]) => git.worktreeStatuses(Array.isArray(infos) ? infos : []))
   ipcMain.handle('wsl:distros', () => wsl.cloneDistros())
   ipcMain.handle('wsl:home', (_e, distro: string) => wsl.distroHome(String(distro)))
-  ipcMain.handle('project:target', (_e, folder: string) => wsl.projectTarget(String(folder ?? '')))
+  ipcMain.handle('project:target', (_e, folder: string) => {
+    const f = String(folder ?? '')
+    const t = targetFor(f, 'run')
+    return t.kind === 'docker' ? containerProjectTarget(t.container) : wsl.projectTarget(f)
+  })
+  ipcMain.handle('project:ready', async (_e, folder: string) => void (await readyTarget(String(folder ?? ''))))
   ipcMain.handle('project:targetPaths', (_e, folder: string, paths: string[]) => targets.targetPaths(String(folder ?? ''), Array.isArray(paths) ? paths.map(String) : []))
   ipcMain.handle('git:prWorktree', (e, root: string, n: number, headSha?: string, remote?: string) =>
     git.prWorktree(root, Number(n), headSha ? String(headSha) : undefined, remote ? String(remote) : undefined, (p) => {
@@ -476,6 +485,7 @@ function registerIpc(): void {
   // docker
   ipcMain.handle('docker:list', () => listContainers())
   ipcMain.handle('docker:action', (_e, id: string, action: DockerAction) => containerAction(id, action))
+  ipcMain.handle('docker:startByName', (_e, name: string) => startContainer(String(name ?? '')))
 
   // persistence
   ipcMain.handle('settings:get', () => settings.get())
@@ -534,13 +544,15 @@ app.whenReady().then(async () => {
     savedMissions: new JsonStore<StoreFiles['savedMissions']>(userData(), 'saved-missions', { saved: [] }),
     board: new JsonStore<StoreFiles['board']>(userData(), 'board', { items: [], settings: [] }),
     evals: new JsonStore<StoreFiles['evals']>(userData(), 'evals', { runs: [] }),
-    prReviews: new JsonStore<StoreFiles['prReviews']>(userData(), 'prReviews', { reviews: [] })
+    prReviews: new JsonStore<StoreFiles['prReviews']>(userData(), 'prReviews', { reviews: [] }),
+    projectTargets: new JsonStore<StoreFiles['projectTargets']>(userData(), 'project-targets', { targets: {} })
   }
   vault.initVault()
   context.initContext(app.getPath('userData'))
   setShellOverride(settings.get().shell)
-  // which target each folder's processes run in, from its path: a WSL 2 distro's folder runs there, the rest locally
-  setTargetResolver(pathResolver(wsl.knownVersions))
+  // which target each folder's processes run in: a folder set to run in a container (Linux) runs the project there and
+  // its git/gh here; otherwise from its path: a WSL 2 distro's folder runs there, the rest locally
+  setTargetResolver(containerResolver(() => stores.projectTargets.get().targets, pathResolver(wsl.knownVersions)))
   startUpdateChecks((s) => win?.webContents.send('update:changed', s))
   // a distro that is starting (its PATH read timed out), came up or didn't: the window shows the wait and refreshes the hint
   wsl.onDistroState((distro, state) => win?.webContents.send('wsl:distro', { distro, state }))

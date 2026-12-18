@@ -209,10 +209,12 @@ const api = {
     onCloneOutput: (cb: (id: string, text: string) => void): Unsubscribe => on('git:cloneOutput', cb)
   },
   project: {
-    /** where a folder's processes run (local, or a WSL distro and its version), for the hint under the project's name */
+    /** where a folder's processes run (local, a WSL distro and its version, or a container and whether it runs), for the hint under the project's name */
     target: (folder: string): Promise<ProjectTarget> => ipcRenderer.invoke('project:target', folder),
     /** host paths as the folder's processes see them (a WSL distro's /home/…, /mnt/c/…); the same paths for a local folder */
-    targetPaths: (folder: string, paths: string[]): Promise<string[]> => ipcRenderer.invoke('project:targetPaths', folder, paths)
+    targetPaths: (folder: string, paths: string[]): Promise<string[]> => ipcRenderer.invoke('project:targetPaths', folder, paths),
+    /** resolves once the folder's project can run (a container project's container is running), else rejects with the reason */
+    ready: (folder: string): Promise<void> => ipcRenderer.invoke('project:ready', folder)
   },
   wsl: {
     /** the WSL 2 distros a project can be cloned into; empty where WSL can't run */
@@ -450,7 +452,9 @@ const api = {
   },
   docker: {
     list: (): Promise<DockerList> => ipcRenderer.invoke('docker:list'),
-    action: (id: string, action: DockerAction): Promise<void> => ipcRenderer.invoke('docker:action', id, action)
+    action: (id: string, action: DockerAction): Promise<void> => ipcRenderer.invoke('docker:action', id, action),
+    /** starts a container project's container by name (looked up now: a recreated one has a new id) */
+    startByName: (name: string): Promise<void> => ipcRenderer.invoke('docker:startByName', name)
   },
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),

@@ -35,7 +35,11 @@ src/main/       Electron main process (Node): everything privileged
   launch.ts       how an agent argv is spawned without a shell (PATH lookup, Windows .exe/.cmd handling)
   exec.ts         the only module that starts processes (child_process, node-pty): exec/spawnProcess (argv), execShell/
                   spawnShell (typed command lines), spawnDetached (editors), ptyLaunch/ptySpawn, the login-shell probe; each
-                  call names its WorkspaceTarget, `targetFor(cwd)` resolves one (local unless index.ts's resolver says otherwise)
+                  call names its WorkspaceTarget, `targetFor(cwd, purpose)` resolves one (local unless index.ts's resolver says otherwise):
+                  `app` (git, gh, docker, editors) or `run` (ptys, typed commands, agents, setup, checks); they differ only for a
+                  folder set to run in a container (`containerResolver`, the `projectTargets` store, Linux only), whose `run` goes
+                  into the container by name and whose `app` stays here; `readyTarget` in docker.ts refuses a stopped container
+                  with the reason (`src/shared/containers.ts`, a Start button in the window), never running it here instead
   wsl.ts          WSL distros for main (no electron): `wsl.exe -l -v` versions read once, each distro's PATH from `bash -lic`
                   (handed to spawns by exec.ts as SLDEV_WSL_PATH), its $HOME, its drive mount root (`wslpath -u 'C:\'`, kept per
                   distro by exec.ts for path mapping; `/mnt/` if unreadable), and `project:target` (the Explorer hint); the

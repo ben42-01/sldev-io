@@ -1,4 +1,5 @@
-import { execShell, targetFor } from './exec'
+import { readyTarget } from './docker'
+import { execShell } from './exec'
 import { promises as fsp } from 'fs'
 import { basename, dirname, join, resolve, sep } from 'path'
 import { setupCommand } from '@shared/factory'
@@ -69,10 +70,13 @@ export async function setupPlan(dir: string, command: string | false | undefined
 }
 
 export async function runSetup(dir: string, command: string): Promise<SetupResult> {
-  const r = await execShell(targetFor(dir), command, dir, { timeout: 15 * 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, CI: '1' } }).then(
-    ({ error: err, stdout, stderr }): SetupResult => ({ ok: !err, log: `${stdout}${stderr}${err && !stderr ? err.message : ''}` }),
-    (e: Error): SetupResult => ({ ok: false, log: e.message })
-  )
+  // a container project's stopped container fails setup with the reason (readyTarget), never runs it here
+  const r = await readyTarget(dir)
+    .then((target) => execShell(target, command, dir, { timeout: 15 * 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, CI: '1' } }))
+    .then(
+      ({ error: err, stdout, stderr }): SetupResult => ({ ok: !err, log: `${stdout}${stderr}${err && !stderr ? err.message : ''}` }),
+      (e: Error): SetupResult => ({ ok: false, log: e.message })
+    )
   if (r.ok) await writeRunFile(setupMarker(dir), `${command}\n`)
   return r
 }

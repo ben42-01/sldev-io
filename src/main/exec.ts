@@ -5,7 +5,8 @@ import { existsSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute } from 'path'
 import type { PtyCreateOptions } from '@shared/types'
-import { shellArgv, targetForPath, toHost, toTarget, wrapArgv, WSL_PATH_VAR, type HostCommand, type PathOptions, type WorkspaceTarget, type WrapOptions } from '@shared/workspaceTarget'
+import type { ContainerSetting } from '@shared/types'
+import { resolveByPurpose, shellArgv, targetForPath, toHost, toTarget, wrapArgv, WSL_PATH_VAR, type HostCommand, type PathOptions, type TargetPurpose, type WorkspaceTarget, type WrapOptions } from '@shared/workspaceTarget'
 import { resolveLaunch, windowsShellLaunch, type Launch, type LaunchFs } from './launch'
 
 /**
@@ -14,12 +15,12 @@ import { resolveLaunch, windowsShellLaunch, type Launch, type LaunchFs } from '.
  * exactly the code path the app had before targets existed. No electron import: the CLI bundles this.
  */
 
-export type { WorkspaceTarget } from '@shared/workspaceTarget'
+export type { TargetPurpose, WorkspaceTarget } from '@shared/workspaceTarget'
 export type IPty = pty.IPty
 
 const LOCAL: WorkspaceTarget = { kind: 'local' }
 
-type Resolver = (cwd: string | undefined) => WorkspaceTarget
+export type Resolver = (cwd: string | undefined, purpose: TargetPurpose) => WorkspaceTarget
 const localResolver: Resolver = () => LOCAL
 let resolver: Resolver = localResolver
 
@@ -28,8 +29,8 @@ export function setTargetResolver(fn: Resolver | null): void {
   resolver = fn ?? localResolver
 }
 
-export function targetFor(cwd: string | undefined): WorkspaceTarget {
-  return resolver(cwd)
+export function targetFor(cwd: string | undefined, purpose: TargetPurpose): WorkspaceTarget {
+  return resolver(cwd, purpose)
 }
 
 /** WSL can run here: on Windows, or on Linux/macOS only with the test switch SLDEV_WSL_ON_LINUX=1. */
@@ -93,7 +94,18 @@ export function hostPath(target: WorkspaceTarget, p: string, like?: string): str
  * local. Without Windows or the test switch every folder is local, so a stray UNC-looking string never throws.
  */
 export function pathResolver(versions: () => ReadonlyMap<string, 1 | 2> | undefined): Resolver {
+  // both purposes alike: a distro's git and gh are the distro's
   return (cwd) => targetForPath(cwd, { wsl: wslAvailable(), versions: versions(), ...pathOptions() })
+}
+
+/**
+ * The resolver the app sets on Linux: a folder with a container setting (the projectTargets store, read on every call
+ * so a change applies at once) runs the project in the container and the app's own work here; every other folder is
+ * `byPath`'s, both purposes alike. Off Linux settings are ignored: Docker projects run on Linux only.
+ */
+export function containerResolver(settings: () => Readonly<Record<string, ContainerSetting>>, byPath: Resolver, platform: NodeJS.Platform = process.platform): Resolver {
+  if (platform !== 'linux') return byPath
+  return (cwd, purpose) => resolveByPurpose(cwd, purpose, settings(), (p) => byPath(p, purpose))
 }
 
 /** each distro's PATH as its interactive login shell has it (src/main/wsl.ts reads it once); passed to non-interactive spawns */
