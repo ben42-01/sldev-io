@@ -363,6 +363,7 @@ function registerIpc(): void {
   ipcMain.handle('tracker:setStatus', (_e, cwd: string, n: number, add: string, remove: string[]) => gh.setIssueStatus(cwd, Number(n), String(add), remove.map(String)))
   ipcMain.handle('tracker:comment', (_e, cwd: string, n: number, body: string) => gh.commentIssue(cwd, Number(n), String(body)))
   ipcMain.handle('tracker:create', (_e, cwd: string, title: string, body: string, label: string) => gh.createIssue(cwd, String(title), String(body), String(label)))
+  ipcMain.handle('tracker:titles', (_e, cwd: string) => gh.openIssueTitles(cwd))
   ipcMain.handle('tracker:open', (_e, cwd: string, numbers: number[]) => gh.openIssues(cwd, numbers.map(Number)))
   ipcMain.handle('gh:prState', (_e, cwd: string, n: number) => gh.prState(cwd, Number(n)))
   ipcMain.handle('gh:ship', (_e, cwd: string, branch: string) => gh.shipStatus(cwd, String(branch)))
@@ -543,21 +544,27 @@ app.whenReady().then(async () => {
   startUpdateChecks((s) => win?.webContents.send('update:changed', s))
   // a distro that is starting (its PATH read timed out), came up or didn't: the window shows the wait and refreshes the hint
   wsl.onDistroState((distro, state) => win?.webContents.send('wsl:distro', { distro, state }))
-  // Lead tools start and watch missions, which the window owns: ask it and wait for the answer
-  const leadAsks = new Map<string, (r: { text?: string; error?: string }) => void>()
-  ipcMain.on('lead:reply', (_e, id: string, r: { text?: string; error?: string }) => {
-    leadAsks.get(id)?.(r)
-    leadAsks.delete(id)
-  })
-  const askLead = (r: { mission: string; tool: string; args: Record<string, unknown> }): Promise<{ text?: string; error?: string }> =>
-    new Promise((done) => {
-      const wc = win?.webContents
-      if (!wc || wc.isDestroyed()) return done({ error: 'The sldev-io window is closed.' })
-      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-      leadAsks.set(id, done)
-      wc.send('lead:request', { id, mission: r.mission, tool: r.tool, args: r.args })
-      setTimeout(() => leadAsks.delete(id) && done({ error: 'sldev-io did not answer in time. Try again.' }), 170_000)
+  // Lead tools start and watch missions, and a suggested issue needs the board's link to GitHub: the window owns
+  // both, so ask it and wait for the answer
+  const askWindow = (channel: 'lead' | 'suggest', timeout: number) => {
+    const asks = new Map<string, (r: { text?: string; error?: string }) => void>()
+    ipcMain.on(`${channel}:reply`, (_e, id: string, r: { text?: string; error?: string }) => {
+      asks.get(id)?.(r)
+      asks.delete(id)
     })
+    return (r: { mission: string; tool: string; args: Record<string, unknown> }): Promise<{ text?: string; error?: string }> =>
+      new Promise((done) => {
+        const wc = win?.webContents
+        if (!wc || wc.isDestroyed()) return done({ error: 'The sldev-io window is closed.' })
+        const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+        asks.set(id, done)
+        wc.send(`${channel}:request`, { id, mission: r.mission, tool: r.tool, args: r.args })
+        setTimeout(() => asks.delete(id) && done({ error: 'sldev-io did not answer in time. Try again.' }), timeout)
+      })
+  }
+  const askLead = askWindow('lead', 170_000)
+  // under the MCP server's 20 s for ordinary tools: gh lists the open issues, then creates one
+  const askSuggest = askWindow('suggest', 18_000)
   // the phone channel's commands act on missions and terminals, which the window owns: same round trip as the Lead's
   const phoneAsks = new Map<string, (r: PhoneReply) => void>()
   ipcMain.on('phone:reply', (_e, id: string, r: PhoneReply) => {
@@ -600,6 +607,7 @@ app.whenReady().then(async () => {
       send: toWindow('mission:mcp'),
       board: () => stores.board.get().items,
       lead: askLead,
+      suggest: askSuggest,
       paths: { toTarget: (m, p) => targets.targetPathFor(m.cwd, p), toHost: (m, p) => targets.hostPathFor(m.cwd, p) }
     }
   })

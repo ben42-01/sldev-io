@@ -262,7 +262,9 @@ const api = {
     /** which of these issue numbers are still open */
     open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers),
     /** a new issue with one label (Split into issues: the proposed one); its number */
-    create: (cwd: string, title: string, body: string, label: string): Promise<number> => ipcRenderer.invoke('tracker:create', cwd, title, body, label)
+    create: (cwd: string, title: string, body: string, label: string): Promise<number> => ipcRenderer.invoke('tracker:create', cwd, title, body, label),
+    /** every open issue's number and title, for the duplicate check of a suggested issue */
+    titles: (cwd: string): Promise<Array<{ number: number; title: string }>> => ipcRenderer.invoke('tracker:titles', cwd)
   },
   gh: {
     repo: (cwd: string): Promise<GhRepoInfo> => ipcRenderer.invoke('gh:repo', cwd),
@@ -339,6 +341,11 @@ const api = {
     /** a Lead mission called sldev_delegate, wait, followup or integrate; answer with reply */
     onRequest: (cb: (r: { id: string; mission: string; tool: string; args: Record<string, unknown> }) => void): Unsubscribe => on('lead:request', cb),
     reply: (id: string, r: { text?: string; error?: string }): void => ipcRenderer.send('lead:reply', id, r)
+  },
+  /** sldev_suggest_issue calls, answered by the window (state/suggest.ts) */
+  suggest: {
+    onRequest: (cb: (r: { id: string; mission: string; tool: string; args: Record<string, unknown> }) => void): Unsubscribe => on('suggest:request', cb),
+    reply: (id: string, r: { text?: string; error?: string }): void => ipcRenderer.send('suggest:reply', id, r)
   },
   evals: {
     list: (root: string): Promise<Array<{ path: string; text: string }>> => ipcRenderer.invoke('evals:list', root),

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Bot, Check, ChevronDown, ListTree, LoaderCircle, Sparkles, Wand2, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Bot, Check, CheckCheck, ChevronDown, ListTree, LoaderCircle, Sparkles, Wand2, X } from 'lucide-react'
 import { allAgents } from '@shared/agents'
 import { applyPart, parseSpec, specParts, SPEC_STATUSES, type SpecPart, type SpecStatus, type SplitItem } from '@shared/specs'
 import { specSignal } from '@shared/status'
-import { createSplit, dismissSpecJob, editSpec, runSpecHelper, setSpecMeta, useSpecJob, type SpecHelper, type SpecJob } from '../state/specs'
+import { checkFinished, createSplit, dismissSpecJob, editSpec, markSpecDone, runSpecHelper, setSpecMeta, useSpecFinished, useSpecJob, type SpecHelper, type SpecJob } from '../state/specs'
 import { board } from '../state/board'
 import { useStore } from '../state/store'
 import { workspace } from '../state/workspace'
@@ -21,8 +21,17 @@ export function SpecToolbar({ root, path, text }: { root: string; path: string; 
   const job = useSpecJob(path)
   const [agent, setAgent] = useState(() => workspace.get().defaultAgent)
   const linked = useStore(board, (b) => !!b.settings.find((s) => s.root === root)?.tracker)
-  const status = parseSpec(text).meta.status
+  const meta = parseSpec(text).meta
+  const status = meta.status
   const busy = job?.status === 'writing'
+  const finished = useSpecFinished(path)
+  const made = `${meta.issues.join()}|${meta.cards.join()}`
+  useEffect(() => {
+    // not before the file is read: an empty text reads as a draft
+    if (!text) return
+    void checkFinished(root, [{ path, status, issues: made.split('|')[0].split(',').filter(Boolean).map(Number), cards: made.split('|')[1].split(',').filter(Boolean).map(Number) }])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, path, status, made, !text])
   const run = (kind: SpecHelper): void => {
     void runSpecHelper(root, path, kind, { agent }).catch((e: Error) => toast(e.message, 5000, 'error'))
   }
@@ -45,6 +54,11 @@ export function SpecToolbar({ root, path, text }: { root: string; path: string; 
           ))}
         </select>
       </label>
+      {finished && status === 'building' && (
+        <button className="btn sm primary" data-testid="spec-done" title={`Everything it was split into is finished: ${meta.issues.length ? 'its issues are closed' : 'its cards are Done'}. Set the status to Done?`} onClick={() => void markSpecDone(root, path)}>
+          <CheckCheck size={12} /> <span className="btn-text">Mark done</span>
+        </button>
+      )}
       <button className="btn sm" disabled={busy} title="An agent reads the code and writes the spec from what is here; you take its version in section by section" aria-label="Draft the spec with an agent" onClick={() => run('draft')}>
         <Sparkles size={12} /> <span className="btn-text">Draft</span>
       </button>
@@ -73,7 +87,7 @@ export function SpecHelperBar({ root, path, text }: { root: string; path: string
   if (!job) return null
   const who = getAgent(job.agent).name
   if (job.status === 'writing') {
-    const doing = job.kind === 'draft' ? 'drafting the spec' : job.kind === 'refine' ? 'refining the spec' : 'splitting the spec'
+    const doing = job.kind === 'draft' ? 'drafting the spec' : job.kind === 'split' ? 'splitting the spec' : 'refining the spec'
     return (
       <div className="spec-bar" data-testid="spec-helper">
         <LoaderCircle size={13} className="spin" /> {who} is {doing}. You can keep editing; its version comes in as changes to take one by one.
@@ -118,7 +132,7 @@ function SpecParts({ root, path, text, job }: { root: string; path: string; text
     <div className="spec-parts" data-testid="spec-parts">
       <div className="spec-bar">
         <span>
-          {parts.length ? `${who}'s ${job.kind === 'draft' ? 'draft' : 'refinement'}: ${parts.length} section${parts.length === 1 ? '' : 's'} to look at` : `${who}'s version is all taken in or skipped.`}
+          {parts.length ? `${who}'s ${job.kind === 'draft' ? 'draft' : job.kind === 'edit' ? `proposed edit${job.from ? `, from "${job.from}"` : ''}` : 'refinement'}: ${parts.length} section${parts.length === 1 ? '' : 's'} to look at` : `${who}'s version is all taken in or skipped.`}
         </span>
         <span className="spacer" />
         {parts.length > 1 && (

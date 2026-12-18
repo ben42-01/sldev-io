@@ -1,8 +1,9 @@
 import { clearColumnFlow } from '../lib/removals'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SkillsHint } from './SkillsHint'
-import { ArrowUp, ArrowDown, Bot, Brain, Check, CheckCheck, CircleDot, ClipboardCopy, Ellipsis, Factory, GitMerge, GitPullRequest, Hourglass, Link2, ListChecks, Play, Plus, RefreshCw, Network, Search, Settings2, Sparkles, SquareKanban, Tag, Trash2 } from 'lucide-react'
+import { ArrowUp, ArrowDown, Bot, Brain, Check, CheckCheck, CircleDot, ClipboardCopy, Ellipsis, Factory, GitMerge, GitPullRequest, Hourglass, Lightbulb, Link2, ListChecks, Play, Plus, RefreshCw, Network, Search, Settings2, Sparkles, SquareKanban, Tag, Trash2 } from 'lucide-react'
 import { BOARD_COLUMNS, baseMovedBadge, baseMovedDetail, baseMovedShort, baseMovedStrong, blockerText, blockersOf, unmergedDone, boardLabels, columnItems, dependentsOf, importableIssues, matchesItem, parseKeys, parseLabels, releaseNotes, spentText, spentTotal, unreleased, wouldCycle, type BoardColumn, type BoardItem, type BoardPriority, type BoardWork, type StoryJob, type WorkState } from '@shared/board'
+import { suggestionSource } from '@shared/suggest'
 import { DEFAULT_TRACKER_LABELS, TRACKER_STATUSES, trackerLabels, type TrackerStatus } from '@shared/tracker'
 import { missionSignal, runSignal, type Signal } from '@shared/status'
 import { openMissionDetails } from './MissionDetails'
@@ -238,6 +239,11 @@ function Card({ item: i, all, onOpen }: { item: BoardItem; all: BoardItem[]; onO
   const reviewable = i.column === 'review' && i.started?.type === 'mission' ? missionsOf(i).filter((m) => !m.delegate && !m.explains && m.parent?.kind !== 'second-opinion').sort((a, b) => a.createdAt - b.createdAt).pop() : undefined
   // another card's PR merged into this one's base: re-check it in its Review tab (Update and check), or its pipeline
   const moved = i.column === 'review' ? i.baseMoved : undefined
+  // a suggested issue or card says which mission (or run stage) suggested it, in its body's footer
+  const origin = suggestionSource(i.body)
+  const originRun = origin?.run ? factory.get().runs.find((r) => r.id === origin.run) : undefined
+  const originMission = origin?.mission ? missions.get().list.find((m) => m.id === origin.mission) : undefined
+  const openOrigin = originRun ? () => openPipeline(originRun.id) : originMission ? () => openMissionDetails(originMission.id) : undefined
   const recheck = reviewable ? () => reviewMission(reviewable.id) : work?.open
   const copyPr = (): void =>
     void prDescriptionOf(i.id).then((md) => window.api.clipboard.writeText(md)).then(() => toast('Copied the pull request description'))
@@ -303,6 +309,14 @@ function Card({ item: i, all, onOpen }: { item: BoardItem; all: BoardItem[]; onO
       <button type="button" className="board-title" onClick={onOpen} title="Edit">{i.title}</button>
       {i.labels.length > 0 && <div className="board-card-labels">{i.labels.map((l) => <span key={l} className="board-label static">{l}</span>)}</div>}
       {i.note && <div className={`board-note${i.column === 'backlog' ? ' error' : ''}`}>{i.note}</div>}
+      {origin && (
+        <button type="button" className="board-origin" data-testid="board-origin" onClick={openOrigin} disabled={!openOrigin} title={`An agent suggested this while working on something else; a person decides whether it becomes ready.${openOrigin ? ' Click to open where it came from.' : ''}`}>
+          <Lightbulb size={11} />
+          <span>
+            Suggested by {origin.agent} · {origin.run ? `run "${origin.title}"${origin.stage ? `, ${origin.stage}` : ''}` : `"${origin.title}"`}
+          </span>
+        </button>
+      )}
       {moved && (
         <button type="button" className={`board-moved${baseMovedStrong(moved) ? ' strong' : ''}`} onClick={recheck} disabled={!recheck} title={`${baseMovedDetail(moved)}${recheck ? ' Click to open it.' : ''}`}>
           <GitMerge size={11} />

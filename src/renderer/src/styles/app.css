@@ -3684,6 +3684,9 @@ body.resizing-y * {
   align-items: center;
   gap: 6px;
 }
+.spec-row .spec-flag {
+  color: var(--fg);
+}
 .save-dot {
   width: 7px;
   height: 7px;
@@ -7253,6 +7256,45 @@ button.board-label:hover {
   gap: 4px;
   font-size: 11px;
   color: var(--status-attention);
+}
+.board-origin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--fg-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.board-origin {
+  align-items: flex-start;
+}
+.board-origin svg {
+  flex: none;
+  margin-top: 2px;
+}
+.board-origin span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.board-origin:hover:not(:disabled) {
+  color: var(--fg);
+}
+.board-origin:disabled {
+  cursor: default;
+}
+.board-origin:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
 }
 .board-waits.unblocks {
   color: var(--fg-muted);

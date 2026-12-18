@@ -112,6 +112,8 @@ export interface AppSettings {
   agentTools: boolean
   /** point missions at the project's .sldev/memory.md when it exists */
   projectMemory: boolean
+  /** mission kinds (by id) whose missions end with "Lessons and suggestions" (src/shared/suggest.ts); custom kinds can also say `lessons: true` */
+  lessonsKinds?: string[]
   /** agent profiles kept for every project (project ones live in .sldev/agents) */
   agentProfiles: AgentProfile[]
   /** the setup check has been shown once; after that it only opens itself when a required tool is missing */
@@ -538,6 +540,13 @@ export interface Mission {
   remote?: { at: number; action: string }[]
   /** a helper (the review cockpit's walkthrough or question about another mission, or a spec's Draft/Refine/Split as `spec:<file>`): hidden from the boards, no notifications */
   explains?: { mission: string }
+  /** the issues or cards it suggested (sldev_suggest_issue, its closing file), at most SUGGEST_MAX (src/shared/suggest.ts) */
+  suggested?: string[]
+  /**
+   * its "Lessons and suggestions" closing step: the JSON file an agent without the sldev tools writes, and the file for
+   * a spec edit, with the spec it is for; `taken` once the app read them
+   */
+  closing?: { file?: string; spec?: { path: string; file: string }; taken?: boolean }
 }
 
 /** What the Review tab reviews: a mission's change, or a pull request of the repository at `root`. */

@@ -208,6 +208,14 @@ export async function createIssue(cwd: string, title: string, body: string, labe
   return Number(n[1])
 }
 
+/** Every open issue's number and title (up to 500): a suggested issue that one already says is refused. */
+export async function openIssueTitles(cwd: string): Promise<Array<{ number: number; title: string }>> {
+  const r = await gh(['issue', 'list', '--state', 'open', '--limit', '500', '--json', 'number,title'], cwd)
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't list the open issues")
+  const list = JSON.parse(r.stdout || '[]') as Array<{ number?: number; title?: string }>
+  return list.filter((i) => typeof i.number === 'number' && typeof i.title === 'string').map((i) => ({ number: i.number!, title: i.title! }))
+}
+
 /** Which of these issues are still open (the ones a tracked issue waits for that aren't on the board). One gh can't read counts as open. */
 export async function openIssues(cwd: string, numbers: number[]): Promise<number[]> {
   const states = await Promise.all(numbers.slice(0, 20).map((n) => ghJson<{ state?: string } | null>(['issue', 'view', String(n), '--json', 'state'], cwd, null).then((r) => r?.state?.toUpperCase() ?? 'OPEN', () => 'OPEN')))

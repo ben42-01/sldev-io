@@ -86,6 +86,20 @@ export const MCP_TOOLS = [
     }
   },
   {
+    name: 'sldev_suggest_issue',
+    description:
+      "Suggest a change this repository needs that isn't your task's job: a flaky test, a missing guard, a wrong doc, a follow-up your task shouldn't grow into. On a project whose board is linked to GitHub it becomes an issue labelled proposed, elsewhere a card in Proposed; a person decides whether an agent works on it. At most 3 per mission, and one already open with the same title is refused. Don't use it for your own task's work.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'What should change, under 100 characters' },
+        body: { type: 'string', description: 'Markdown: why it matters, where (files), what to do, how to check it' },
+        blockedBy: { type: 'array', items: { type: 'number' }, description: 'Only when it cannot start before them: issue numbers (or card numbers on a board without GitHub)' }
+      },
+      required: ['title']
+    }
+  },
+  {
     name: 'sldev_board_update',
     description:
       'Rewrite a card on the work board you were asked to refine (by its number), as a well-defined story. Only cards in Backlog or Proposed can be changed; the card goes to Proposed for the user to approve.',

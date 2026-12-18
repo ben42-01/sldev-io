@@ -80,8 +80,11 @@ const privacy: LegalPage = {
         text and labels), and whether the issues they say they are blocked by are still open. As a card's work moves, it changes that
         issue's agent: labels and comments on it once with the pull request, or with the reason the work couldn't start, and creates
         the labels the repository lacks. It never edits or closes an issue. When you split a spec into issues and click Create, it
-        creates those issues (the titles and text you reviewed, with the proposed label) in that repository. That goes from your
-        computer to GitHub, signed in as you; nothing goes to us.
+        creates those issues (the titles and text you reviewed, with the proposed label) in that repository. When an agent working on
+        that project suggests an issue (at most three per mission), the app lists the repository's open issues (number and title) to
+        refuse one that is already there, then creates it with the proposed label: the agent's title and text, and a line naming the
+        mission that suggested it. While a spec split into issues is open in the app, it asks whether those issues are still open, at
+        most once a minute. That goes from your computer to GitHub, signed in as you; nothing goes to us.
       </p>
       <p>
         The New project dialog asks GitHub through your GitHub CLI for the list of your repositories (name, description, whether it

@@ -14,6 +14,8 @@ import { loadEvals } from './evals'
 import { watchDistros } from './project'
 // answers Lead missions' sldev_delegate, wait, followup and integrate calls
 import './lead'
+// answers sldev_suggest_issue and reads the closing step's files of missions with Lessons and suggestions
+import './suggest'
 
 export type ViewId = 'explorer' | 'runtimes' | 'factory' | 'tasks' | 'notes' | 'remote' | 'git' | RightTab
 

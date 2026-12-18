@@ -10,7 +10,7 @@ import { confirmDelete, showNotice } from '../lib/removals'
 import { openNewMission } from './MissionsView'
 import { openNewRun } from './FactoryView'
 import { bumpNotes, notesVersion } from '../state/notes'
-import { bumpSpecs, specJobs } from '../state/specs'
+import { bumpSpecs, checkFinished, finishedSpecs, specJobs } from '../state/specs'
 import { StatusDot } from './StatusDot'
 import { toast } from './Toast'
 import { useStore } from '../state/store'
@@ -79,6 +79,8 @@ export function NotesView(): React.JSX.Element {
   const root = useStore(workspace, (w) => w.rootFolder)
   const version = useStore(notesVersion, (s) => s.v)
   const specsV = useStore(specJobs, (s) => s.v)
+  const edits = useStore(specJobs, (s) => s.jobs.filter((j) => j.kind === 'edit' && j.status === 'ready').map((j) => j.path).join('\n'))
+  const finished = useStore(finishedSpecs, (s) => s.paths)
   const [specs, setSpecs] = useState<SpecInfo[]>([])
   const [project, setProject] = useState<NoteMeta[]>([])
   const [global, setGlobal] = useState<NoteMeta[]>([])
@@ -100,6 +102,10 @@ export function NotesView(): React.JSX.Element {
     window.addEventListener('focus', load)
     return () => window.removeEventListener('focus', load)
   }, [root, specsV])
+  // a building spec whose issues are all closed offers Done
+  useEffect(() => {
+    if (root && specs.some((sp) => sp.status === 'building')) void checkFinished(root, specs)
+  }, [root, specs])
 
   const create = async (): Promise<void> => {
     if (creating === 'spec') {
@@ -198,6 +204,8 @@ export function NotesView(): React.JSX.Element {
                 <StatusDot signal={specSignal(sp.status)} small title={SPEC_STATUSES.find((x) => x.id === sp.status)?.hint} />
                 <span>{specSignal(sp.status).label}</span>
                 {made && <span>· {made}</span>}
+                {sp.status === 'building' && finished.includes(sp.path) && <span className="spec-flag" title="Everything it was split into is finished: open it to mark it done">· all finished</span>}
+                {edits.split('\n').includes(sp.path) && <span className="spec-flag" title="A mission's closing step proposed an edit: open it to take the parts in">· edit proposed</span>}
               </div>
             </div>
           </div>
