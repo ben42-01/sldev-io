@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { IDockviewPanelProps } from 'dockview-react'
-import { ClipboardCopy, ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
+import { ClipboardCopy, ClipboardPaste, Copy, Eraser, RotateCw, TextSelect } from 'lucide-react'
 import {
   attachTerminal,
   clearTerminal,
@@ -16,7 +16,8 @@ import {
   selectAllInTerminal,
   setTerminalListeners as setListeners,
   terminalBlocked,
-  terminalHasSelection
+  terminalHasSelection,
+  terminalMoved
 } from '../lib/terminals'
 import { ContainerStartButton } from '../components/ContainerStart'
 import { refreshContainerTargets } from '../state/project'
@@ -60,6 +61,7 @@ export function TerminalPanel(props: IDockviewPanelProps<TerminalPanelParams>): 
     <div className="terminal-panel">
       <TerminalSearch id={id} panelApi={props.api} />
       <ContainerStoppedStrip id={id} />
+      <MovedStrip id={id} mission={!!props.params.missionId} />
       {props.params.missionId && <PrintModeStrip missionId={props.params.missionId} />}
       <div className="terminal-mount" ref={ref} onContextMenu={(e) => showContextMenu(e, terminalMenu(id))} />
     </div>
@@ -89,6 +91,30 @@ function ContainerStoppedStrip({ id }: { id: string }): React.JSX.Element | null
         The container <b>{container}</b> isn’t running, so nothing was started here: this project runs only in it.
       </span>
       <ContainerStartButton container={container} then={() => restartTerminal(id)} />
+    </div>
+  )
+}
+
+/**
+ * The project moved (Settings → Project → Run in container) while this terminal ran: it keeps running where it
+ * started until someone clicks Restart. A mission's terminal gets no Restart (that would send its prompt again):
+ * a follow-up starts where the project runs now.
+ */
+function MovedStrip({ id, mission }: { id: string; mission: boolean }): React.JSX.Element | null {
+  const [moved, setMoved] = useState(() => terminalMoved(id))
+  useEffect(() => onTerminalEvent((e) => e.id === id && e.type === 'moved' && setMoved(e.moved ?? undefined)), [id])
+  if (!moved) return null
+  return (
+    <div className="terminal-blocked-strip" role="status" data-testid="terminal-moved">
+      <span>
+        Started <b>{moved.from.label}</b>; this project now runs <b>{moved.to.label}</b>.
+        {mission && ' Follow-ups start there.'}
+      </span>
+      {!mission && (
+        <button className="btn sm" onClick={() => restartTerminal(id)} title={`Stop this terminal and start it again ${moved.to.label}`}>
+          <RotateCw size={12} /> Restart
+        </button>
+      )}
     </div>
   )
 }

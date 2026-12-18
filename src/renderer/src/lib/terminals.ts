@@ -111,6 +111,21 @@ export type TerminalEvent =
   | { type: 'input'; id: string }
   /** the last start was refused because the project's container isn't running (its name), or that cleared (null) */
   | { type: 'blocked'; id: string; container: string | null }
+  /** the project moved (Run in container) while this terminal ran: where it started and where the project runs now, or that cleared (null) */
+  | { type: 'moved'; id: string; moved: TerminalMove | null }
+
+/** A place a project runs: its target key (`local`, `docker:<name>`, `wsl:<distro>`) and how a sentence names it. */
+export interface TargetPlace {
+  key: string
+  /** e.g. `on this computer`, `in the container dev` */
+  label: string
+}
+
+/** A live terminal whose project now runs somewhere other than where the terminal started. */
+export interface TerminalMove {
+  from: TargetPlace
+  to: TargetPlace
+}
 
 const eventListeners = new Set<(e: TerminalEvent) => void>()
 
@@ -155,6 +170,10 @@ interface Session {
   lastActivity: number
   /** the container whose being stopped refused the last start (main never runs it here instead) */
   blocked?: string
+  /** its project moved elsewhere while it ran: it keeps running where it started until restarted */
+  moved?: TerminalMove
+  /** the folder its process started in (cwd follows the shell's cd through OSC 7, but the process stays where it started) */
+  startedIn?: string
 }
 
 const sessions = new Map<string, Session>()
@@ -196,6 +215,8 @@ window.api.pty.onExit((id, code) => {
   const s = sessions.get(id)
   if (!s) return
   s.exitCode = code
+  // Enter starts it again where the project runs now
+  setMoved(s, undefined)
   setStatus(s, 'exited')
   const what = s.command ? `${shownCommand(s, true)} exited with code ${code}. Press Enter to run again` : `process exited with code ${code}. Press Enter to restart`
   s.term.write(`\r\n\x1b[${code === 0 ? '2' : '31'}m[${what}]\x1b[0m\r\n`)
@@ -364,9 +385,10 @@ export function terminalCwd(id: string): string | undefined {
 
 /** Terminals with a live process that started in `dir` or below it. */
 export function runningTerminalsIn(dir: string): string[] {
-  const inside = (p: string | undefined): boolean => !!p && (p === dir || p.startsWith(dir + '/') || p.startsWith(dir + '\\'))
-  return [...sessions.values()].filter((s) => (s.status === 'running' || s.status === 'starting') && !s.ssh && inside(s.cwd)).map((s) => s.id)
+  return [...sessions.values()].filter((s) => (s.status === 'running' || s.status === 'starting') && !s.ssh && isInside(s.cwd, dir)).map((s) => s.id)
 }
+
+const isInside = (p: string | undefined, dir: string): boolean => !!p && (p === dir || p.startsWith(dir + '/') || p.startsWith(dir + '\\'))
 
 /** The last lines a terminal printed, as plain text (a failing check's output, for the agent that fixes it). */
 /** The last lines of the screen and scrollback; with fromLine, nothing above that row (see terminalCursor). */
@@ -394,6 +416,30 @@ function setBlocked(s: Session, container: string | undefined): void {
   if (s.blocked === container) return
   s.blocked = container
   emit({ type: 'blocked', id: s.id, container: container ?? null })
+}
+
+/** Where terminal `id` started, if its project has since moved elsewhere (it still runs there). */
+export function terminalMoved(id: string): TerminalMove | undefined {
+  return sessions.get(id)?.moved
+}
+
+function setMoved(s: Session, moved: TerminalMove | undefined): void {
+  if (!s.moved && !moved) return
+  s.moved = moved
+  emit({ type: 'moved', id: s.id, moved: moved ?? null })
+}
+
+/**
+ * A folder's project moved from `from` to `to`: its live terminals keep running where they started (never restarted
+ * here), and say so until they are. One already marked keeps where it really started, and is cleared when the project
+ * moves back there.
+ */
+export function noteProjectMoved(dir: string, from: TargetPlace, to: TargetPlace): void {
+  for (const s of sessions.values()) {
+    if ((s.status !== 'running' && s.status !== 'starting') || s.ssh || !isInside(s.startedIn ?? s.cwd, dir)) continue
+    const started = s.moved?.from ?? from
+    setMoved(s, started.key === to.key ? undefined : { from: started, to })
+  }
 }
 
 export function terminalStatus(id: string): TerminalStatus | undefined {
@@ -524,6 +570,7 @@ async function startPty(s: Session): Promise<void> {
   if (s.command) s.term.write(`\x1b[2m$ ${shownCommand(s)}\x1b[0m\r\n`)
   const { cols, rows } = s.term
   try {
+    s.startedIn = s.cwd
     if (s.ssh) await window.api.ssh.openShell(s.id, s.ssh, cols, rows)
     else await window.api.pty.create(s.id, { cwd: s.cwd, cols, rows, command: s.command, env: s.env })
     if (s.gen !== gen) return // restarted again while spawning
@@ -535,6 +582,7 @@ async function startPty(s: Session): Promise<void> {
     s.ptyCols = cols
     s.ptyRows = rows
     setBlocked(s, undefined)
+    setMoved(s, undefined)
     setStatus(s, 'running')
     if (document.activeElement === document.body && s.host.isConnected) s.term.focus()
     if (s.initialInput) {

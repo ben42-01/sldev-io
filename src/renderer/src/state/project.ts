@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ProjectTarget } from '@shared/types'
 import { projectTargetKey } from '@shared/workspaceTarget'
 import { clearToast, toast } from '../components/Toast'
+import type { TargetPlace } from '../lib/terminals'
 import { createStore, useStore } from './store'
 
 /**
@@ -121,9 +122,11 @@ export function refreshContainerTargets(): void {
 
 /**
  * A folder's "Run in container" setting changed: every folder's target is asked again (a parent's setting covers its
- * subfolders and worktrees), so the hint, agents and hook info follow at once. Open terminals keep where they started.
+ * subfolders and worktrees), so the hint, agents and hook info follow at once. Open terminals keep where they started,
+ * and say so with a Restart button (never restarted without that click).
  */
 export async function setProjectContainer(folder: string, container: string | null): Promise<void> {
+  const before = await placeOf(folder)
   try {
     await window.api.project.setContainer(folder, container)
   } finally {
@@ -132,6 +135,21 @@ export async function setProjectContainer(folder: string, container: string | nu
     for (const f of [...keys.keys()]) void projectTarget(f).catch(() => undefined)
     distros.set((s) => ({ version: s.version + 1 }))
   }
+  const after = await placeOf(folder)
+  // loaded here, not at the top: this module stays free of xterm (unit tests import it in node)
+  if (before && after && before.key !== after.key) (await import('../lib/terminals')).noteProjectMoved(folder, before, after)
+}
+
+/** Where `folder` runs now as a TargetPlace, or null when its target couldn't be read. */
+async function placeOf(folder: string): Promise<TargetPlace | null> {
+  const t = await projectTarget(folder).catch(() => null)
+  return t && { key: projectTargetKey(t), label: targetPlace(t) }
+}
+
+/** Where a target runs, as a sentence says it: `on this computer`, `in the container dev`, `in the WSL distro Ubuntu`. */
+export function targetPlace(t: ProjectTarget): string {
+  if (t.kind === 'docker') return `in the container ${t.container}`
+  return t.kind === 'wsl' && t.version === 2 ? `in the WSL distro ${t.distro}` : 'on this computer'
 }
 
 /** The Start button next to "isn't running": starts the container by name, then the hints ask again. */
