@@ -12,6 +12,8 @@ import { openSetup } from '../state/setup'
 import { AboutSection } from '../components/About'
 import { AgentProfiles } from '../components/AgentProfiles'
 import { PhoneSettingsSection } from '../components/PhoneSettings'
+import { ContainerPicker } from '../components/ContainerPicker'
+import { basename } from '../lib/paths'
 import { useKinds } from '../state/missionKinds'
 
 export function SettingsPanel(): React.JSX.Element {
@@ -33,6 +35,13 @@ export function SettingsPanel(): React.JSX.Element {
     <div className="panel-page settings" ref={page}>
       <div className="panel-page-head"><h2>Settings</h2></div>
       <SectionNav page={page} />
+      {s.rootFolder && (
+        <section id="settings-project">
+          <h3>Project</h3>
+          <div className="muted small">For {basename(s.rootFolder)}, the open folder. Kept on this computer, not in the repository.</div>
+          <ContainerPicker root={s.rootFolder} />
+        </section>
+      )}
       <section>
         <h3>Appearance</h3>
         <ThemePicker />

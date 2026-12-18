@@ -10331,3 +10331,22 @@ button.cg-pr:focus-visible {
 .mission-model svg {
   vertical-align: -1px;
 }
+
+/* Settings → Project → Run in container: the select and its refresh, the mapping under it */
+.container-picker .field-row {
+  align-items: center;
+  max-width: 420px;
+}
+.container-picker .field-row select {
+  flex: 1;
+  min-width: 0;
+}
+.container-mapping {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.container-mapping code {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}

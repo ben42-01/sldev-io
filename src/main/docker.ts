@@ -1,6 +1,7 @@
 import { homedir } from 'os'
-import type { ContainerProjectTarget, DockerAction, DockerContainer, DockerList } from '@shared/types'
-import { containerProblem, INSPECT_FORMAT, parseInspect, type ContainerStatus } from '@shared/containers'
+import { realpath, stat } from 'fs/promises'
+import type { ContainerProjectTarget, ContainerSetting, DockerAction, DockerContainer, DockerList } from '@shared/types'
+import { containerCandidates, containerProblem, INSPECT_FORMAT, parseInspect, type ContainerCandidate, type ContainerChoices, type ContainerStatus } from '@shared/containers'
 import type { WorkspaceTarget } from '@shared/workspaceTarget'
 import { whichAsync } from './editors'
 import * as proc from './exec'
@@ -96,4 +97,36 @@ export async function startContainer(name: string): Promise<void> {
   if (status.state === 'running') return
   if (!status.id) throw new Error(containerProblem(name, status) ?? `Couldn't find the container "${name}".`)
   await containerAction(status.id, 'start')
+}
+
+/**
+ * The running containers that bind-mount `folder` (or a parent of it), for the "Run in container" picker, with the
+ * mapping and the user filled in: the container's own user, else the owner (uid:gid) of the folder on this computer,
+ * so files written in the mount stay the host user's. Docker projects run on Linux only (Decision 7).
+ */
+export async function containersForFolder(folder: string, platform: NodeJS.Platform = process.platform): Promise<ContainerChoices> {
+  if (platform !== 'linux') return { kind: 'unsupported', platform }
+  if (!folder.startsWith('/')) return { kind: 'ok', candidates: [] }
+  if (!(await whichAsync('docker'))) return { kind: 'no-docker', error: 'Docker is not installed.' }
+  const ps = await run('docker', ['ps', '-q', '--no-trunc'], homedir(), 15000)
+  if (ps.code !== 0) return { kind: 'no-docker', error: ps.stderr.trim().split('\n')[0] || 'Could not reach the Docker daemon.' }
+  const ids = ps.stdout.split(/\s+/).filter((id) => ID.test(id))
+  if (!ids.length) return { kind: 'ok', candidates: [] }
+  const r = await run('docker', ['inspect', '--type', 'container', ...ids], homedir(), 15000)
+  // a container that stopped between ps and inspect makes inspect fail for it but still print the others
+  if (r.code !== 0 && !r.stdout.trim()) return { kind: 'no-docker', error: r.stderr.trim().split('\n')[0] || 'docker inspect failed.' }
+  const real = await realpath(folder).catch(() => folder)
+  const found = containerCandidates(r.stdout, folder, [real])
+  const owner = found.some((c) => !c.user) ? await stat(folder).then((s) => `${s.uid}:${s.gid}`, () => undefined) : undefined
+  return { kind: 'ok', candidates: found.map((c) => (c.user || !owner ? c : { ...c, user: owner })) }
+}
+
+/** The setting a picked candidate saves: looked up again now, so only a running container that mounts the folder is saved. */
+export async function containerSettingFrom(folder: string, container: string): Promise<ContainerSetting> {
+  const choices = await containersForFolder(folder)
+  if (choices.kind === 'unsupported') throw new Error('Docker projects run on Linux only.')
+  if (choices.kind === 'no-docker') throw new Error(choices.error)
+  const c: ContainerCandidate | undefined = choices.candidates.find((x) => x.container === container)
+  if (!c) throw new Error(`The container "${container}" isn't running or doesn't mount ${folder}.`)
+  return { kind: 'docker', container: c.container, mounts: c.mounts, ...(c.user ? { user: c.user } : {}) }
 }
