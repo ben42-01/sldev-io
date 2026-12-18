@@ -1,15 +1,28 @@
 import type { ProjectTarget } from './types'
 
 /**
- * Where a project's processes run: on this machine, in a WSL distro, or (later) in a container. Pure: no fs,
- * no env, no process. src/main/exec.ts is the only place that turns a target into a spawn; everything here
- * is the mapping it needs (paths both ways, the argv for wsl.exe, wsl.exe's list output).
+ * Where a project's processes run: on this machine, in a WSL distro, or in a running Docker container that mounts
+ * the project. Pure: no fs, no env, no process. src/main/exec.ts is the only place that turns a target into a spawn;
+ * everything here is the mapping it needs (paths both ways, the argv for wsl.exe and `docker exec`, wsl.exe's list
+ * output).
  */
 
 export type WorkspaceTarget =
   | { kind: 'local' }
   | { kind: 'wsl'; distro: string }
-  | { kind: 'docker'; container: string; mounts: { host: string; inside: string }[] }
+  | DockerTarget
+
+/**
+ * A running container whose bind mounts hold the project. `mounts`: host folder → where the container sees it.
+ * `user`: `uid:gid` (or a name) every process runs as (`docker exec -u`), so files written in the mount stay owned by
+ * the host's user; absent, the container's default user.
+ */
+export interface DockerTarget {
+  kind: 'docker'
+  container: string
+  mounts: { host: string; inside: string }[]
+  user?: string
+}
 
 export interface PathOptions {
   /**
@@ -36,6 +49,15 @@ export function driveRootOf(root: string | undefined): string {
 export interface WrapOptions extends PathOptions {
   /** the wsl.exe to run (tests point it at a fake); main reads it from SLDEV_WSL_EXE */
   wslExe?: string
+  /** the docker CLI to run; `docker` from PATH when absent */
+  dockerExe?: string
+  /**
+   * Docker: the names of the variables the spawn adds, each passed as `-e NAME` with no value, so `docker` takes the
+   * value from its own environment (the spawn's env) and no token shows on a command line. A name with `=` throws.
+   */
+  env?: readonly string[]
+  /** Docker: a terminal (`-t`); ptys only, never a piped process */
+  tty?: boolean
 }
 
 export interface HostCommand {
@@ -44,8 +66,6 @@ export interface HostCommand {
   /** where the host process starts; undefined for wsl, whose folder goes in `--cd` */
   cwd: string | undefined
 }
-
-const DOCKER = "Docker projects aren't supported yet"
 
 /** The variable main passes the distro's interactive PATH in (read once with `bash -lic`, see src/main/wsl.ts). */
 export const WSL_PATH_VAR = 'SLDEV_WSL_PATH'
@@ -102,7 +122,7 @@ export function toTarget(target: WorkspaceTarget, hostPath: string, opts: PathOp
     case 'local':
       return hostPath
     case 'docker':
-      throw new Error(DOCKER)
+      return throughMounts(target, hostPath, 'host', 'inside')
     case 'wsl': {
       const unc = isWslPath(hostPath, opts)
       if (unc) {
@@ -138,7 +158,7 @@ export function toHost(target: WorkspaceTarget, targetPath: string, opts: HostOp
     case 'local':
       return targetPath
     case 'docker':
-      throw new Error(DOCKER)
+      return throughMounts(target, targetPath, 'inside', 'host')
     case 'wsl': {
       if (!targetPath.startsWith('/')) throw new Error(`${targetPath} isn't an absolute path in the WSL distro ${target.distro}.`)
       if (underRoot(targetPath, opts) !== null) return targetPath
@@ -159,7 +179,8 @@ export function toHost(target: WorkspaceTarget, targetPath: string, opts: HostOp
  * How the host starts `argv` in the target. Local: exactly the argv and folder the caller gave. WSL:
  * `wsl.exe -d <distro> --cd <dir> --exec bash -lc 'exec "$@"' sldev …argv`. `--exec`, not `--`: after `--`
  * wsl.exe hands the rest to the distro's default shell, which would parse quotes, `$` and globs in a prompt.
- * Elements are never joined, quoted or escaped here.
+ * Docker: `docker exec -i [-t] [-u <user>] [-w <dir inside>] [-e NAME…] <container> …argv`; docker execs the argv
+ * itself, no shell. Elements are never joined, quoted or escaped here.
  */
 export function wrapArgv(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: WrapOptions = {}): HostCommand {
   if (!argv.length || !argv[0]) throw new Error('Nothing to run')
@@ -167,7 +188,7 @@ export function wrapArgv(target: WorkspaceTarget, argv: string[], cwd: string | 
     case 'local':
       return { file: argv[0], args: argv.slice(1), cwd }
     case 'docker':
-      throw new Error(DOCKER)
+      return { file: dockerExe(opts), args: [...dockerHead(target, cwd, opts), ...argv], cwd: undefined }
     case 'wsl':
       return { file: wslExe(opts), args: [...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', ...argv], cwd: undefined }
   }
@@ -178,14 +199,15 @@ export function wrapArgv(target: WorkspaceTarget, argv: string[], cwd: string | 
  * for local ones. Null for local: callers keep today's platform shell. In WSL it runs as the argv `bash -c
  * <command>` through the same exec script as any argv: the command is parsed exactly as typed, and the inner bash
  * gets one simple command to exec. A two-line script (prelude, then the command) made bash before 5.1 fork the
- * command, so a kill reached bash and left the command running in the distro.
+ * command, so a kill reached bash and left the command running in the distro. In a container: `sh -lc <command>`
+ * after the same `docker exec` head as an argv (sh, since a container may have no bash).
  */
 export function shellArgv(target: WorkspaceTarget, command: string, cwd?: string, opts: WrapOptions = {}): string[] | null {
   switch (target.kind) {
     case 'local':
       return null
     case 'docker':
-      throw new Error(DOCKER)
+      return [dockerExe(opts), ...dockerHead(target, cwd, opts), 'sh', '-lc', command]
     case 'wsl':
       return [wslExe(opts), ...wslHead(target, cwd, opts), '--exec', 'bash', '-lc', EXEC_ARGS, 'sldev', 'bash', '-c', command]
   }
@@ -210,6 +232,52 @@ export function targetForPath(path: string | undefined, opts: ResolveOptions): W
 }
 
 const wslExe = (opts: WrapOptions): string => opts.wslExe || 'wsl.exe'
+
+const dockerExe = (opts: WrapOptions): string => opts.dockerExe || 'docker'
+
+// docker's own rules for names (ids are hex, so they pass too): never starting with `-`, which docker would read as a flag
+const CONTAINER_NAME = /^[A-Za-z0-9][\w.-]*$/
+const ENV_NAME = /^[^=\0]+$/
+
+/**
+ * `exec -i [-t] [-u <user>] [-w <dir>] [-e NAME…] <container>`. Without a folder no `-w`: the container's own working
+ * directory. Env names only, never `NAME=value` (the value would show in `ps` and in docker's logs).
+ */
+function dockerHead(target: DockerTarget, cwd: string | undefined, opts: WrapOptions): string[] {
+  if (!CONTAINER_NAME.test(target.container)) throw new Error(`"${target.container}" isn't a container name.`)
+  const head = ['exec', '-i']
+  if (opts.tty) head.push('-t')
+  if (target.user) head.push('-u', target.user)
+  if (cwd) head.push('-w', toTarget(target, cwd))
+  for (const name of opts.env ?? []) {
+    if (!ENV_NAME.test(name)) throw new Error(`"${name}" isn't a variable name: only names go on docker's command line.`)
+    head.push('-e', name)
+  }
+  head.push(target.container)
+  return head
+}
+
+/** `/a/b/` → `/a/b`; `/` → `` (so `${base}/rest` still reads right) */
+const noTrailing = (p: string): string => p.replace(/\/+$/, '')
+
+/**
+ * A path from one side of a container's mounts to the other: the mount whose `from` folder holds it most deeply wins,
+ * so a mount nested in another (`/repo` and `/repo/node_modules`) maps to its own place. Absolute POSIX paths only
+ * (Docker projects run on Linux); outside every mount, it throws.
+ */
+function throughMounts(target: DockerTarget, p: string, from: 'host' | 'inside', to: 'host' | 'inside'): string {
+  const side = from === 'host' ? 'on this computer' : 'in the container'
+  if (!p.startsWith('/')) throw new Error(`${p} isn't an absolute path ${side}.`)
+  let best: { base: string; to: string } | null = null
+  for (const m of target.mounts) {
+    if (!m[from].startsWith('/') || !m[to].startsWith('/')) continue
+    const base = noTrailing(m[from])
+    if ((p === base || p === `${base}/` || p.startsWith(`${base}/`) || base === '') && (!best || base.length > best.base.length)) best = { base, to: noTrailing(m[to]) }
+  }
+  if (!best) throw new Error(`${p} isn't in a folder the container ${target.container} mounts, so it can't be reached ${from === 'host' ? 'from the container' : 'from this computer'}.`)
+  const rest = noTrailing(p.slice(best.base.length))
+  return `${best.to}${rest}` || '/'
+}
 
 /** Without a folder, `--cd ~`: otherwise wsl.exe translates the app's own working directory, wherever it started. */
 function wslHead(target: { distro: string }, cwd: string | undefined, opts: PathOptions): string[] {

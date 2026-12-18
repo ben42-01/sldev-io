@@ -104,9 +104,19 @@ export function setDistroPath(distro: string, path: string | null): void {
   else distroPaths.delete(distro.toLowerCase())
 }
 
-/** The host-side program, arguments and folder for an argv in a target. */
-function hostCommand(target: WorkspaceTarget, argv: string[], cwd: string | undefined): HostCommand {
-  return target.kind === 'local' ? wrapArgv(target, argv, cwd) : wrapArgv(target, argv, cwd, wslOptions(target))
+/** The host-side program, arguments and folder for an argv in a target, given the env the spawn will have. */
+function hostCommand(target: WorkspaceTarget, argv: string[], cwd: string | undefined, env: NodeJS.ProcessEnv | undefined): HostCommand {
+  return target.kind === 'local' ? wrapArgv(target, argv, cwd) : wrapArgv(target, argv, cwd, wrapOptions(target, env))
+}
+
+/**
+ * What wrapArgv/shellArgv need for a non-local target: wsl.exe and the path options for WSL; for docker the names of
+ * the variables the spawn adds (`-e NAME`, values from the env the docker CLI is spawned with) and the test's docker.
+ */
+function wrapOptions(target: WorkspaceTarget, env: NodeJS.ProcessEnv | undefined, tty = false): WrapOptions {
+  if (target.kind !== 'docker') return wslOptions(target)
+  // a name with `=` (Windows' hidden `=C:` entries) would read as NAME=value on docker's command line
+  return { env: addedNames(env).filter((k) => !k.includes('=')), tty }
 }
 
 /** Host variables that must not replace the distro's own (WSL builds its PATH itself), or that only mean something on Windows. */
@@ -122,9 +132,20 @@ export function wslEnv<T extends NodeJS.ProcessEnv>(env: T | undefined): T | und
   if (!env) return env
   const listed = (env.WSLENV ?? process.env.WSLENV ?? '').split(':').filter(Boolean)
   const names = new Set(listed.map((e) => e.split('/')[0].toUpperCase()))
-  const added = Object.keys(env).filter((k) => env[k] !== undefined && env[k] !== process.env[k] && !HOST_ONLY.has(k.toUpperCase()) && !names.has(k.toUpperCase()))
+  const added = addedNames(env).filter((k) => !names.has(k.toUpperCase()))
   if (!added.length) return env
   return { ...env, WSLENV: [...listed, ...added.map((k) => `${k}/u`)].join(':') }
+}
+
+/**
+ * The variables a spawn sets on top of the app's own environment (GIT_TERMINAL_PROMPT, CI, a mission's hook token…),
+ * without the host-only ones. They're what has to cross into a target that doesn't inherit the host's environment:
+ * WSLENV lists them for a distro, `docker exec -e NAME` for a container (no value on the command line: docker reads it
+ * from the env it's spawned with).
+ */
+export function addedNames(env: NodeJS.ProcessEnv | undefined): string[] {
+  if (!env) return []
+  return Object.keys(env).filter((k) => env[k] !== undefined && env[k] !== process.env[k] && !HOST_ONLY.has(k.toUpperCase()))
 }
 
 /** The env for a spawn in `target`: as given locally; in WSL with the distro's PATH (when read) and WSLENV naming what crosses. */
@@ -164,7 +185,7 @@ export interface ExecOutput {
 export function exec(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: ExecOptions = {}): Promise<ExecOutput> {
   let cmd: HostCommand
   try {
-    cmd = hostCommand(target, argv, cwd)
+    cmd = hostCommand(target, argv, cwd, opts.env)
   } catch (e) {
     return Promise.reject(e)
   }
@@ -188,7 +209,7 @@ export function exec(target: WorkspaceTarget, argv: string[], cwd: string | unde
 
 /** A program whose output is read as it comes (progress, counting). Throws when the target can't run here. */
 export function spawnProcess(target: WorkspaceTarget, argv: string[], cwd: string | undefined, opts: Omit<SpawnOptionsWithoutStdio, 'cwd'> = {}): ChildProcessWithoutNullStreams {
-  const cmd = hostCommand(target, argv, cwd)
+  const cmd = hostCommand(target, argv, cwd, opts.env)
   return childProcess.spawn(cmd.file, cmd.args, defined({ ...opts, cwd: cmd.cwd, env: targetEnv(target, opts.env) }))
 }
 
@@ -198,11 +219,11 @@ export interface ShellOptions {
   env?: NodeJS.ProcessEnv
 }
 
-/** A typed command line run to the end: the platform shell locally, `bash -lc` in WSL. */
+/** A typed command line run to the end: the platform shell locally, `bash -lc` in WSL, `sh -lc` in a container. */
 export function execShell(target: WorkspaceTarget, command: string, cwd: string, opts: ShellOptions = {}): Promise<{ error: ExecError | null; stdout: string; stderr: string }> {
   let wsl: string[] | null
   try {
-    wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions(target))
+    wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wrapOptions(target, opts.env))
   } catch (e) {
     return Promise.reject(e)
   }
@@ -219,7 +240,7 @@ export function execShell(target: WorkspaceTarget, command: string, cwd: string,
  * timeout can kill what the shell started too.
  */
 export function spawnShell(target: WorkspaceTarget, command: string, cwd: string, opts: { env?: NodeJS.ProcessEnv; detached?: boolean } = {}): ChildProcessWithoutNullStreams {
-  const wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wslOptions(target))
+  const wsl = target.kind === 'local' ? null : shellArgv(target, command, cwd, wrapOptions(target, opts.env))
   if (!wsl) return childProcess.spawn(command, defined({ cwd, shell: true, detached: opts.detached, env: opts.env, windowsHide: true }))
   return childProcess.spawn(wsl[0], wsl.slice(1), defined({ detached: opts.detached, env: targetEnv(target, opts.env), windowsHide: true }))
 }
@@ -297,21 +318,25 @@ export interface LaunchSystem {
   fs?: LaunchFs
 }
 
+/** A container's interactive shell: docker exec sets no SHELL, and a slim image may have no bash. */
+const DOCKER_SHELL = 'exec "${SHELL:-$(command -v bash || echo sh)}" -l'
+
 export interface PtyLaunch extends Launch {
   cwd: string
-  /** set for a WSL target: the env with WSLENV naming what crosses into the distro; spawn with it */
+  /** set for a WSL target (the env with WSLENV naming what crosses into the distro) and a docker one; spawn with it */
   env?: Record<string, string>
 }
 
 /**
  * What node-pty spawns for a terminal: a shell, a typed command line or an argv. Locally that's the shell, the
  * agent's own program (resolveLaunch: .exe/.cmd handling) and the folder (home when it's gone). In WSL it's
- * wsl.exe with the argv after `--exec`, so only wsl.exe itself is looked up, and the folder goes in `--cd`.
+ * wsl.exe with the argv after `--exec`, so only wsl.exe itself is looked up, and the folder goes in `--cd`. In a
+ * container it's `docker exec -it` with the variables the terminal adds named in `-e`, the folder in `-w`.
  */
 export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: Record<string, string>, sys: LaunchSystem = {}): PtyLaunch {
   const platform = sys.platform ?? process.platform
   if (target.kind !== 'local') {
-    const wslOpts = wslOptions(target)
+    const wslOpts = wrapOptions(target, env, true)
     let argv: string[]
     // A mission's agent starts only once the distro's PATH was read (the renderer waits for its hook info, which
     // reads it): without it the first `claude` on bash -lc's PATH can be the Windows one under the drive root.
@@ -323,10 +348,10 @@ export function ptyLaunch(target: WorkspaceTarget, opts: PtyCreateOptions, env: 
       argv = [w.file, ...w.args]
     } else {
       // no command: the distro user's own shell, as a login shell
-      argv = shellArgv(target, opts.command || 'exec "${SHELL:-bash}" -l', opts.cwd, wslOpts)!
+      argv = shellArgv(target, opts.command || (target.kind === 'docker' ? DOCKER_SHELL : 'exec "${SHELL:-bash}" -l'), opts.cwd, wslOpts)!
     }
     // an interactive shell builds its own PATH from .bashrc; a command gets the distro's PATH read at the start
-    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir(), env: opts.command ? targetEnv(target, env) : wslEnv(env) }
+    return { ...resolveLaunch(argv, env, platform, sys.fs), cwd: homedir(), env: opts.command || target.kind === 'docker' ? targetEnv(target, env) : wslEnv(env) }
   }
   const def = defaultShell(platform)
   let file = opts.shell ?? def.shell
