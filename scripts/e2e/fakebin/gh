@@ -30,6 +30,11 @@ if [ -n "$FAKE_GH_SHIP" ]; then
     echo "Squashed and merged pull request #$3"; exit 0
   fi
 fi
+# the board's tracker: FAKE_GH_ISSUES=<file> keeps issues and labels in a JSON file (scripts/e2e/fake-issues.cjs)
+if [ -n "$FAKE_GH_ISSUES" ]; then
+  node "$(dirname "$0")/../fake-issues.cjs" "$@"; code=$?
+  [ $code -ne 2 ] && exit $code
+fi
 # a mission card's PR, found by the branch it was pushed from: #21, in the state pr-state.txt says
 # (pr-state-<branch, / as ->.txt overrides it for one branch, so one card's PR can merge while another's stays open).
 # Only the board's own question (--json number,state): the GitHub stats panel's branch PRs fall through to the list below

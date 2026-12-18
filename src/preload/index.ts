@@ -252,6 +252,15 @@ const api = {
     /** ok: taken, the file goes; not ok: renamed to .bad */
     settle: (root: string, name: string, ok: boolean): Promise<void> => ipcRenderer.invoke('sldevSkills:settle', root, name, ok)
   },
+  /** the board's tracker: GitHub issues with the agent: labels, through the user's gh (src/shared/tracker.ts) */
+  tracker: {
+    list: (cwd: string, labels: string[]): Promise<GhIssue[]> => ipcRenderer.invoke('tracker:list', cwd, labels),
+    ensureLabels: (cwd: string, labels: Array<{ name: string; color: string; description: string }>): Promise<void> => ipcRenderer.invoke('tracker:ensureLabels', cwd, labels),
+    setStatus: (cwd: string, n: number, add: string, remove: string[]): Promise<void> => ipcRenderer.invoke('tracker:setStatus', cwd, n, add, remove),
+    comment: (cwd: string, n: number, body: string): Promise<void> => ipcRenderer.invoke('tracker:comment', cwd, n, body),
+    /** which of these issue numbers are still open */
+    open: (cwd: string, numbers: number[]): Promise<number[]> => ipcRenderer.invoke('tracker:open', cwd, numbers)
+  },
   gh: {
     repo: (cwd: string): Promise<GhRepoInfo> => ipcRenderer.invoke('gh:repo', cwd),
     workflows: (cwd: string): Promise<GhWorkflow[]> => ipcRenderer.invoke('gh:workflows', cwd),

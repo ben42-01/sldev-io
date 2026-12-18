@@ -222,6 +222,12 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   (`SHARED` in `src/shared/board.ts`); runs, missions, state and spend stay local. The file is read before it is ever written
   (focus, every tick, before each write), merged card by card by `updatedAt`, deletions kept as tombstones. Conflict markers or
   bad JSON stop the sync with the reason on the board and the file untouched. The app never commits it.
+- **Board tracked in GitHub issues** (`src/shared/tracker.ts`, opt-in per project, plan in docs/github-tracker.md): open issues with an
+  `agent:` label are the cards, merged in at the PR rhythm; the app writes only status labels (working/review/blocked/proposed) and one
+  comment each for the PR and a card that couldn't start, never edits or closes an issue. `agent:ready` is written only as the direct
+  result of a person's move (`personMoved`: drag or Approve), never by a poll, tool, agent or automation. A label change seen on GitHub
+  moves a card only between Proposed, Agent ready and Backlog and never while its work runs; `tracked.label` (what GitHub last said)
+  tells a person's change from the app's own pending write. `Blocked by: #n` lines are the order; open issues off the board are `waitsOn`.
 - **Evals** (`src/shared/evals.ts`, Mission Control → Evals): every attempt gets its own worktree from the eval's `base`
   (default: HEAD when the run started), setup is committed before the agent starts so the diff is the agent's alone, and the
   agent runs in print mode with the factory's unattended mode. Checks run after it exits; a judge is a second print-mode

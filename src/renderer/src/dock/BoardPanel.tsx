@@ -1,9 +1,10 @@
 import { ChevronDown, CheckCheck, CircleDot, GitBranch, Plus, RefreshCw, Settings2, Sparkles, SquareKanban, Tag, Trash2 } from 'lucide-react'
 import { BoardView, openBoardDialog } from '../components/BoardView'
 import { showContextMenu, type MenuItem } from '../components/ContextMenu'
-import { approve, refreshPrs, setBoardSync, syncBoardFiles, useBoardItems, useBoardSettings, useStoryJobs } from '../state/board'
+import { approve, refreshPrs, refreshTracker, setBoardSync, setBoardTracker, syncBoardFiles, useBoardItems, useBoardSettings, useStoryJobs } from '../state/board'
 import { confirmAction } from '../components/Modal'
 import { unreleased } from '@shared/board'
+import { trackerLabels } from '@shared/tracker'
 import { useStore } from '../state/store'
 import { workspace } from '../state/workspace'
 import { basename } from '../lib/paths'
@@ -27,6 +28,18 @@ async function shareFlow(root: string | null): Promise<void> {
   if (ok) setBoardSync(root, true)
 }
 
+async function trackFlow(root: string | null): Promise<void> {
+  if (!root) return
+  const l = trackerLabels(undefined)
+  const ok = await confirmAction({
+    title: 'Track the board in GitHub issues?',
+    message: `Open issues labelled ${l.proposed} or ${l.ready} come onto the board, in Proposed and Agent ready, and follow their issue: title, details, priority and "Blocked by: #12" lines. As the work moves, the app sets ${l.working}, ${l.review} and ${l.blocked} on the issue and comments once with the pull request or the reason it couldn't start. Labels the repository lacks are created. Asked through your GitHub CLI every 5 minutes while the app is open.`,
+    keeps: [`${l.ready}: only you set it, on GitHub or by moving a card to Agent ready here`, 'The issue’s title and text: the app never edits them, and never closes an issue (its pull request’s merge does)', 'Pushing and merging: still only on your click'],
+    confirmLabel: 'Track in GitHub issues'
+  })
+  if (ok) await setBoardTracker(root, true)
+}
+
 export function BoardPanel(): React.JSX.Element {
   const root = useStore(workspace, (w) => w.rootFolder)
   const items = useBoardItems(root)
@@ -41,7 +54,8 @@ export function BoardPanel(): React.JSX.Element {
     count('ready') && `${count('ready')} agent ready`,
     count('progress') && `${count('progress')} in progress`,
     `pick-up ${settings.pickup ? 'on' : 'off'}`,
-    settings.sync && 'shared in git'
+    settings.sync && 'shared in git',
+    settings.tracker && 'tracked in GitHub issues'
   ]
     .filter(Boolean)
     .join(' · ')
@@ -60,7 +74,11 @@ export function BoardPanel(): React.JSX.Element {
     settings.sync
       ? { label: 'Stop sharing the board through git', icon: <GitBranch size={13} />, run: () => root && setBoardSync(root, false) }
       : { label: 'Share the board through git…', icon: <GitBranch size={13} />, run: () => void shareFlow(root) },
-    ...(settings.sync ? [{ label: 'Read .sldev/board.json now', icon: <RefreshCw size={13} />, run: syncBoardFiles }] : [])
+    ...(settings.sync ? [{ label: 'Read .sldev/board.json now', icon: <RefreshCw size={13} />, run: syncBoardFiles }] : []),
+    settings.tracker
+      ? { label: 'Stop tracking GitHub issues', icon: <CircleDot size={13} />, run: () => root && void setBoardTracker(root, false) }
+      : { label: 'Track in GitHub issues…', icon: <CircleDot size={13} />, run: () => void trackFlow(root) },
+    ...(settings.tracker ? [{ label: 'Read GitHub issues now', icon: <RefreshCw size={13} />, run: refreshTracker }] : [])
   ]
   return (
     <div className="mc board-panel">
