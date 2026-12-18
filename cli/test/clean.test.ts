@@ -99,4 +99,19 @@ describe('sldev clean', () => {
     expect(lines).toContain(`remove worktree feature/orphan: ${orphan.path}`)
     expect(lines).not.toContain('app-mission')
   })
+
+  it('finds orphans among a docker project’s worktrees in <repo>/.sldev/worktrees too', async () => {
+    const dir = join(repo, '.sldev', 'worktrees')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.gitignore'), '*\n')
+    git(repo, 'worktree', 'add', '-q', '-b', 'sldev/x', join(dir, 'x'), 'main')
+    git(repo, 'worktree', 'add', '-q', '-b', 'sldev/kept', join(dir, 'kept'), 'main')
+    // not sldev's: a worktree the user made elsewhere in the repository
+    git(repo, 'worktree', 'add', '-q', '-b', 'mine', join(repo, 'elsewhere'), 'main')
+    writeFileSync(join(data, 'factory-runs.json'), JSON.stringify({ runs: [{ id: 'r1', worktree: { path: join(dir, 'kept') } }] }))
+    const lines = describeClean(await planClean([], [], { appDataDir: data, repo, orphans: true })).join('\n')
+    expect(lines).toContain(`worktree sldev/x: ${join(dir, 'x')}`)
+    expect(lines).not.toContain('sldev/kept')
+    expect(lines).not.toContain('elsewhere')
+  })
 })
