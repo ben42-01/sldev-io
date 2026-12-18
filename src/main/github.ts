@@ -163,6 +163,46 @@ export async function listIssues(cwd: string, label?: string): Promise<GhIssue[]
   return list.map((i) => ({ ...i, labels: (i.labels ?? []).map((l) => l.name) }))
 }
 
+// ── the board's tracker: GitHub issues with the agent: labels (src/shared/tracker.ts) ──
+
+/** The open issues carrying any of `labels`, once each (one call per label: gh's --label means all of them). */
+export async function trackedIssues(cwd: string, labels: string[]): Promise<GhIssue[]> {
+  const seen = new Map<number, GhIssue>()
+  for (const label of labels) {
+    const list = await ghJson<Array<Omit<GhIssue, 'labels'> & { labels?: { name: string }[] }>>(['issue', 'list', '--state', 'open', '--limit', '200', '--label', label, '--json', 'number,title,body,url,labels'], cwd, [])
+    for (const i of list) seen.set(i.number, { ...i, body: i.body ?? '', labels: (i.labels ?? []).map((l) => l.name) })
+  }
+  return [...seen.values()].sort((a, b) => a.number - b.number)
+}
+
+/** Creates the labels the repository doesn't have yet (status writes fail on a missing one); existing ones stay as they are. */
+export async function ensureLabels(cwd: string, labels: Array<{ name: string; color: string; description: string }>): Promise<void> {
+  const have = await ghJson<Array<{ name: string }>>(['label', 'list', '--limit', '500', '--json', 'name'], cwd, [])
+  const names = new Set(have.map((l) => l.name.toLowerCase()))
+  for (const l of labels) {
+    if (names.has(l.name.toLowerCase())) continue
+    const r = await gh(['label', 'create', l.name, '--color', l.color, '--description', l.description], cwd)
+    if (r.code !== 0 && !/already exists/i.test(r.stderr)) throw new Error(r.stderr.trim() || `Couldn't create the label ${l.name}`)
+  }
+}
+
+/** One status change on issue `n`: add a label, take the others off. Nothing else on the issue changes. */
+export async function setIssueStatus(cwd: string, n: number, add: string, remove: string[]): Promise<void> {
+  const r = await gh(['issue', 'edit', String(n), '--add-label', add, ...(remove.length ? ['--remove-label', remove.join(',')] : [])], cwd)
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `Couldn't label issue #${n}`)
+}
+
+export async function commentIssue(cwd: string, n: number, body: string): Promise<void> {
+  const r = await gh(['issue', 'comment', String(n), '--body', body], cwd)
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `Couldn't comment on issue #${n}`)
+}
+
+/** Which of these issues are still open (the ones a tracked issue waits for that aren't on the board). One gh can't read counts as open. */
+export async function openIssues(cwd: string, numbers: number[]): Promise<number[]> {
+  const states = await Promise.all(numbers.slice(0, 20).map((n) => ghJson<{ state?: string } | null>(['issue', 'view', String(n), '--json', 'state'], cwd, null).then((r) => r?.state?.toUpperCase() ?? 'OPEN', () => 'OPEN')))
+  return numbers.slice(0, 20).filter((_, i) => states[i] !== 'CLOSED')
+}
+
 /** A pull request's state: OPEN, MERGED or CLOSED; null when gh can't tell. */
 export async function prState(cwd: string, n: number): Promise<'OPEN' | 'MERGED' | 'CLOSED' | null> {
   const r = await ghJson<{ state?: string } | null>(['pr', 'view', String(n), '--json', 'state'], cwd, null)

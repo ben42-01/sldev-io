@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { SkillsHint } from './SkillsHint'
 import { ArrowUp, ArrowDown, Bot, Brain, Check, CheckCheck, CircleDot, ClipboardCopy, Ellipsis, Factory, GitMerge, GitPullRequest, Hourglass, Link2, ListChecks, Play, Plus, RefreshCw, Network, Search, Settings2, Sparkles, SquareKanban, Tag, Trash2 } from 'lucide-react'
 import { BOARD_COLUMNS, baseMovedBadge, baseMovedDetail, baseMovedShort, baseMovedStrong, blockerText, blockersOf, unmergedDone, boardLabels, columnItems, dependentsOf, importableIssues, matchesItem, parseKeys, parseLabels, releaseNotes, spentText, spentTotal, unreleased, wouldCycle, type BoardColumn, type BoardItem, type BoardPriority, type BoardWork, type StoryJob, type WorkState } from '@shared/board'
+import { DEFAULT_TRACKER_LABELS, TRACKER_STATUSES, trackerLabels, type TrackerStatus } from '@shared/tracker'
 import { missionSignal, runSignal, type Signal } from '@shared/status'
 import { openMissionDetails } from './MissionDetails'
 import { Modal, confirmAction } from './Modal'
@@ -10,7 +11,7 @@ import { showContextMenu, type MenuItem } from './ContextMenu'
 import { StatusDot } from './StatusDot'
 import { Empty, ErrorBanner, Loading } from './States'
 import { useAgents } from '../state/agents'
-import { addItem, approve, board, getItem, importIssues, markReleased, missionsOf, moveTo, prDescriptionOf, refreshPrs, removeItem, saveBoardSettings, startItem, startRetro, syncBoardFiles, updateItem, useBoardItems, useBoardSettings, useStoryJobs, workOf, writeStories } from '../state/board'
+import { addItem, approve, board, getItem, importIssues, markReleased, missionsOf, moveTo, prDescriptionOf, refreshPrs, refreshTracker, removeItem, saveBoardSettings, setBoardTracker, startItem, startRetro, syncBoardFiles, updateItem, useBoardItems, useBoardSettings, useStoryJobs, workOf, writeStories } from '../state/board'
 import { toast } from './Toast'
 import { activatePanel, activePanelId } from '../dock/dockApi'
 import { createStore } from '../state/store'
@@ -47,6 +48,7 @@ export function BoardView({ root }: { root: string | null }): React.JSX.Element 
   const labels = useMemo(() => boardLabels(items), [items])
   const shown = items.filter((i) => matchesItem(i, query, label))
   const syncError = useStore(board, (b) => (root ? b.syncError[root] : ''))
+  const trackerError = useStore(board, (b) => (root ? b.trackerError[root] : ''))
 
   if (!root) return <Empty big icon={<SquareKanban size={22} />} title="No folder open" hint="Open a project folder to plan work for its agents." />
 
@@ -83,6 +85,7 @@ export function BoardView({ root }: { root: string | null }): React.JSX.Element 
       {syncError && (
         <ErrorBanner onRetry={syncBoardFiles}>{syncError}</ErrorBanner>
       )}
+      {trackerError && <ErrorBanner onRetry={refreshTracker}>{trackerError}</ErrorBanner>}
       <div className="board-columns">
         {BOARD_COLUMNS.map((c) => (
           <Column key={c.id} column={c} items={columnItems(shown, c.id)} all={items} total={items.filter((i) => i.column === c.id).length} root={root} pickup={settings.pickup} onOpen={setEditing} jobs={c.id === 'proposed' ? jobs.filter((j) => !j.done) : []} />
@@ -314,6 +317,11 @@ function Card({ item: i, all, onOpen }: { item: BoardItem; all: BoardItem[]; onO
               {unmergedDone(x) && <span className="board-waits-pr"> PR #{x.pr!.number} not merged</span>}
             </span>
           ))}
+        </div>
+      )}
+      {!!i.waitsOn?.length && i.column !== 'done' && (
+        <div className="board-waits" title="Its issue says it is blocked by these open issues, which aren't on the board: pick-up waits until they are closed">
+          <Hourglass size={11} /> Waits for issue {i.waitsOn.map((n) => <span key={n} className="board-key">#{n}</span>)}
         </div>
       )}
       {unblocks.length > 0 && i.column !== 'done' && (
@@ -627,14 +635,19 @@ function WorkFields({ work, onChange }: { work: BoardWork; onChange: (w: BoardWo
   )
 }
 
+const TRACKER_STATUS_TITLE: Record<TrackerStatus, string> = { proposed: 'Proposed', ready: 'Agent ready', working: 'In progress', review: 'Review', blocked: 'Blocked (Backlog)' }
+
 function PickupDialog({ root, onClose }: { root: string; onClose: () => void }): React.JSX.Element {
   const current = useBoardSettings(root)
   const [work, setWork] = useState<BoardWork>(current.work)
   const [parallel, setParallel] = useState(current.parallel)
   const [waitForDone, setWaitForDone] = useState(current.waitForDone !== false)
   const [base, setBase] = useState(current.base ?? '')
+  const [labels, setLabels] = useState(trackerLabels(current.tracker))
   const save = (): void => {
     saveBoardSettings({ ...current, root, work, parallel, waitForDone, base: base.trim() || undefined })
+    const renamed = TRACKER_STATUSES.some((s) => labels[s].trim() !== trackerLabels(current.tracker)[s])
+    if (current.tracker && renamed) void setBoardTracker(root, true, Object.fromEntries(TRACKER_STATUSES.map((s) => [s, labels[s].trim() || DEFAULT_TRACKER_LABELS[s]])))
     onClose()
   }
   return (
@@ -672,6 +685,20 @@ function PickupDialog({ root, onClose }: { root: string; onClose: () => void }):
           <input value={base} onChange={(e) => setBase(e.target.value)} placeholder="the remote's default branch" spellCheck={false} />
           <span className="field-hint">Fetched before each card starts, so it builds on every merged card. If it can't be fetched, the card goes to Backlog with the reason instead of starting from an old copy.</span>
         </label>
+        {current.tracker && (
+          <div className="field">
+            <span>GitHub issue labels</span>
+            <div className="board-tracker-labels">
+              {TRACKER_STATUSES.map((s) => (
+                <label key={s} className="field">
+                  <span>{TRACKER_STATUS_TITLE[s]}</span>
+                  <input value={labels[s]} onChange={(e) => setLabels({ ...labels, [s]: e.target.value })} placeholder={DEFAULT_TRACKER_LABELS[s]} spellCheck={false} aria-label={`Label for ${TRACKER_STATUS_TITLE[s]}`} />
+                </label>
+              ))}
+            </div>
+            <span className="field-hint">The labels this board reads and sets on the repository's issues. Missing ones are created on save. Agent ready is only ever set by you.</span>
+          </div>
+        )}
       </div>
     </Modal>
   )

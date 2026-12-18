@@ -1,5 +1,6 @@
 import { PR_POLL_MS, approveItem, baseMovedCleared, flagBaseMoved, sameBase, type BranchFacts, boardFileText, cardBrief, prDescription, defaultBoardSettings, followPr, followWork, issueCard, itemIntent, mergeBoardFile, moveItem, nextKey, nextPickups, unmergedDone, parseBoardFile, parseLessons, parseStories, resolveAfter, retroPrompt, storiesPrompt, type BoardColumn, type BoardItem, type BoardSettings, type Spent, type StoryJob, type WorkState } from '@shared/board'
 import type { FactoryRun } from '@shared/factory'
+import { mergeIssues, offBoardRefs, personMoved, TRACKER_LABEL_LOOK, TRACKER_STATUSES, trackerLabels, trackerWrites, type TrackerSettings, type TrackerStatus } from '@shared/tracker'
 import type { GhIssue, Mission } from '@shared/types'
 import { NO_TOKENS, addTokens, timeIn, tokenTotal, type TokenUsage } from '@shared/usage'
 import { activatePanel, activePanelId } from '../dock/dockApi'
@@ -18,7 +19,7 @@ import { createStore, useStore } from './store'
  * nothing is pushed: a recipe's pr stage still waits for its click.
  */
 
-export const board = createStore<{ items: BoardItem[]; settings: BoardSettings[]; jobs: StoryJob[]; syncError: Record<string, string> }>({ items: [], settings: [], jobs: [], syncError: {} })
+export const board = createStore<{ items: BoardItem[]; settings: BoardSettings[]; jobs: StoryJob[]; syncError: Record<string, string>; trackerError: Record<string, string> }>({ items: [], settings: [], jobs: [], syncError: {}, trackerError: {} })
 
 export const useBoardItems = (root: string | null): BoardItem[] => {
   const items = useStore(board, (s) => s.items)
@@ -68,7 +69,7 @@ const onBoard = (root: string, title: string): boolean => board.get().items.some
 
 export async function loadBoard(): Promise<void> {
   const data = (await window.api.store.get('board')) ?? { items: [], settings: [] }
-  board.set({ items: data.items ?? [], settings: data.settings ?? [], jobs: data.jobs ?? [], syncError: {} })
+  board.set({ items: data.items ?? [], settings: data.settings ?? [], jobs: data.jobs ?? [], syncError: {}, trackerError: {} })
   for (const s of board.get().settings) if (s.sync) void flushFile(s.root)
   for (const u of unsub) u()
   unsub = [missions.subscribe(scheduleSync), factory.subscribe(scheduleSync)]
@@ -125,15 +126,18 @@ export function moveTo(id: string, column: BoardColumn, before?: string): void {
   const target = before ? items.find((i) => i.id === before) : undefined
   // just above the card it was dropped on; at the bottom otherwise
   const order = target ? target.order - 0.5 : Math.max(0, ...items.filter((i) => i.column === column).map((i) => i.order)) + 1
-  setItems((list) => list.map((i) => (i.id === id ? moveItem(i, column, now(), order) : i)))
-  if (column === 'ready') scheduleTick()
+  // a person's move: on a tracked board, the one thing that lets the app write the ready label on the issue
+  setItems((list) => list.map((i) => (i.id === id ? personMoved(moveItem(i, column, now(), order), column) : i)))
+  if (column === 'ready' || isTracked(id)) scheduleTick()
 }
+
+const isTracked = (id: string): boolean => !!getItem(id)?.tracked
 
 /** Proposed → Agent ready: the person read the story and lets the agents have it. */
 export function approve(ids: string[]): void {
   const t = now()
   const top = Math.max(0, ...board.get().items.filter((i) => i.column === 'ready').map((i) => i.order))
-  setItems((items) => items.map((i) => (ids.includes(i.id) && i.column === 'proposed' ? approveItem(i, t, top + 1 + ids.indexOf(i.id)) : i)))
+  setItems((items) => items.map((i) => (ids.includes(i.id) && i.column === 'proposed' ? personMoved(approveItem(i, t, top + 1 + ids.indexOf(i.id)), 'ready') : i)))
   scheduleTick()
 }
 
@@ -332,6 +336,7 @@ async function tick(): Promise<void> {
     sync()
     syncBoardFiles()
     await checkPrs()
+    await checkTracker()
     await checkBaseMoved()
     for (const s of board.get().settings) {
       for (const i of nextPickups(board.get().items, s)) if (!starting.has(i.id)) await startItem(i.id)
@@ -428,6 +433,7 @@ async function checkBaseMoved(): Promise<void> {
 export function refreshPrs(): void {
   prChecked.clear()
   movedChecked.clear()
+  trackerChecked.clear()
   scheduleTick()
 }
 
@@ -589,6 +595,114 @@ function followRetros(): void {
 /** The cards went out in a release: the next notes start after them. */
 export function markReleased(ids: string[], version: string): void {
   setItems((items) => items.map((i) => (ids.includes(i.id) ? { ...i, released: version, updatedAt: now() } : i)))
+}
+
+// ── GitHub issues as the board's source (src/shared/tracker.ts) ──────────
+
+/** when each tracked project's issues were last listed (not saved: a restart lists them again) */
+const trackerChecked = new Map<string, number>()
+/** projects whose labels were made sure of this session */
+const labelsReady = new Set<string>()
+/** cards with a status write in flight, and when a card's last write failed (tried again after the poll interval) */
+const writing = new Set<string>()
+const writeFailed = new Map<string, number>()
+
+function setTrackerError(root: string, message: string): void {
+  if ((board.get().trackerError[root] ?? '') !== message) board.set((b) => ({ ...b, trackerError: { ...b.trackerError, [root]: message } }))
+}
+
+const labelSpecs = (map: Record<TrackerStatus, string>): Array<{ name: string; color: string; description: string }> => TRACKER_STATUSES.map((s) => ({ name: map[s], ...TRACKER_LABEL_LOOK[s] }))
+
+/**
+ * A tracked board lists its open `agent:` issues at the PR rhythm (5 min, on focus at most every 30 s) and merges them in;
+ * then it writes back the status of each card whose label is behind. Only labels and two kinds of comment are written.
+ */
+async function checkTracker(): Promise<void> {
+  for (const s of board.get().settings) {
+    if (!s.tracker) continue
+    const root = s.root
+    const map = trackerLabels(s.tracker)
+    if (now() - (trackerChecked.get(root) ?? 0) >= PR_POLL_MS) {
+      trackerChecked.set(root, now())
+      try {
+        const issues = await window.api.tracker.list(root, Object.values(map))
+        const refs = offBoardRefs(board.get().items, root, issues)
+        const open = refs.length ? await window.api.tracker.open(root, refs) : []
+        const merged = mergeIssues(board.get().items, root, issues, map, open, now())
+        if (merged.changed) {
+          board.set((b) => ({ ...b, items: merged.items }))
+          persist()
+          scheduleTick()
+        }
+        setTrackerError(root, '')
+      } catch (e) {
+        setTrackerError(root, `GitHub issues: ${(e as Error).message.split('\n')[0]}`)
+        continue
+      }
+    }
+    await writeStatus(root, map)
+  }
+}
+
+async function writeStatus(root: string, map: Record<TrackerStatus, string>): Promise<void> {
+  for (const w of trackerWrites(board.get().items, root, map)) {
+    if (writing.has(w.id) || now() - (writeFailed.get(w.id) ?? 0) < PR_POLL_MS) continue
+    writing.add(w.id)
+    const patch = (f: (t: NonNullable<BoardItem['tracked']>) => NonNullable<BoardItem['tracked']>): void =>
+      setItems((items) => items.map((x) => (x.id === w.id && x.tracked ? { ...x, tracked: f(x.tracked) } : x)))
+    try {
+      if (w.status && w.add) {
+        if (!labelsReady.has(root)) {
+          await window.api.tracker.ensureLabels(root, labelSpecs(map))
+          labelsReady.add(root)
+        }
+        await window.api.tracker.setStatus(root, w.issue, w.add, w.remove ?? [])
+        patch((t) => ({ ...t, label: w.status!, ready: undefined }))
+      }
+      if (w.comment) {
+        await window.api.tracker.comment(root, w.issue, w.comment)
+        patch((t) => ({ ...t, commented: w.commented }))
+      }
+      writeFailed.delete(w.id)
+    } catch (e) {
+      writeFailed.set(w.id, now())
+      setTrackerError(root, `Couldn't update issue #${w.issue}: ${(e as Error).message.split('\n')[0]}`)
+    } finally {
+      writing.delete(w.id)
+    }
+  }
+}
+
+/**
+ * Links the board to its repository's issues, or unlinks it. Linking creates the missing labels and lists the issues
+ * now; unlinking keeps the cards as ordinary ones (nothing on GitHub changes).
+ */
+export async function setBoardTracker(root: string, on: boolean, labels?: TrackerSettings['labels']): Promise<void> {
+  const s = board.get().settings.find((x) => x.root === root) ?? defaultBoardSettings(root)
+  trackerChecked.delete(root)
+  labelsReady.delete(root)
+  if (!on) {
+    saveBoardSettings({ ...s, tracker: undefined })
+    setItems((items) => items.map((i) => (i.root === root && (i.tracked || i.waitsOn) ? { ...i, tracked: undefined, waitsOn: undefined } : i)))
+    setTrackerError(root, '')
+    return
+  }
+  const tracker: TrackerSettings = { ...s.tracker, ...(labels ? { labels } : {}) }
+  saveBoardSettings({ ...s, tracker })
+  try {
+    await window.api.tracker.ensureLabels(root, labelSpecs(trackerLabels(tracker)))
+    labelsReady.add(root)
+    setTrackerError(root, '')
+  } catch (e) {
+    setTrackerError(root, `GitHub issues: ${(e as Error).message.split('\n')[0]}`)
+  }
+}
+
+/** "Read GitHub issues now" and the error banner's Retry. */
+export function refreshTracker(): void {
+  trackerChecked.clear()
+  writeFailed.clear()
+  scheduleTick()
 }
 
 // ── the board in git ─────────────────────────────────────────────────

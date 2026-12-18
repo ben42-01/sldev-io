@@ -1,5 +1,6 @@
 import type { Action } from './automations'
 import type { GhIssue } from './types'
+import type { TrackedState, TrackerSettings } from './tracker'
 
 /**
  * The work board: items move Backlog → Proposed → Agent ready → In progress → Review → Done. Stories an
@@ -57,6 +58,10 @@ export interface BoardItem {
   issue?: { number: number; url: string }
   /** cards (by number) that must be Done before pick-up starts this one */
   blockedBy?: number[]
+  /** open GitHub issues not on the board that its issue says it is blocked by (a tracked board). Local, never in the board file */
+  waitsOn?: number[]
+  /** its GitHub issue's status as the app last saw it, on a board tracked in GitHub issues. Local, never in the board file */
+  tracked?: TrackedState
   /** what its work took, measured when it finished: wall time, agent time, and tokens where the agent's logs tell */
   spent?: Spent
   /** a retro mission read what happened and saved lessons to the project memory */
@@ -91,6 +96,8 @@ export interface BoardSettings {
   sync?: boolean
   /** cards deleted here while syncing, so a teammate's copy in the file doesn't bring them back */
   removed?: string[]
+  /** the board follows the repository's GitHub issues with the `agent:` labels (src/shared/tracker.ts) */
+  tracker?: TrackerSettings
 }
 
 export const defaultBoardSettings = (root: string): BoardSettings => ({
@@ -127,7 +134,7 @@ export function nextPickups(items: BoardItem[], s: BoardSettings): BoardItem[] {
   const room = Math.max(0, s.parallel - mine.filter((i) => holdsSlot(i, s)).length)
   if (!room) return []
   return mine
-    .filter((i) => i.column === 'ready' && !i.started && !blockersOf(i, mine).length)
+    .filter((i) => i.column === 'ready' && !i.started && !blockersOf(i, mine).length && !i.waitsOn?.length)
     .sort((a, b) => RANK[a.priority] - RANK[b.priority] || a.order - b.order || a.createdAt - b.createdAt)
     .slice(0, room)
 }

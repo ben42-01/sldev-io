@@ -7092,6 +7092,12 @@ button.board-label:hover {
 .board-note.error {
   color: var(--status-error);
 }
+/* a tracked board's label names (Pick-up settings): two columns of small fields */
+.board-tracker-labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 .board-waits {
   display: flex;
   align-items: center;
