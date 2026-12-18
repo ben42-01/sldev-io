@@ -2,7 +2,7 @@
 
 > **Status (2026-12-14):** WSL is done: W0–W4 merged (PRs #50–#55) and checked on real Windows; it ships in 1.1.0.
 > It was built phase by phase with the Factory recipe `.sldev/factory/wsl-workspaces.yml` (one run per phase).
-> Docker is the later plan below, not being built yet. WSL first, Docker second. SSH missions are out of scope: the Remote view keeps its shells, files and port
+> Docker moved to its own spec, `.sldev/specs/docker-workspaces.md` (2026-12-18), built through the GitHub tracker (G4). WSL first, Docker second. SSH missions are out of scope: the Remote view keeps its shells, files and port
 > forwards, and that's all SSH gets. Decided: **WSL 2 only**, and the **mailbox** for Docker's hooks and MCP.
 
 **The goal:** a project that lives in a WSL distro, or whose code runs in a Docker container, gets the whole
@@ -432,46 +432,9 @@ second checkout.
 
 ## Docker
 
-**The model: a dev container.** The project folder is on this computer and mounted into a running container (as
-VS Code Dev Containers and most compose setups do). Files and git stay on this computer, exactly as a local
-project; what runs in the container is everything that *executes the project*: agents, runtimes, tasks, Run
-checks, setup commands, factory and eval stages, terminals opened on the project. The app doesn't build, start or
-stop dev containers in the first version (the Containers view still starts and stops them by hand).
-
-**Choosing the container.** Project settings → "Run in container": the list shows running containers that mount
-this folder (from `docker inspect`'s `Mounts`), with the mapping filled in. A container that doesn't mount it
-isn't offered. If the container is stopped, actions say so with a Start button, never a silent local run.
-
-**Worktrees need to be inside the mount.** `../.sldev-worktrees` is outside the mounted folder, so the container
-can't see it. For a docker project, worktrees go to `<repo>/.sldev/worktrees/` (git-ignored, like `.sldev/runs`).
-Second catch: a worktree's `.git` file holds the host's absolute path, so git *inside* the container (agents
-commit) can't find the repository. Git 2.48+ writes relative paths with `git worktree add --relative-paths`
-(**verify** the version and the flag before D1), which works on both sides. Older git: refuse worktree missions
-on that project with the reason, rather than leave broken worktrees.
-
-**Hooks and the MCP server: the decision this needs.** There's no interop, so the agent in the container has to
-reach the app somehow:
-
-- **(A) A mailbox in the mounted folder (chosen, 2026-12-02).** The relay appends each hook event as a JSON line to
-  `<repo>/.sldev/runs/hooks/<mission>.jsonl`; the app reads what's new (the way `usage.ts` reads appended bytes).
-  The MCP server writes a request file and waits for the app's answer file next to it. Nothing listens on a
-  network, so nothing changes for privacy or security. Needs `node` in the container, which Claude Code already
-  requires. Slower than HTTP (polled, around 250 ms), which is fine for status and tool calls.
-- **(B) Listen for containers.** The hook server also listens on the Docker bridge address, and the container
-  calls `host.docker.internal`. Faster, but a server reachable beyond loopback (token-protected, still) is a
-  security decision and a `/privacy` update, and on Linux the container needs `--add-host
-  host.docker.internal:host-gateway`, which the app can't add to a container that's already running.
-
-**Usage and transcripts:** Claude's logs are in the container's home. Read them through `docker exec cat` (only the
-appended bytes, as now), or, if the container mounts `~/.claude` from the host, from there.
-
-### Docker phases
-
-| # | Phase | Size | Done when |
-|---|---|---|---|
-| D1 | **Container projects.** The docker target on W0's exec, container picker from `docker inspect`, mapping, terminals/runtimes/tasks/checks in the container, worktrees in `.sldev/worktrees` with relative paths, the stopped-container state. | M | Scripts, Run checks and a terminal run in the container; git and files stay local |
-| D2 | **Missions in containers.** The hook/MCP channel (A or B, decided before), agent availability inside the container, usage and transcripts. | L | A Claude mission in a container goes working → ready with its report; sldev tools answer |
-| D3 | **Everything else + ship.** Factory, Evals, Board pick-up, Lead, repeats; `/docs/docker`; changelog. | M | The same e2e variants as W3, against a real container |
+Moved to its own spec, `.sldev/specs/docker-workspaces.md` (2026-12-18): the dev-container model, worktrees inside
+the mount, the hook/MCP mailbox, and the phases D1–D3. It is built through the GitHub tracker (G4 in
+`docs/github-tracker.md`): split into issues and worked off by Board pick-up.
 
 ## Testing
 
@@ -513,8 +476,7 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 - **For `/docs/wsl` (W4):** run `gh auth login` inside the distro (the Windows gh's login isn't used); git credentials
   for pushes must work in the distro too (a credential helper there, or the Windows Git Credential Manager set as the
   distro's `credential.helper`); VS Code opens WSL files only with its WSL extension installed.
-- **Docker for real:** Ubuntu runners have Docker, so the docker e2e runs against a real container (a small image
-  with node and the fake agents copied in), with the project mounted.
+- **Docker:** see `.sldev/specs/docker-workspaces.md`.
 
 ## Risks
 
@@ -523,13 +485,11 @@ No real `claude`/`codex` and no real pushes, as always (`scripts/e2e/fakebin/`).
 | A prompt mangled on its way through `wsl.exe` (quotes, newlines, `%`) | W0 tests a matrix of nasty prompts through the real `wsl.exe` early (`npm run wsl:probe`); if any breaks, pass the prompt in a file the agent reads, as the `.ps1` fallback does for cmd.exe |
 | `wsl.exe` startup per call makes git polling slow | Measure in W0. Batch the Git view's calls into one `bash -lc` per refresh; if still slow, revisit the daemon idea |
 | Interop off or blocked by policy | Detect, fall back to terminal tracking, say how to turn it on |
-| Files written as root from a container, owned by root on the host | Use the container's own user (`docker exec -u` from the container's config); note it in the guide |
-| Worktree `.git` paths across host and container | Relative paths (git 2.48+), else refuse with the reason |
 | Usage logs out of reach | Usage shows "not available for this project" rather than wrong numbers |
 
 ## Decisions
 
-1. **Docker hook channel:** the mailbox in the mounted folder (A). Decided 2026-12-02.
+1. **Docker hook channel:** the mailbox in the mounted folder (A). Decided 2026-12-02. Now Decision 1 in the Docker spec.
 2. **WSL 1:** not supported, WSL 2 only. Decided 2026-12-02.
 3. **Real-Windows checks:** the owner runs them in a Windows 11 VM with nested WSL 2 on their Ubuntu machine (KVM,
    host-passthrough CPU). Decided 2026-12-04.
