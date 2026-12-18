@@ -3,7 +3,7 @@ export const BUILTIN_RECIPES: Array<{ slug: string; text: string }> = [
   {
     slug: 'feature',
     text: `name: Feature
-description: Spec, build, check, review, pull request. You approve the spec and the review.
+description: Spec, build, check, review, lessons, pull request. You approve the spec and the review.
 stages:
   - id: spec
     agent: Spec writer
@@ -25,6 +25,9 @@ stages:
       Review the changes on this branch against the spec in {spec.out}.
       Write your findings to {out}.
     gate: approve
+  - id: lessons
+    lessons: true
+    prompt: The spec is in {spec.out} and the review in {review.out}.
   - id: pr
     pr:
       title: "{intent}"

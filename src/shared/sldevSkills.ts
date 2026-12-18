@@ -11,7 +11,7 @@ import { parseRecipe } from './factory'
  */
 
 /** bumped when a skill's text changes, so projects with an older copy are offered the update */
-export const SKILLS_VERSION = 6
+export const SKILLS_VERSION = 7
 
 export const DRAFTS_DIR = '.sldev/drafts'
 /** where each skill is installed in a project: Claude Code reads .claude/skills, most other agents .agents/skills */
@@ -205,6 +205,7 @@ Each stage is **exactly one** of:
 - an agent stage: \`prompt\`, optionally \`agent\` (a profile name from \`.sldev/agents/*.md\`, a CLI id: ${AGENT_IDS}, \`Profile@cli\`, or a list for a bake-off; left out = the user's default agent), or \`skill\` (a skill name; the prompt becomes its arguments)
 - a run stage: \`run\`, a command, a package script name (\`test\`; \`test?\` = skip when the project has none) or a list of them
 - a PR stage: \`pr: { title, body }\`, both optional. It only opens the pull request when the user clicks.
+- a lessons stage: \`lessons: true\` (an agent stage that looks back at the run without changing code: lessons to the project memory, suggested issues, a spec edit; \`prompt\` is optional extra instructions, no \`skill\`, one agent). Put it after the review and before the PR stage.
 
 Per stage: \`id\` (letters, digits, \`-\`, \`_\`; unique), \`needs\` (stage ids to wait for; default the stage above; several run in parallel and are merged here; each must be defined above), \`gate: approve\` (wait for the user after it), \`onFail: { retry: <stage above>, max: 1–10 }\` (on a run stage), \`maxDiff\` (ask for approval past this many changed lines), \`interactive: true\` (a normal session the user types into), \`model\`, \`effort\`, \`mode\` (in that CLI's own values).
 

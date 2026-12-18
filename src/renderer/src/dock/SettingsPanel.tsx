@@ -12,6 +12,7 @@ import { openSetup } from '../state/setup'
 import { AboutSection } from '../components/About'
 import { AgentProfiles } from '../components/AgentProfiles'
 import { PhoneSettingsSection } from '../components/PhoneSettings'
+import { useKinds } from '../state/missionKinds'
 
 export function SettingsPanel(): React.JSX.Element {
   const s = useStore(workspace, (w) => w)
@@ -86,6 +87,7 @@ export function SettingsPanel(): React.JSX.Element {
         <AgentSettings />
         <CheapModelSettings />
         <FailoverSettings />
+        <LessonsSettings />
         <AgentProfiles />
         <label className="check">
           <input type="checkbox" checked={s.agentTools !== false} onChange={(e) => updateSettings({ agentTools: e.target.checked })} />
@@ -228,6 +230,33 @@ function SectionNav({ page }: { page: React.RefObject<HTMLDivElement | null> }):
 }
 
 /** Where work goes when an agent stops at its plan's usage limit. */
+const NONE: string[] = []
+
+/** Which mission kinds end with "Lessons and suggestions" (src/shared/suggest.ts); a custom kind's own `lessons: true` wins. */
+function LessonsSettings(): React.JSX.Element {
+  const kinds = useKinds().filter((k) => k.id !== 'freeform')
+  const on = useStore(workspace, (w) => w.lessonsKinds) ?? NONE
+  const toggle = (id: string, yes: boolean): void => updateSettings({ lessonsKinds: yes ? [...on.filter((x) => x !== id), id] : on.filter((x) => x !== id) })
+  return (
+    <div className="field" data-testid="lessons-settings">
+      <span>Lessons and suggestions after missions of these kinds</span>
+      <div className="failover-list">
+        {kinds.map((k) => (
+          <label key={k.id} className="check" title={k.lessons ? 'Its kind file says lessons: true' : undefined}>
+            <input type="checkbox" checked={!!k.lessons || on.includes(k.id)} disabled={!!k.lessons} onChange={(e) => toggle(k.id, e.target.checked)} />
+            <span>{k.name}</span>
+          </label>
+        ))}
+      </div>
+      <span className="field-hint">
+        Once the work is done the agent saves what the next agent should know to the project memory and suggests up to 3 changes that
+        aren't its task's job: GitHub issues labelled proposed on a board linked to GitHub, else cards in Proposed. When the work came from a
+        spec it can propose an edit to it, which you take in from the spec. Only you make a suggestion ready. Recipes have their own lessons stage.
+      </span>
+    </div>
+  )
+}
+
 function FailoverSettings(): React.JSX.Element {
   // installed where the open project runs: a WSL project's agents are the distro's
   const root = useStore(workspace, (w) => w.rootFolder)

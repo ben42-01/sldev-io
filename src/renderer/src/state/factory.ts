@@ -36,7 +36,9 @@ import { feedbackPrompt, prNumber, unaddressed } from '@shared/prFeedback'
 import { makeBundle, readBundle } from '@shared/recipeBundle'
 import { BUILTIN_RECIPES } from '@shared/recipes'
 import { freeName, recipeSlug, renameRecipeText } from '@shared/recipeDraft'
-import type { AgentOptions, GhPrComment, WorktreeInfo } from '@shared/types'
+import type { AgentOptions, GhPrComment, Mission, WorktreeInfo } from '@shared/types'
+import { closingPrompt } from '@shared/suggest'
+import { parseSpecLine } from '@shared/specs'
 import { inWorktree } from '@shared/workspaceTarget'
 import { groupOf, openPanel, openTerminal, type OpenTerminalOptions } from '../dock/dockApi'
 import { allAgents, findAgent, skillPrompt, slugify, stageMode } from '../lib/agents'
@@ -380,6 +382,24 @@ async function stagePrompt(run: FactoryRun, node: RecipeNode, nr: NodeRun, host:
 }
 
 /**
+ * A lessons stage's closing lines and the files it may leave (src/shared/suggest.ts): a JSON file for an agent without the
+ * sldev tools, and the spec as it should now read when the run's intent points at one. The mission carries them as
+ * `closing`, and state/suggest.ts takes them in when it ends, like a mission kind's closing step.
+ */
+async function lessonsFor(run: FactoryRun, nodeId: string, cwd: string, agentId: string | undefined): Promise<{ text: string; closing: NonNullable<Mission['closing']> }> {
+  const agent = findAgent(agentId, workspace.get().customAgents)
+  const tools = workspace.get().agentTools !== false && !!agent.mcpArgs
+  const dir = `${cwd}/.sldev/runs/${run.id}`
+  const rel = parseSpecLine(run.intent)?.rel
+  const specPath = rel && (await window.api.specs.read(run.root, `${run.root}/${rel}`).then(() => true, () => false)) ? `${run.root}/${rel}` : undefined
+  const closing: NonNullable<Mission['closing']> = { ...(tools ? {} : { file: `${dir}/${nodeId}-lessons.json` }), ...(specPath ? { spec: { path: specPath, file: `${dir}/${nodeId}-spec.md` } } : {}) }
+  const shown = [closing.file, closing.spec?.path, closing.spec?.file].filter((p): p is string => !!p)
+  const seen = shown.length ? await agentPaths(cwd, shown) : []
+  const as = (p: string | undefined): string | undefined => (p ? seen[shown.indexOf(p)] : undefined)
+  return { text: closingPrompt({ tools, file: as(closing.file), spec: closing.spec && { path: as(closing.spec.path)!, file: as(closing.spec.file)! }, stage: true }), closing }
+}
+
+/**
  * Installs dependencies in a worktree before its first stage. False = it failed and the run is paused. A project in a
  * subfolder installs there; if it has nothing to install (a workspace whose lockfile is at the top), the top does.
  */
@@ -444,8 +464,9 @@ async function startNode(runId: string, nodeId: string, together: string[]): Pro
 
   try {
     const options = stageOptions(node.agents[0], node)
-    const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent, cwd)
-    const m = await startMission({ prompt, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(run) })
+    const lessons = node.lessons ? await lessonsFor(run, nodeId, cwd, options.agent) : undefined
+    const prompt = await stagePrompt(run, node, nr, { intent: run.intent, base: run.worktree.base, out: outFile(cwd, run.id, nodeId), outs, log: nr.feedback, lessons: lessons?.text }, options.agent, cwd)
+    const m = await startMission({ prompt, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, closing: lessons?.closing, placement: placement(run) })
     const cur = getRun(runId)!
     put({ ...cur, nodes: { ...cur.nodes, [nodeId]: { ...cur.nodes[nodeId], missionIds: [m.id] } } })
   } catch (e) {
@@ -718,8 +739,9 @@ export async function continueStage(runId: string, nodeId: string, agentId: stri
     // the stage's model and mode were for the agent that stopped
     const options = stageOptions(spec, { interactive: node.interactive })
     const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(inWorktree(run!.worktree), run!.id, n.id)]))
-    const body = await stagePrompt(run, node, run.nodes[nodeId], { intent: run.intent, base: run.worktree.base, out: outFile(last.cwd, run.id, nodeId), outs, log: nr.feedback }, options.agent, last.cwd)
-    const nm = await startMission({ prompt: `${note}\n\n---\n\n${body}`, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd: last.cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, placement: placement(run) })
+    const lessons = node.lessons ? await lessonsFor(run, nodeId, last.cwd, options.agent) : undefined
+    const body = await stagePrompt(run, node, run.nodes[nodeId], { intent: run.intent, base: run.worktree.base, out: outFile(last.cwd, run.id, nodeId), outs, log: nr.feedback, lessons: lessons?.text }, options.agent, last.cwd)
+    const nm = await startMission({ prompt: `${note}\n\n---\n\n${body}`, title: `${nodeId}: ${run.intent}`.slice(0, 60), root: run.root, cwd: last.cwd, options, worktree: false, factory: { run: run.id, node: nodeId }, closing: lessons?.closing, placement: placement(run) })
     markContinued(last.id, nm.id)
     const cur = getRun(runId)!
     put({ ...cur, nodes: { ...cur.nodes, [nodeId]: { ...cur.nodes[nodeId], missionIds: [nm.id, ...cur.nodes[nodeId].missionIds], note: `Continued on ${getAgent(agentId).name}: ${prev} hit its usage limit` } } })

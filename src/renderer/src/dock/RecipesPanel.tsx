@@ -365,7 +365,7 @@ function stageSummary(n: RecipeNode): string {
   if (n.kind === 'run') return `Runs ${n.run.join(' && ')}${n.onFail ? `; on failure back to ${n.onFail.retry.join(', ')} (up to ${n.onFail.max}×)` : ''}`
   if (n.kind === 'pr') return `Opens a pull request: ${n.pr?.title}`
   const who = n.agents.length > 1 ? `Bake-off: ${n.agents.join(', ')}` : (n.agents[0] ?? 'Default agent')
-  return `${who}${n.skill ? ` · skill ${n.skill}` : ''}${n.interactive ? ' · interactive' : ''}${n.approve ? ' · you approve' : ''}`
+  return `${who}${n.lessons ? ' · lessons and suggestions' : ''}${n.skill ? ` · skill ${n.skill}` : ''}${n.interactive ? ' · interactive' : ''}${n.approve ? ' · you approve' : ''}`
 }
 
 function RecipeDetail({ entry, onEdit, onDuplicate }: { entry: RecipeEntry; onEdit: () => void; onDuplicate: () => void }): React.JSX.Element {
@@ -420,6 +420,7 @@ function RecipeDetail({ entry, onEdit, onDuplicate }: { entry: RecipeEntry; onEd
                 <span className="grow" />
                 {n.approve && <span className="chip"><ShieldCheck size={11} /> You approve</span>}
                 {n.interactive && <span className="chip">Interactive</span>}
+                {n.lessons && <span className="chip" title="Looks back at the run: lessons to the project memory, suggested issues, a spec edit to take in; changes no code">Lessons and suggestions</span>}
               </div>
               <div className="recipe-stage-body">
                 {n.kind === 'agent' && (
@@ -906,7 +907,7 @@ function AgentStageFields({ root, s, update }: { root: string; s: DraftStage; up
       </div>
       <label className="field">
         <span>Skill (optional)</span>
-        <select value={s.skill} onChange={(e) => update({ skill: e.target.value })}>
+        <select value={s.skill} disabled={s.lessons} onChange={(e) => update({ skill: e.target.value })}>
           <option value="">None: the agent follows the prompt</option>
           {s.skill && !skills.some((k) => k.name === s.skill || `${k.plugin}:${k.name}` === s.skill) && <option value={s.skill}>{s.skill} (not found here)</option>}
           {skills.map((k) => (
@@ -916,6 +917,10 @@ function AgentStageFields({ root, s, update }: { root: string; s: DraftStage; up
           ))}
         </select>
         <span className="field-hint">A skill replaces the prompt; the prompt becomes its arguments. Any agent can run one.</span>
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={s.lessons} onChange={(e) => update({ lessons: e.target.checked, ...(e.target.checked ? { skill: '' } : {}) })} />
+        <span>Lessons and suggestions: looks back at the run without changing code, saves lessons to the project memory, suggests issues (only proposed) and proposes spec edits. The prompt becomes optional extra instructions</span>
       </label>
       <label className="check">
         <input type="checkbox" checked={s.interactive} onChange={(e) => update({ interactive: e.target.checked })} />

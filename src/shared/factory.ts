@@ -16,6 +16,11 @@ export interface RecipeNode {
   agents: string[]
   /** agent nodes: run this skill (a SKILL.md or command); the prompt becomes its arguments */
   skill?: string
+  /**
+   * agent nodes: the "Lessons and suggestions" stage (src/shared/suggest.ts): it looks back at the run's work, changes no
+   * project files, saves lessons to the memory and suggests issues; its prompt, if any, is added to that
+   */
+  lessons?: boolean
   prompt: string
   /** normal session instead of print mode; finishes with a Done click */
   interactive: boolean
@@ -75,12 +80,16 @@ export function parseRecipe(text: string, path?: string): ParseResult {
     const run = list(s.run)
     const skill = typeof s.skill === 'string' && s.skill.trim() ? s.skill.trim().replace(/^\//, '') : undefined
     const isPr = s.pr !== undefined && s.pr !== false
-    // a stage with only a prompt, or a skill without an agent, runs on the default agent (filled in when the run starts)
-    const promptOnly = !agents.length && !skill && !run.length && !isPr && typeof s.prompt === 'string' && !!s.prompt.trim()
+    const lessons = s.lessons === true
+    if (lessons && skill) return { error: `Stage "${id}": a lessons stage writes its own prompt, so it can't run a skill` }
+    // a stage with only a prompt (or lessons: true), or a skill without an agent, runs on the default agent (filled in when the run starts)
+    const promptOnly = !agents.length && !skill && !run.length && !isPr && ((typeof s.prompt === 'string' && !!s.prompt.trim()) || lessons)
     const kinds = [agents.length > 0 || !!skill || promptOnly, run.length > 0, isPr].filter(Boolean).length
     if (kinds !== 1) return { error: `Stage "${id}": give exactly one of agent (or skill), run or pr` }
     const kind: RecipeNode['kind'] = agents.length || skill || promptOnly ? 'agent' : run.length ? 'run' : 'pr'
-    if (kind === 'agent' && !skill && (typeof s.prompt !== 'string' || !s.prompt.trim())) return { error: `Stage "${id}": an agent stage needs a prompt or a skill` }
+    if (lessons && kind !== 'agent') return { error: `Stage "${id}": lessons: true is an agent stage, without run or pr` }
+    if (lessons && agents.length > 1) return { error: `Stage "${id}": a lessons stage runs one agent, not a bake-off` }
+    if (kind === 'agent' && !skill && !lessons && (typeof s.prompt !== 'string' || !s.prompt.trim())) return { error: `Stage "${id}": an agent stage needs a prompt or a skill` }
     const needs = s.needs === undefined ? (nodes.length ? [nodes[nodes.length - 1].id] : []) : list(s.needs)
     for (const n of needs) if (!nodes.some((x) => x.id === n)) return { error: `Stage "${id}" needs "${n}", which isn't defined above it` }
     let onFail: RecipeNode['onFail']
@@ -98,6 +107,7 @@ export function parseRecipe(text: string, path?: string): ParseResult {
       needs,
       agents,
       skill,
+      ...(lessons ? { lessons: true } : {}),
       // a skill stage without a prompt gets the run's intent as its arguments
       prompt: typeof s.prompt === 'string' && s.prompt.trim() ? s.prompt.trim() : skill ? '{intent}' : '',
       interactive: s.interactive === true,
@@ -281,6 +291,8 @@ export interface FillContext {
   log?: string
   /** the branch the run started from */
   base?: string
+  /** a lessons stage: its closing lines (closingPrompt in src/shared/suggest.ts), filled in by the runner */
+  lessons?: string
 }
 
 /** Fills {intent} {issue} {base} {out} {<node>.out} {diff} {log}; unknown placeholders stay as written. */
@@ -528,7 +540,7 @@ export function sendBack(run: FactoryRun, id: string, note: string, now: number)
 
 /** The prompt an agent node gets: the recipe prompt, then any feedback from a failed check or a rejection. */
 export function nodePrompt(node: RecipeNode, nr: NodeRun, c: FillContext, skill?: (args: string) => string): string {
-  const args = fill(node.prompt, c)
+  const args = node.lessons ? [c.lessons ?? '', fill(node.prompt, c)].filter((x) => x.trim()).join('\n\n') : fill(node.prompt, c)
   const base = skill ? skill(args) : args
   const out = c.out && !node.prompt.includes('{out}') ? `\n\nWrite a short summary of what you did to ${c.out}.` : ''
   const fb = nr.feedback ? `\n\n---\n\n${fill(nr.feedback, c)}` : ''

@@ -65,7 +65,7 @@ describe('closingPrompt', () => {
     expect(p).not.toContain('as JSON')
   })
   it('gives agents without them a file, and a spec file when the work came from a spec', () => {
-    const p = closingPrompt({ tools: false, file: '/r/.sldev/runs/closing-1/closing.json', spec: { path: '/r/.sldev/specs/a.md', file: '/r/.sldev/runs/closing-1/spec.md' }, stage: true })
+    const p = closingPrompt({ tools: false, file: '/r/.sldev/runs/closing-1/closing.json', spec: { path: '/r/.sldev/specs/a.md', file: '/r/.sldev/runs/closing-1/spec.md' }, stage: true, linked: false })
     expect(p).not.toContain('sldev_suggest_issue')
     expect(p).toContain('/r/.sldev/runs/closing-1/closing.json as JSON')
     expect(p).toContain('board\'s Proposed column')

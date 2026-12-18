@@ -16,6 +16,9 @@ import { knownTargetKey, targetKeyFor, whileShown } from './project'
 import { getProfile, profilesFor, roleFor } from './profiles'
 import { allKinds, getKind } from './missionKinds'
 import { withMemory } from '@shared/memory'
+import { closingPrompt } from '@shared/suggest'
+import { parseSpecLine } from '@shared/specs'
+import { kindHasClosing } from '@shared/missionKinds'
 import { contextPointer } from '@shared/context'
 import { applyProfile } from '@shared/profiles'
 import { createStore, useStore } from './store'
@@ -206,6 +209,11 @@ export interface StartMissionInput {
   explains?: Mission['explains']
   /** its worktree's branch; default: feature/…, fix/… from the brief (src/shared/branch.ts) */
   branch?: string
+  /**
+   * false: no "Lessons and suggestions" step even if its kind has one (a Lead's workers: the Lead looks back); the files of
+   * a recipe's lessons stage, whose prompt already says what to do with them
+   */
+  closing?: false | Mission['closing']
   /** where its terminal opens; default: a tab in the active group */
   placement?: Pick<OpenTerminalOptions, 'referencePanel' | 'referenceGroup' | 'direction'>
 }
@@ -263,6 +271,23 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
   }
   // what its agent starts with where it runs: hook settings and the MCP server as the target sees them, or neither
   const { key, info } = await hookFor(cwd, true)
+  // its kind's closing step, last: lessons, suggested issues and a spec edit (src/shared/suggest.ts)
+  let closing: Mission['closing'] = input.closing || undefined
+  if (closing && (closing.file || closing.spec)) await window.api.factory.prepare((closing.file ?? closing.spec!.file).replace(/[\\/][^\\/]*$/, ''))
+  if (!closing && kindDef && input.kind && input.closing !== false && !input.factory && !input.eval && !input.explains && !input.repeat && input.parent?.kind !== 'follow-up' && input.parent?.kind !== 'second-opinion' && kindHasClosing(kindDef, workspace.get().lessonsKinds)) {
+    const tools = workspace.get().agentTools !== false && !!agent.mcpArgs && !info?.noHooks
+    const dir = `${cwd}/.sldev/runs/closing-${id}`
+    const rel = parseSpecLine(input.brief ?? input.prompt)?.rel
+    const specPath = rel ? `${input.root}/${rel}` : undefined
+    const spec = specPath && (await window.api.specs.read(input.root, specPath).then(() => true, () => false)) ? { path: specPath, file: `${dir}/spec.md` } : undefined
+    closing = { ...(tools ? {} : { file: `${dir}/closing.json` }), ...(spec ? { spec } : {}) }
+    if (closing.file || closing.spec) await window.api.factory.prepare(dir)
+    // the files as the agent names them (a WSL distro's paths)
+    const shown = [closing.file, spec?.path, spec?.file].filter((p): p is string => !!p)
+    const seen = key === 'local' || !shown.length ? shown : await window.api.project.targetPaths(input.root, shown)
+    const as = (p: string | undefined): string | undefined => (p ? seen[shown.indexOf(p)] : undefined)
+    input = { ...input, prompt: `${input.prompt.trim()}\n\n${closingPrompt({ tools, file: as(closing.file), spec: spec && { path: as(spec.path)!, file: as(spec.file)! } })}` }
+  }
   const mission: Mission = {
     id,
     title,
@@ -285,6 +310,7 @@ export async function startMission(input: StartMissionInput): Promise<Mission> {
     kind: input.kind,
     repeat: input.repeat,
     explains: input.explains,
+    closing,
     noHooks: info?.noHooks,
     createdAt: Date.now(),
     updatedAt: Date.now(),

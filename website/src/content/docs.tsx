@@ -666,6 +666,7 @@ stages:
               <tr><td><code>maxDiff</code></td><td>Ask for approval when the run's changed lines pass this number</td></tr>
               <tr><td><code>onFail</code></td><td><code>{'{ retry: <stage or list>, max: 1–10 }'}</code> on a run stage; default <code>max</code> is 2</td></tr>
               <tr><td><code>interactive: true</code></td><td>A normal session you type into; finishes with Done. The run form can switch it per stage, or for every stage</td></tr>
+              <tr><td><code>lessons: true</code></td><td>A Lessons and suggestions stage: an agent stage (default agent unless <code>agent</code> says otherwise) that looks back at the run and changes no code. It saves lessons to <code>.sldev/memory.md</code>, suggests up to 3 issues (proposed only: you make them ready) and, when the run came from a spec, proposes an edit you take in from the spec. A <code>prompt</code> is optional extra instructions; no skill or bake-off. The built-in Feature recipe has one</td></tr>
               <tr><td><code>model</code>, <code>effort</code>, <code>mode</code></td><td>The agent's model, reasoning effort and approval mode, in that CLI's own values (as in the mission form). Without <code>mode</code>, print-mode stages use the unattended mode from Settings</td></tr>
             </tbody>
           </table>

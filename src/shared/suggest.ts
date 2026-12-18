@@ -131,7 +131,7 @@ export const CLOSING_EXAMPLE = '{ "lessons": [{ "note": "â€¦", "paths": ["src/â€
  * writes one JSON file. `stage`: a recipe's own read-only stage, which does only this.
  */
 export function closingPrompt(o: { tools: boolean; file?: string; spec?: { path: string; file: string }; stage?: boolean; linked?: boolean }): string {
-  const where = o.linked ? 'a GitHub issue labelled proposed' : 'a card in the board\'s Proposed column'
+  const where = o.linked === true ? 'a GitHub issue labelled proposed' : o.linked === false ? 'a card in the board\'s Proposed column' : 'a proposed issue (or a card in the board\'s Proposed column)'
   const lines = [
     o.stage
       ? 'Lessons and suggestions. The work on this branch is done; look back at it (the diff, the earlier stages\' files, what went wrong) and change no project files.'
@@ -143,7 +143,7 @@ export function closingPrompt(o: { tools: boolean; file?: string; spec?: { path:
       ? `- What should change in this repository but isn't this task's job (a flaky test, a missing guard, a wrong doc, a follow-up)? Suggest at most ${SUGGEST_MAX} with sldev_suggest_issue: a title that says what to change, and a body with why, where (files) and how to check it. Each becomes ${where}; a person decides whether it gets done. Don't suggest what this task should have done itself.`
       : `- What should change in this repository but isn't this task's job (a flaky test, a missing guard, a wrong doc, a follow-up)? At most ${SUGGEST_MAX} suggestions: a title that says what to change, and a body with why, where (files) and how to check it. Each becomes ${where}; a person decides whether it gets done. Don't suggest what this task should have done itself.`
   ]
-  if (!o.tools && o.file) lines.push(`- Write the lessons and suggestions to ${o.file} as JSON: ${CLOSING_EXAMPLE}`)
+  if (!o.tools && o.file) lines.push(`- Write the lessons and suggestions to ${o.file} as JSON: ${CLOSING_EXAMPLE}. That one file is allowed even where you were told not to create files.`)
   if (o.spec) lines.push(`- This work came from the spec ${o.spec.path}. If what was built differs from it (a decision changed, a phase moved, something turned out not to work), write the whole spec as it should now read to ${o.spec.file}. Don't edit the spec itself: the person takes your edits in. Skip this when the spec still holds.`)
   lines.push('Skip any of these when there is nothing worth saying.')
   return lines.join('\n')

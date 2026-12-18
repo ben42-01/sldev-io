@@ -26,6 +26,8 @@ export interface MissionKind {
   cheap?: boolean
   /** false: started from elsewhere (New project → Start from scratch), not offered in the New mission form */
   listed?: boolean
+  /** ends with the "Lessons and suggestions" step (src/shared/suggest.ts); for a built-in kind, Settings → Agents turns it on */
+  lessons?: boolean
   /** the file a custom kind came from */
   path?: string
 }
@@ -213,6 +215,15 @@ export function renderKind(kind: Pick<MissionKind, 'template'> & { readOnly?: bo
   return text.replace(/\n{3,}/g, '\n\n').trim()
 }
 
+/**
+ * Whether missions of this kind end with "Lessons and suggestions": a custom kind's `lessons: true`, or a kind turned on
+ * in Settings → Agents (`on`). Never Freeform, which sends the brief exactly as written.
+ */
+export function kindHasClosing(kind: Pick<MissionKind, 'id' | 'lessons'>, on: string[] | undefined): boolean {
+  if (kind.id === 'freeform') return false
+  return !!kind.lessons || !!on?.includes(kind.id)
+}
+
 export function findKind(kinds: MissionKind[], id: string | undefined): MissionKind {
   return kinds.find((k) => k.id === id) ?? kinds.find((k) => k.id === DEFAULT_KIND) ?? BUILTIN_KINDS[0]
 }
@@ -244,13 +255,14 @@ export function parseKindFile(text: string, path: string, scope: 'project' | 'us
     readOnly: meta.readOnly === true || meta.access === 'read',
     placeholder: str('placeholder'),
     ...(meta.cheap === true ? { cheap: true } : {}),
+    ...(meta.lessons === true ? { lessons: true } : {}),
     scope,
     path
   }
 }
 
-export function serializeKind(k: Pick<MissionKind, 'name' | 'description' | 'template' | 'worktree' | 'readOnly' | 'placeholder' | 'cheap'>): string {
-  const meta: Record<string, unknown> = { name: k.name, description: k.description || undefined, worktree: k.worktree, access: k.readOnly ? 'read' : 'write', cheap: k.cheap || undefined, placeholder: k.placeholder || undefined }
+export function serializeKind(k: Pick<MissionKind, 'name' | 'description' | 'template' | 'worktree' | 'readOnly' | 'placeholder' | 'cheap' | 'lessons'>): string {
+  const meta: Record<string, unknown> = { name: k.name, description: k.description || undefined, worktree: k.worktree, access: k.readOnly ? 'read' : 'write', cheap: k.cheap || undefined, lessons: k.lessons || undefined, placeholder: k.placeholder || undefined }
   for (const key of Object.keys(meta)) if (meta[key] === undefined) delete meta[key]
   const help = '<!-- The first message a mission of this kind sends. {title}, {brief} and {criteria} are filled in; without {brief} the brief goes at the end. {sync} is the "merge the base branch, re-run the checks" step, filled in only for worktree missions. -->'
   return `---\n${stringify(meta).trimEnd()}\n---\n\n${help}\n\n${k.template.trim()}\n`

@@ -117,3 +117,15 @@ describe('prompt-only stages', () => {
     expect(checkDraft(d)).toMatchObject({ stage: 'check', error: 'Stage "check" needs a command to run' })
   })
 })
+
+describe('lessons stage in the builder', () => {
+  it('round-trips and needs no prompt', () => {
+    const d = draftFromRecipe(parseRecipe(BUILTIN_RECIPES.find((x) => x.slug === 'feature')!.text).recipe!)
+    const l = d.stages.find((s) => s.id === 'lessons')!
+    expect(l.lessons).toBe(true)
+    expect(draftToYaml(d)).toContain('lessons: true')
+    d.stages = d.stages.map((s) => (s.id === 'lessons' ? { ...s, prompt: '' } : s))
+    expect(checkDraft(d).error).toBeUndefined()
+    expect(checkDraft(d).recipe!.nodes.find((n) => n.id === 'lessons')!.lessons).toBe(true)
+  })
+})
