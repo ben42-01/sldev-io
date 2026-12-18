@@ -27,6 +27,7 @@ import {
   type ContextStats
 } from '@shared/context'
 import { MEMORY_FILE } from '@shared/memory'
+import { SPECS_DIR } from '@shared/specs'
 import { run } from './git'
 
 /**
@@ -130,6 +131,8 @@ async function mdFiles(root: string, rel: string, depth = 3): Promise<string[]> 
 async function listSources(root: string): Promise<Source[]> {
   const want: Array<[string, Source['kind']]> = [[MEMORY_FILE, 'memory'], [PINNED_FILE, 'pins']]
   for (const f of (await mdFiles(root, CONTEXT_DIR)).slice(0, MAX_DOCS)) want.push([f, 'doc'])
+  // specs are docs too: an agent building one issue finds the rest of its spec by topic
+  for (const f of (await mdFiles(root, SPECS_DIR, 1)).slice(0, MAX_DOCS)) want.push([f, 'doc'])
   for (const dir of SKILL_DIRS) {
     const subs = await fsp.readdir(join(root, dir), { withFileTypes: true }).catch(() => [])
     for (const d of subs) if (d.isDirectory()) want.push([`${dir}/${d.name}/SKILL.md`, 'skill'])

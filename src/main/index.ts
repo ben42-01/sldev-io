@@ -15,6 +15,7 @@ import { spawnName } from '@shared/stalls'
 import * as git from './git'
 import * as gh from './github'
 import * as notes from './notes'
+import * as specs from './specs'
 import * as profiles from './profiles'
 import * as missionKinds from './missionKinds'
 import * as memory from './memory'
@@ -384,6 +385,15 @@ function registerIpc(): void {
   ipcMain.handle('notes:write', (_e, p: string, text: string) => notes.writeNote(p, text))
   ipcMain.handle('notes:delete', (_e, p: string) => notes.deleteNote(p))
   ipcMain.handle('notes:openFolder', (_e, scope: string | null) => notes.openNotesFolder(scope))
+  // specs: the project's .sldev/specs files (docs/github-tracker.md, G2)
+  ipcMain.handle('specs:list', (_e, root: string) => specs.listSpecs(root))
+  ipcMain.handle('specs:read', (_e, root: string, p: string) => specs.readSpec(root, p))
+  ipcMain.handle('specs:write', (_e, root: string, p: string, text: string) => specs.writeSpec(root, p, text))
+  ipcMain.handle('specs:create', (_e, root: string, title: string, text?: string) => specs.createSpec(root, title, text))
+  ipcMain.handle('specs:remove', async (_e, root: string, p: string) => {
+    await specs.readSpec(root, p) // throws for anything outside .sldev/specs
+    await shell.trashItem(p)
+  })
 
   // agent profiles (project scope; user profiles live in settings)
   ipcMain.handle('profiles:list', (_e, root: string) => profiles.listProfiles(root))

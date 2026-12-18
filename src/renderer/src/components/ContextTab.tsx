@@ -17,7 +17,7 @@ import { ViewShell } from './RuntimesView'
 
 const GROUPS: Array<{ kind: ContextKind; label: string; hint: string }> = [
   { kind: 'learning', label: 'Learnings', hint: '.sldev/memory.md' },
-  { kind: 'doc', label: 'Docs', hint: '.sldev/context/' },
+  { kind: 'doc', label: 'Docs', hint: '.sldev/context/, .sldev/specs/' },
   { kind: 'file', label: 'Pinned files', hint: '.sldev/pinned.md' },
   { kind: 'skill', label: 'Skills', hint: 'project skills' }
 ]

@@ -1,7 +1,7 @@
 /**
  * Project context: what agents should know about a project, found by topic or by file. The truth is
  * Markdown in the repo (committable, reviewable): `.sldev/memory.md` (learnings), `.sldev/context/*.md`
- * (reference docs, e.g. from a "Map project" mission), `.sldev/pinned.md` (files the user pinned) and
+ * (reference docs, e.g. from a "Map project" mission), `.sldev/specs/*.md` (specs, read as docs), `.sldev/pinned.md` (files the user pinned) and
  * project skills. The main process indexes them into a local SQLite database (full-text search plus
  * edges from each note to the files it mentions); deleting the index loses nothing.
  *
