@@ -94,7 +94,7 @@ export function ContainerPicker({ root }: { root: string }): React.JSX.Element {
           ))}
           <div>
             {shown.user ? <>Runs as <code>{shown.user}</code>. </> : null}
-            Terminals, scripts, tasks, checks and agents run in {value}; git, gh and the files stay on this computer. New terminals use it; open ones keep where they started.
+            Terminals, scripts, tasks, checks and agents run in {value}; git, gh and the files stay on this computer. New terminals use it; open ones keep where they started and offer a Restart.
             {current && current.folder !== root.replace(/\/+$/, '') ? ` Set for ${path(current.folder)}, which holds this folder; This computer clears it there.` : ''}
           </div>
         </div>

@@ -1,6 +1,7 @@
 // Settings → Project → "Run in container" against real Docker on the dev box (Linux): three alpine containers, one
 // mounting the fixture, one mounting another folder, one with a volume at the same place. Only the first is offered;
 // picking it saves name, mapping and user and the project reports `docker`; "This computer" makes it local again.
+// A terminal open before the pick keeps running here and says so with a Restart (#73), never restarted on its own.
 // Needs a working `docker` (skipped with a note otherwise); the containers are removed at the end.
 const fs = require('fs')
 const path = require('path')
@@ -36,6 +37,9 @@ module.exports = async (h) => {
     await h.js(`window.api.store.set('projectTargets', { targets: {} })`)
     const target = () => h.js(`window.api.project.target(${JSON.stringify(h.fixture)})`)
     h.expect((await target()).kind === 'local', 'the fixture starts as a local project')
+    h.expect(await h.click('button[aria-label="New terminal at root"]'), 'open a terminal at the root before picking')
+    h.expect(await h.until(() => h.js(`!!document.querySelector('.terminal-panel .xterm')`)), 'the terminal opens')
+    await h.wait(800)
 
     // Settings (the version button opens them at About); the Project section is first
     h.expect(await h.click('.titlebar-version'), 'open Settings')
@@ -65,6 +69,24 @@ module.exports = async (h) => {
     await h.wait(500)
     await h.shot('2-picked')
 
+    // the terminal opened before the pick: still on this computer, marked, not restarted
+    const before = docker('top', names.pick).split('\n').length
+    const strip = () => h.js(`document.querySelector('[data-testid="terminal-moved"]')?.textContent ?? ''`)
+    const showTerminal = () => h.js(`[...document.querySelectorAll('.dv-tab')].find((t) => !/settings/i.test(t.textContent))?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`)
+    await showTerminal()
+    const text = await h.until(async () => (await strip()) || false)
+    h.expect(String(text).includes('Started on this computer') && String(text).includes(`now runs in the container ${names.pick}`), `the open terminal says where it started (${text})`)
+    h.expect(docker('top', names.pick).split('\n').length === before, 'nothing was started in the container without a click')
+    await h.wait(500)
+    await h.shot('2b-terminal-moved')
+    h.expect(await h.click('[data-testid="terminal-moved"] button', 'Restart'), 'Restart the terminal')
+    h.expect(await h.until(() => h.js(`!document.querySelector('[data-testid="terminal-moved"]')`)), 'the strip goes once it runs in the container')
+    h.expect(await h.until(() => docker('top', names.pick).split('\n').length > before, 15000), 'the restarted shell runs in the container')
+    await h.wait(500)
+    await h.shot('2c-terminal-restarted')
+    h.expect(await h.click('.titlebar-version'), 'back to Settings')
+    await h.wait(500)
+
     const pwd = await h.js(`window.api.project.ready(${JSON.stringify(h.fixture)}).then(() => 'ok', (e) => String(e))`)
     h.expect(pwd === 'ok', `the container counts as ready (${pwd})`)
 
@@ -72,6 +94,9 @@ module.exports = async (h) => {
     h.expect(await h.until(async () => (await target()).kind === 'local'), 'project:target is local again')
     h.expect(!(await h.js(`window.api.store.get('projectTargets')`)).targets[h.fixture], 'the setting is gone')
     h.expect(await h.until(() => h.js(`!document.querySelector('.project-hint[data-target="docker"]')`)), 'the Explorer hint is gone')
+    await showTerminal()
+    const back = await h.until(async () => (await strip()) || false)
+    h.expect(String(back).includes(`Started in the container ${names.pick}`) && String(back).includes('now runs on this computer'), `the restarted terminal says it runs in the container (${back})`)
     await h.wait(500)
     await h.shot('3-local-again')
   } finally {
