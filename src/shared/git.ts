@@ -293,3 +293,34 @@ export function worktreeStatusesFromSections(s: Record<string, Section>, infos: 
   })
   return out
 }
+
+/** `to` relative to the folder `from`, both absolute POSIX paths (`.` and `..` resolved, no file system). */
+export function posixRelative(from: string, to: string): string {
+  const parts = (p: string): string[] => {
+    const out: string[] = []
+    for (const s of p.split('/')) {
+      if (!s || s === '.') continue
+      if (s === '..') out.pop()
+      else out.push(s)
+    }
+    return out
+  }
+  const a = parts(from)
+  const b = parts(to)
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/') || '.'
+}
+
+/**
+ * A worktree's `.git` file rewritten to point at its record (`.git/worktrees/<name>`) by a path relative to the
+ * worktree, so git in a container that mounts the repository elsewhere finds it too. Only this file changes: the
+ * record's own `gitdir` stays absolute (only the host's git reads it), and never `--relative-paths`, which marks the
+ * repository with an extension every git before 2.48 refuses. Null when there's nothing to change: already relative,
+ * or not a `gitdir:` file.
+ */
+export function relativeGitFile(worktree: string, text: string): string | null {
+  const m = /^gitdir:[ \t]*(.*?)[ \t\r]*$/m.exec(text.split('\n')[0] ?? '')
+  if (!m || !m[1].startsWith('/') || !worktree.startsWith('/')) return null
+  return `gitdir: ${posixRelative(worktree, m[1])}\n`
+}

@@ -7,7 +7,7 @@ import { buildIndex, CONFIG_FILE, langOf, LANGS, resolveAll } from '@shared/diag
 
 const MAX_FILES = 4000
 const MAX_BYTES = 512 * 1024
-const SKIP = /(^|\/)(node_modules|dist|out|build|coverage|vendor|\.next|\.turbo|target|obj|__pycache__|\.venv|venv|\.gradle|Pods|bin\/Debug|bin\/Release)\//
+const SKIP = /(^|\/)(node_modules|dist|out|build|coverage|vendor|\.next|\.turbo|target|obj|__pycache__|\.venv|venv|\.gradle|Pods|bin\/Debug|bin\/Release|\.sldev\/worktrees)\//
 
 async function projectFiles(root: string): Promise<string[]> {
   const files = (await git.isRepo(root)) ? await git.listFiles(root) : await walkFiles(root)

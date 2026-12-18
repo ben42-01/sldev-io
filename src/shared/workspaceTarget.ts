@@ -243,11 +243,33 @@ export type TargetPurpose = 'app' | 'run'
 const folderOf = (p: string): string => p.replace(/\/+$/, '') || '/'
 
 /**
+ * Where a docker project's worktrees go, under its main checkout: inside the folder the container mounts (the usual
+ * `../.sldev-worktrees/<repo>/` isn't), git-ignored by a `.gitignore` holding `*` in it.
+ */
+export const IN_REPO_WORKTREES = '.sldev/worktrees'
+
+const IN_REPO_WORKTREE = /^(\/.*)\/\.sldev\/worktrees\/[^/]+(?=\/|$)/
+
+/** The worktree folder a path is in when it's under some `<repo>/.sldev/worktrees/<folder>` (the innermost), else null. */
+export function inRepoWorktreeRoot(path: string): string | null {
+  return IN_REPO_WORKTREE.exec(path.replace(/\/+$/, ''))?.[0] ?? null
+}
+
+/**
  * The container setting a folder falls under: its own, or the nearest parent folder's (a subfolder opened as a
- * project, a worktree inside the repo), the deepest one winning. POSIX paths only: Docker projects run on Linux.
+ * project, a worktree inside the repo), the deepest one winning. POSIX paths only: Docker projects run on Linux. A folder in one of a docker
+ * project's worktrees (`<repo>/.sldev/worktrees/<folder>/<sub>`) that no setting covers by its path is the project's
+ * as `<repo>/<sub>` is, so a project opened in a subfolder of its repository runs its worktrees in its container too.
  */
 export function containerSettingFor(path: string | undefined, settings: Readonly<Record<string, ContainerSetting>>): { folder: string; setting: ContainerSetting } | null {
   if (!path || !path.startsWith('/')) return null
+  const own = settingByPath(path, settings)
+  if (own) return own
+  const m = IN_REPO_WORKTREE.exec(folderOf(path))
+  return m ? settingByPath(m[1] + folderOf(path).slice(m[0].length), settings) : null
+}
+
+function settingByPath(path: string, settings: Readonly<Record<string, ContainerSetting>>): { folder: string; setting: ContainerSetting } | null {
   const p = folderOf(path)
   let best: { folder: string; setting: ContainerSetting } | null = null
   for (const [key, setting] of Object.entries(settings)) {

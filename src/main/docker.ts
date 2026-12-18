@@ -5,7 +5,7 @@ import { containerCandidates, containerProblem, INSPECT_FORMAT, parseInspect, ty
 import type { WorkspaceTarget } from '@shared/workspaceTarget'
 import { whichAsync } from './editors'
 import * as proc from './exec'
-import { run } from './git'
+import { keepGitFileRelative, run } from './git'
 
 const ID = /^[0-9a-f]{6,64}$/
 
@@ -81,6 +81,9 @@ export async function readyTarget(cwd: string | undefined): Promise<WorkspaceTar
   if (target.kind !== 'docker') return target
   const problem = containerProblem(target.container, await containerState(target.container))
   if (problem) throw new Error(problem)
+  // a host `git worktree repair`/`move` may have made an in-repo worktree's .git absolute again, which the container's
+  // git can't follow: put it back before a terminal, mission or check starts there (nothing to do anywhere else)
+  await keepGitFileRelative(cwd).catch(() => false)
   return target
 }
 
