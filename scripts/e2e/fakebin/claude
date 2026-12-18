@@ -22,6 +22,42 @@ if (wslRoot && String(args[args.length - 1]).includes(path.dirname(wslRoot) + '/
 }
 const inDistro = (p) => (wslRoot && p.startsWith('/') && !p.startsWith(wslRoot + '/') ? path.join(wslRoot, p) : p)
 console.log('\x1b[35m✻ fake claude\x1b[0m  args:', args.slice(2).join(' '))
+// "Lessons and suggestions" (src/shared/suggest.ts): with the sldev tools, a lesson and suggestions (SUGGEST_MANY: six,
+// past the cap of three and with two duplicates; their replies go to $TMPDIR/sldev-suggest-replies.json); without them,
+// the same into the JSON file the prompt names. A spec the work came from gets an edit in the file named for it.
+function closingStep(prompt, many) {
+  if (!prompt.includes('Lessons and suggestions')) return
+  const lesson = { note: 'The token check lives in src/auth.js; npm test covers it.', paths: ['src/auth.js'] }
+  const suggestions = many
+    ? [
+        { title: 'Guard against an empty token', body: 'src/auth.js trusts the header as it is.\n\n**How to check** npm test' },
+        { title: 'Fix the flaky login test!', body: 'It failed twice.' },
+        { title: 'guard against an EMPTY token', body: 'Same again.' },
+        { title: 'Document the health check', body: 'The README never mentions /health.' },
+        { title: 'Cache the config file', body: 'Read once per request today.', blockedBy: [1] },
+        { title: 'One suggestion too many', body: 'Past the cap.' }
+      ]
+    : [{ title: 'Speed up the worktree setup', body: 'npm ci runs on every stage.' }, { title: 'Guard against an empty token', body: 'Already suggested elsewhere.' }]
+  const file = / to (\S+) as JSON: /.exec(prompt)
+  const mi = args.indexOf('--mcp-config')
+  if (file) {
+    fs.mkdirSync(path.dirname(inDistro(file[1])), { recursive: true })
+    fs.writeFileSync(inDistro(file[1]), JSON.stringify({ lessons: [lesson], suggestions }))
+  } else if (mi >= 0 && prompt.includes('sldev_suggest_issue')) {
+    const { command, args: sargs, env } = JSON.parse(args[mi + 1]).mcpServers.sldev
+    const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params })
+    const input = [rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } }), rpc(2, 'tools/call', { name: 'sldev_remember', arguments: lesson }), ...suggestions.map((a, n) => rpc(3 + n, 'tools/call', { name: 'sldev_suggest_issue', arguments: a }))].join('\n') + '\n'
+    const r = spawnSync(command, sargs, { input, env: { ...process.env, ...env }, encoding: 'utf8' })
+    fs.writeFileSync(path.join(os.tmpdir(), 'sldev-suggest-replies.json'), JSON.stringify(r.stdout.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter((x) => x && x.id >= 3).sort((a, b) => a.id - b.id).map((x) => x.result?.content?.[0]?.text ?? '')))
+  }
+  const spec = /came from the spec (\S+?\.md)\./.exec(prompt)
+  const edit = /write the whole spec as it should now read to (\S+?\.md)\./.exec(prompt)
+  if (spec && edit) {
+    const now = fs.readFileSync(inDistro(spec[1]), 'utf8')
+    fs.mkdirSync(path.dirname(inDistro(edit[1])), { recursive: true })
+    fs.writeFileSync(inDistro(edit[1]), now.replace('## Goal', '## Decisions\n\n1. The token is checked in src/auth.js, not in each route (found while building).\n\n## Goal'))
+  }
+}
 // HIT_LIMIT: stop at the plan's usage limit like the real CLI (print mode exits with an error, interactive waits)
 if (args[args.length - 1].includes('HIT_LIMIT')) {
   fire('SessionStart', { source: 'startup' }); sleep(300)
@@ -62,6 +98,7 @@ if (args.includes('-p')) {
       rpc(2, 'tools/call', { name: 'sldev_board_add', arguments: { title: 'Add tests for the health check', details: 'src/health.js has no tests.', labels: ['tests'], priority: 'high' } })].join('\n') + '\n'
     spawnSync(command, sargs, { input, env: { ...process.env, ...env }, encoding: 'utf8' })
   }
+  closingStep(prompt, false)
   // the review cockpit: a walkthrough of the change (the first file is the asked part, the rest extra), or an answer about one part
   if (prompt.startsWith('Walkthrough:')) {
     const file = inDistro(/as JSON to (\S+) \(the one file/.exec(prompt)[1])
@@ -264,6 +301,7 @@ if (ip.includes('WSL_TOOLS') && args.indexOf('--mcp-config') >= 0) {
   const r = spawnSync(command, sargs, { input, env: { ...process.env, ...env }, encoding: 'utf8' })
   fs.writeFileSync(path.join(os.tmpdir(), 'wsl-tools.json'), JSON.stringify(r.stdout.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter((x) => x && x.id >= 2).sort((a, b) => a.id - b.id).map((x) => x.result?.content?.[0]?.text ?? x.error?.message ?? '')))
 }
+closingStep(ip, ip.includes('SUGGEST_MANY'))
 fire('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(process.cwd(), 'src/app.js') } }); sleep(800)
 fs.writeFileSync('src/app.js', "console.log('hello from mission')\nconsole.log('second line')\n"); fs.writeFileSync('NOTES.md', '# Added by mission\n')
 fire('Notification', { message: 'Claude needs your permission to use Bash' }); sleep(2500)
