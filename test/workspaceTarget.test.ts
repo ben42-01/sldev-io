@@ -144,12 +144,91 @@ describe('shellArgv', () => {
 })
 
 describe('docker', () => {
-  it("throws from every function, since it isn't supported yet", () => {
-    const msg = "Docker projects aren't supported yet"
-    expect(() => toTarget(docker, '/src/x')).toThrow(msg)
-    expect(() => toHost(docker, '/work/x')).toThrow(msg)
-    expect(() => wrapArgv(docker, ['ls'], '/src')).toThrow(msg)
-    expect(() => shellArgv(docker, 'ls')).toThrow(msg)
+  const dev: WorkspaceTarget = {
+    kind: 'docker',
+    container: 'shop-dev-1',
+    user: '1000:1000',
+    mounts: [
+      { host: '/home/ann/shop', inside: '/workspace' },
+      { host: '/home/ann/shop/node_modules/', inside: '/cache/node_modules/' },
+      { host: '/home/ann/.claude', inside: '/home/node/.claude' }
+    ]
+  }
+
+  it('maps paths through the mounts, the deepest mount winning both ways', () => {
+    expect(toTarget(docker, '/src/x')).toBe('/work/x')
+    expect(toTarget(dev, '/home/ann/shop')).toBe('/workspace')
+    expect(toTarget(dev, '/home/ann/shop/')).toBe('/workspace')
+    expect(toTarget(dev, '/home/ann/shop/src/a b.ts')).toBe('/workspace/src/a b.ts')
+    expect(toTarget(dev, '/home/ann/shop/node_modules/x/y.js')).toBe('/cache/node_modules/x/y.js')
+    expect(toTarget(dev, '/home/ann/shop/node_modules')).toBe('/cache/node_modules')
+    expect(toTarget(dev, '/home/ann/.claude/projects/p.jsonl')).toBe('/home/node/.claude/projects/p.jsonl')
+    expect(toHost(dev, '/workspace/src/a.ts')).toBe('/home/ann/shop/src/a.ts')
+    expect(toHost(dev, '/cache/node_modules/x')).toBe('/home/ann/shop/node_modules/x')
+    expect(toHost(dev, '/home/node/.claude')).toBe('/home/ann/.claude')
+  })
+
+  it('matches whole folders only, not a name that starts the same', () => {
+    expect(() => toTarget(dev, '/home/ann/shopping/x')).toThrow('/home/ann/shopping/x isn\'t in a folder the container shop-dev-1 mounts')
+    expect(() => toHost(dev, '/workspaces')).toThrow('from this computer')
+  })
+
+  it('round-trips', () => {
+    for (const p of ['/home/ann/shop', '/home/ann/shop/src/ü x.ts', '/home/ann/shop/node_modules/a', '/home/ann/.claude/x']) {
+      expect(toHost(dev, toTarget(dev, p))).toBe(p)
+    }
+  })
+
+  it('throws outside every mount, and for relative paths', () => {
+    expect(() => toTarget(dev, '/etc/passwd')).toThrow("isn't in a folder the container shop-dev-1 mounts")
+    expect(() => toHost(dev, '/usr/bin/node')).toThrow("isn't in a folder the container shop-dev-1 mounts")
+    expect(() => toTarget(dev, 'src/a.ts')).toThrow("isn't an absolute path on this computer")
+    expect(() => toTarget({ ...dev, mounts: [] }, '/home/ann/shop')).toThrow('mounts')
+  })
+
+  it('maps through a mount of the root', () => {
+    const root: WorkspaceTarget = { kind: 'docker', container: 'c', mounts: [{ host: '/', inside: '/host' }, { host: '/srv/app', inside: '/' }] }
+    expect(toTarget(root, '/etc/x')).toBe('/host/etc/x')
+    expect(toTarget(root, '/srv/app')).toBe('/')
+    expect(toTarget(root, '/srv/app/a')).toBe('/a')
+    expect(toHost(root, '/host/etc/x')).toBe('/etc/x')
+    expect(toHost(root, '/a')).toBe('/srv/app/a')
+  })
+
+  it('runs an argv through docker exec -i, with the user, the folder inside and env names', () => {
+    expect(wrapArgv(dev, ['git', 'status'], '/home/ann/shop/pkg', { env: ['SLDEV_HOOK_TOKEN', 'CI'] })).toEqual({
+      file: 'docker',
+      args: ['exec', '-i', '-u', '1000:1000', '-w', '/workspace/pkg', '-e', 'SLDEV_HOOK_TOKEN', '-e', 'CI', 'shop-dev-1', 'git', 'status'],
+      cwd: undefined
+    })
+  })
+
+  it('adds -t only for a terminal, and leaves out what it has no value for', () => {
+    expect(wrapArgv(dev, ['claude'], '/home/ann/shop', { tty: true }).args).toEqual(['exec', '-i', '-t', '-u', '1000:1000', '-w', '/workspace', 'shop-dev-1', 'claude'])
+    expect(wrapArgv(docker, ['ls'], undefined)).toEqual({ file: 'docker', args: ['exec', '-i', 'dev', 'ls'], cwd: undefined })
+    expect(wrapArgv(docker, ['ls'], undefined, { dockerExe: '/usr/local/bin/docker' }).file).toBe('/usr/local/bin/docker')
+  })
+
+  it('puts only names on the command line, never a value', () => {
+    expect(() => wrapArgv(dev, ['ls'], undefined, { env: ['TOKEN=secret'] })).toThrow("isn't a variable name")
+    expect(() => shellArgv(dev, 'ls', undefined, { env: ['TOKEN=secret'] })).toThrow("isn't a variable name")
+  })
+
+  it("refuses a container name docker would read as a flag, and a folder it doesn't mount", () => {
+    expect(() => wrapArgv({ ...dev, container: '--privileged' }, ['ls'], undefined)).toThrow("isn't a container name")
+    expect(() => wrapArgv(dev, ['ls'], '/tmp')).toThrow("isn't in a folder the container shop-dev-1 mounts")
+  })
+
+  it('passes every prompt verbatim, as its own element', () => {
+    const w = wrapArgv(dev, ['claude', ...NASTY_PROMPTS], '/home/ann/shop')
+    expect(w.args.slice(-NASTY_PROMPTS.length)).toEqual(NASTY_PROMPTS)
+  })
+
+  it('hands a typed command line to sh -lc as one element, after the same head', () => {
+    expect(shellArgv(dev, 'npm test && echo "$HOME"', '/home/ann/shop', { env: ['CI'] })).toEqual([
+      'docker', 'exec', '-i', '-u', '1000:1000', '-w', '/workspace', '-e', 'CI', 'shop-dev-1', 'sh', '-lc', 'npm test && echo "$HOME"'
+    ])
+    expect(shellArgv(dev, 'bash', undefined, { tty: true })).toEqual(['docker', 'exec', '-i', '-t', '-u', '1000:1000', 'shop-dev-1', 'sh', '-lc', 'bash'])
   })
 })
 

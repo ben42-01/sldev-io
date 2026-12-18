@@ -330,3 +330,71 @@ describe.skipIf(process.platform === 'win32')('WSL through the fake wsl.exe', ()
     await expect(exec(ubuntu, ['true'], repoHost)).rejects.toThrow(/SLDEV_WSL_EXE/)
   })
 })
+
+describe.skipIf(process.platform === 'win32')('docker through a fake docker CLI', () => {
+  let bin: string
+  let project: string
+  const dev = (): WorkspaceTarget => ({ kind: 'docker', container: 'dev-1', user: '1000:1000', mounts: [{ host: project, inside: '/workspace' }] })
+  // the fake prints each argument on a line, then what the docker CLI would hand the container for each -e NAME
+  const FAKE = `#!/bin/sh
+for a; do printf 'arg:%s\\n' "$a"; done
+prev=
+for a; do [ "$prev" = -e ] && printf 'env:%s=%s\\n' "$a" "$(printenv "$a")"; prev=$a; done
+exit 0
+`
+  beforeAll(() => {
+    const root = mkdtempSync(join(tmpdir(), 'sldev-docker-'))
+    bin = join(root, 'bin')
+    project = join(root, 'shop')
+    mkdirSync(bin)
+    mkdirSync(join(project, 'pkg'), { recursive: true })
+    writeFileSync(join(bin, 'docker'), FAKE, { mode: 0o755 })
+  })
+  const envWith = (extra: Record<string, string>): NodeJS.ProcessEnv => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, ...extra })
+  const args = (out: string): string[] => out.split('\n').filter((l) => l.startsWith('arg:')).map((l) => l.slice(4))
+  const envs = (out: string): string[] => out.split('\n').filter((l) => l.startsWith('env:')).map((l) => l.slice(4))
+  const SECRET = 's3cr3t-token'
+
+  it('exec(): docker exec -i with the user, the folder inside and only the names of the variables it adds', async () => {
+    const r = await exec(dev(), ['git', 'status'], join(project, 'pkg'), { env: envWith({ SLDEV_HOOK_TOKEN: SECRET, GIT_TERMINAL_PROMPT: '0' }) })
+    expect(r.code).toBe(0)
+    expect(args(r.stdout)).toEqual(['exec', '-i', '-u', '1000:1000', '-w', '/workspace/pkg', '-e', 'SLDEV_HOOK_TOKEN', '-e', 'GIT_TERMINAL_PROMPT', 'dev-1', 'git', 'status'])
+    expect(args(r.stdout).join(' ')).not.toContain(SECRET)
+    expect(envs(r.stdout)).toEqual([`SLDEV_HOOK_TOKEN=${SECRET}`, 'GIT_TERMINAL_PROMPT=0'])
+  })
+
+  it('spawnProcess(), execShell() and spawnShell() wrap the same way, typed commands through sh -lc', async () => {
+    const env = envWith({ CI: '1' })
+    const p = spawnProcess(dev(), ['ls'], project, { env })
+    let out = ''
+    p.stdout.on('data', (c: Buffer) => (out += c))
+    await new Promise((resolve) => p.on('close', resolve))
+    expect(args(out)).toEqual(['exec', '-i', '-u', '1000:1000', '-w', '/workspace', '-e', 'CI', 'dev-1', 'ls'])
+    const s = await execShell(dev(), 'npm test | cat', project, { env })
+    expect(s.error).toBeNull()
+    expect(args(s.stdout)).toEqual(['exec', '-i', '-u', '1000:1000', '-w', '/workspace', '-e', 'CI', 'dev-1', 'sh', '-lc', 'npm test | cat'])
+    const child = spawnShell(dev(), 'exit 3', project, { env })
+    let shOut = ''
+    child.stdout.on('data', (c: Buffer) => (shOut += c))
+    await new Promise((resolve) => child.on('close', resolve))
+    expect(args(shOut).slice(-3)).toEqual(['sh', '-lc', 'exit 3'])
+  })
+
+  it('ptyLaunch(): docker exec -it, names for what the terminal adds, the values only in the env', () => {
+    const env = { ...(process.env as Record<string, string>), TERM: 'xterm-256color', SLDEV_MISSION_ID: 'm1', SLDEV_HOOK_TOKEN: SECRET }
+    const l = ptyLaunch(dev(), { cols: 80, rows: 24, cwd: project, command: ['claude', '--settings', '/x.json'] }, env, { platform: 'linux' })
+    const names = Object.keys(env).filter((k) => env[k] !== process.env[k])
+    expect(l.args).toEqual(['exec', '-i', '-t', '-u', '1000:1000', '-w', '/workspace', ...names.flatMap((n) => ['-e', n]), 'dev-1', 'claude', '--settings', '/x.json'])
+    expect(names).toContain('SLDEV_HOOK_TOKEN')
+    expect((l.args as string[]).join(' ')).not.toContain(SECRET)
+    expect(l.env?.SLDEV_HOOK_TOKEN).toBe(SECRET)
+    const sh = ptyLaunch(dev(), { cols: 80, rows: 24, cwd: project }, env, { platform: 'linux' })
+    expect((sh.args as string[]).slice(0, 3)).toEqual(['exec', '-i', '-t'])
+    expect((sh.args as string[]).slice(-3, -1)).toEqual(['sh', '-lc'])
+  })
+
+  it('refuses a folder outside the mounts before running anything', async () => {
+    await expect(exec(dev(), ['ls'], tmpdir())).rejects.toThrow('mounts')
+    expect(() => spawnShell(dev(), 'ls', tmpdir())).toThrow('mounts')
+  })
+})
