@@ -19,7 +19,7 @@ import { targetPathReady } from './wsl'
 async function gh(args: string[], cwd: string, timeout = 30000): ReturnType<typeof run> {
   const r = await run('gh', args, cwd, timeout)
   if (r.code === 0) return r
-  const target = proc.targetFor(cwd)
+  const target = proc.targetFor(cwd, 'app')
   const problem = ghCallProblem(r, target)
   return problem ? { ...r, stderr: ghProblemMessage(problem, target) } : r
 }
@@ -55,7 +55,7 @@ async function ghFields<T>(args: string[], fields: string, cwd: string, empty?: 
 
 /** Why gh can't be used at all, or null when it is installed and logged in. */
 async function ghProblem(cwd: string): Promise<string | null> {
-  const target = proc.targetFor(cwd)
+  const target = proc.targetFor(cwd, 'app')
   const problem = authStatusProblem(await gh(['auth', 'status'], cwd), target)
   return problem && ghProblemMessage(problem, target)
 }
@@ -458,7 +458,7 @@ export async function postPrReview(cwd: string, n: number, payload: ReviewPayloa
   try {
     await fsp.writeFile(file, JSON.stringify(checked))
     // the file is the host's: gh in a WSL distro reads it as the distro names it (/mnt/c/…)
-    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', await targetPathReady(proc.targetFor(cwd), file)], cwd, 60000)
+    const r = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--input', await targetPathReady(proc.targetFor(cwd, 'app'), file)], cwd, 60000)
     if (r.code !== 0) throw new Error(r.stderr.trim().split('\n').slice(-1)[0] || 'gh api failed')
     const what = checked.event === 'APPROVE' ? 'Approved' : checked.event === 'REQUEST_CHANGES' ? 'Asked for changes on' : 'Commented on'
     return `${what} #${n}${checked.comments.length ? ` with ${checked.comments.length} inline comment${checked.comments.length === 1 ? '' : 's'}` : ''}`

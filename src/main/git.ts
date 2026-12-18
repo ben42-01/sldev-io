@@ -36,7 +36,7 @@ interface ExecResult {
 export async function run(cmd: string, args: string[], cwd: string, timeout = 30000): Promise<ExecResult> {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }
   try {
-    const r = await proc.exec(proc.targetFor(cwd), [cmd, ...args], cwd, { timeout, maxBuffer: 64 * 1024 * 1024, env })
+    const r = await proc.exec(proc.targetFor(cwd, 'app'), [cmd, ...args], cwd, { timeout, maxBuffer: 64 * 1024 * 1024, env })
     return {
       code: r.code,
       stdout: r.stdout,
@@ -60,16 +60,16 @@ const git = (args: string[], cwd: string, timeout?: number): Promise<ExecResult>
  * caller keep working with host paths, in the form `cwd` has: a project opened as `\\wsl$\…` gets `\\wsl$\…` back,
  * never a second spelling of its own folder.
  */
-const toGit = (cwd: string, p: string): string => proc.targetPath(proc.targetFor(cwd), p)
+const toGit = (cwd: string, p: string): string => proc.targetPath(proc.targetFor(cwd, 'app'), p)
 const fromGit = (cwd: string, p: string): string => {
   if (!p) return p
-  const target = proc.targetFor(cwd)
+  const target = proc.targetFor(cwd, 'app')
   // git for Windows prints `C:/Users/…`; the app keeps one spelling, `C:\Users\…`
   return target.kind === 'local' ? (process.platform === 'win32' ? windowsSlashes(p) : p) : proc.hostPath(target, p, cwd)
 }
 
 /** Whether two host paths of `cwd`'s repository are the same folder, however git and the app spelled them. */
-const sameIn = (cwd: string, a: string, b: string): boolean => samePath(a, b, proc.pathOptions(proc.targetFor(cwd)))
+const sameIn = (cwd: string, a: string, b: string): boolean => samePath(a, b, proc.pathOptions(proc.targetFor(cwd, 'app')))
 
 /** The working tree's top folder, as a host path. */
 async function toplevel(cwd: string): Promise<string> {
@@ -77,7 +77,7 @@ async function toplevel(cwd: string): Promise<string> {
 }
 
 /** /dev/null as the git that runs for `cwd` names it */
-const nullFile = (cwd: string): string => (proc.targetFor(cwd).kind === 'local' && process.platform === 'win32' ? 'NUL' : '/dev/null')
+const nullFile = (cwd: string): string => (proc.targetFor(cwd, 'app').kind === 'local' && process.platform === 'win32' ? 'NUL' : '/dev/null')
 
 /**
  * git with `--progress` output read as it comes: `onProgress` gets each new percentage (git writes them to stderr
@@ -89,7 +89,7 @@ function gitProgress(args: string[], cwd: string, timeout: number, onProgress: (
     let stderr = ''
     let last = -1
     let killed = false
-    const p = proc.spawnProcess(proc.targetFor(cwd), ['git', ...args], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PROGRESS_DELAY: '0' } })
+    const p = proc.spawnProcess(proc.targetFor(cwd, 'app'), ['git', ...args], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PROGRESS_DELAY: '0' } })
     const timer = setTimeout(() => {
       killed = true
       p.kill()
@@ -243,7 +243,7 @@ export async function listWorktrees(cwd: string): Promise<GitWorktree[]> {
  * distro prints them all, so a refresh costs one wsl.exe start, not five.
  */
 export async function snapshot(root: string): Promise<GitSnapshot> {
-  if (proc.targetFor(root).kind === 'local') {
+  if (proc.targetFor(root, 'app').kind === 'local') {
     if (!(await isRepo(root))) return { repo: false, status: null, branches: null, worktrees: null, worktreesError: '' }
     const [st, branches] = await Promise.all([status(root), branchList(root).catch(() => null)])
     try {
@@ -267,7 +267,7 @@ export async function worktreeStatuses(infos: WorktreeInfo[]): Promise<Record<st
   const remote = new Map<string, WorktreeInfo[]>()
   const local: WorktreeInfo[] = []
   for (const w of infos) {
-    const t = proc.targetFor(w.repo)
+    const t = proc.targetFor(w.repo, 'app')
     if (t.kind === 'wsl') remote.set(t.distro.toLowerCase(), [...(remote.get(t.distro.toLowerCase()) ?? []), w])
     else local.push(w)
   }
@@ -394,7 +394,7 @@ function countStatus(cwd: string, timeout = 120000): Promise<{ modified: number;
     let untracked = 0
     let atLineStart = true
     let first = ''
-    const p = proc.spawnProcess(proc.targetFor(cwd), ['git', 'status', '--porcelain', '--untracked-files=all'], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    const p = proc.spawnProcess(proc.targetFor(cwd, 'app'), ['git', 'status', '--porcelain', '--untracked-files=all'], cwd, { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     const timer = setTimeout(() => p.kill(), timeout)
     p.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('latin1')
@@ -508,7 +508,7 @@ export async function pushAndCreatePr(cwd: string, branch: string, base: string,
   await ok(['push', '-u', 'origin', branch], cwd)
   const r = await run('gh', ['pr', 'create', '--head', branch, '--base', await prBase(cwd, base), '--title', title, ...(body ? ['--body', body] : ['--fill'])], cwd, 60000)
   if (r.code !== 0) {
-    const target = proc.targetFor(cwd)
+    const target = proc.targetFor(cwd, 'app')
     const problem = ghCallProblem(r, target)
     throw new Error(problem ? ghProblemMessage(problem, target) : r.stderr.trim() || 'gh pr create failed')
   }
@@ -532,7 +532,7 @@ export function uses(cwd: string, names: string[]): Promise<{ uses: Use[]; cappe
   if (!words.length) return Promise.resolve({ uses: [], capped: false })
   const args = ['grep', '-z', '-n', '-I', '-w', '-F', '--untracked', '--no-color', ...words.flatMap((w) => ['-e', w]), '--', '.', ...SKIP_DIRS.map((d) => `:(exclude,glob)**/${d}/**`)]
   const MAX = 2000
-  return proc.exec(proc.targetFor(cwd), ['git', ...args], cwd, { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).then(
+  return proc.exec(proc.targetFor(cwd, 'app'), ['git', ...args], cwd, { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).then(
     (r) => {
       const e = r.error
       // 1 is "nothing found"; a timeout or too much output keeps what came so far
@@ -816,7 +816,7 @@ export async function cloneRepo(url: string, dest: string, onOutput: (text: stri
   let output = ''
   const code = await new Promise<number | 'aborted'>((resolve) => {
     // `--` so a URL can't be read as an option
-    const where = proc.targetFor(dirname(dest))
+    const where = proc.targetFor(dirname(dest), 'app')
     const child = proc.spawnProcess(where, ['git', 'clone', '--progress', '--', url, proc.targetPath(where, dest)], dirname(dest), {
       windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }

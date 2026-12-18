@@ -33,6 +33,8 @@ export async function runChecks(t: ReviewTarget, diff: string | undefined): Prom
     put(c)
     const folder = await checkFolder(t)
     c = { ...c, head: folder.head, path: folder.path }
+    // a container project's checks run only in its container: stopped, they stop here with the reason (and Start)
+    await window.api.project.ready(folder.path)
     const detected = await window.api.runtimes.detect(folder.path).catch(() => [])
     const refs = detected.map((d) => ({ name: d.name, command: d.command, rel: d.cwd === folder.path ? '' : d.cwd.slice(folder.path.length + 1) }))
     const results: ReviewCheck[] = []

@@ -14,9 +14,9 @@ import * as wsl from './wsl'
 
 /** The target of a folder, with the distro versions loaded first (a WSL 1 distro's folder stays local). */
 async function targetOf(folder: string | undefined): Promise<WorkspaceTarget> {
-  if (!folder || proc.targetFor(folder).kind === 'local') return { kind: 'local' }
+  if (!folder || proc.targetFor(folder, 'run').kind === 'local') return { kind: 'local' }
   await wsl.distros().catch(() => [])
-  return proc.targetFor(folder)
+  return proc.targetFor(folder, 'run')
 }
 
 /**
@@ -47,17 +47,17 @@ export async function targetPaths(folder: string, paths: string[]): Promise<stri
 
 /** A path the folder's agent gave (a hook's transcript_path, a tool's argument) → the host's; keeps the folder's UNC head. */
 export function hostPathFor(folder: string, p: string): string {
-  return proc.hostPath(proc.targetFor(folder), p, folder)
+  return proc.hostPath(proc.targetFor(folder, 'run'), p, folder)
 }
 
 /** A host path as the folder's agent sees it. */
 export function targetPathFor(folder: string, p: string): string {
-  return proc.targetPath(proc.targetFor(folder), p)
+  return proc.targetPath(proc.targetFor(folder, 'run'), p)
 }
 
 /** Codex's sessions for a mission's folder: this machine's, or the distro's (unknown when its home wasn't read). */
 export const codexWhere: CodexWhere = async (cwd) => {
-  const target = proc.targetFor(cwd)
+  const target = proc.targetFor(cwd, 'run')
   if (target.kind === 'local') return localCodex(cwd)
   if (target.kind !== 'wsl') return null
   const env = await wsl.distroEnv(target.distro)

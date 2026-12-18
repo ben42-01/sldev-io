@@ -105,7 +105,7 @@ async function make(ctx: Ctx): Promise<RuntimeDef[]> {
 async function just(ctx: Ctx): Promise<RuntimeDef[]> {
   const file = firstExisting(ctx.dir, ['justfile', 'Justfile', '.justfile'])
   if (!file) return []
-  const target = proc.targetFor(ctx.dir)
+  const target = proc.targetFor(ctx.dir, 'run')
   // a wsl.exe start alone takes about a second (measured: median 1.1 s, p90 1.4 s), so a distro gets more room
   const summary = await proc.exec(target, ['just', '--summary'], ctx.dir, { timeout: target.kind === 'local' ? 3000 : 8000 }).then(
     (r) => (r.error ? null : r.stdout),

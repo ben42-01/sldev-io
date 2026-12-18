@@ -1,4 +1,4 @@
-import type { ProjectTarget } from './types'
+import type { ContainerSetting, ProjectTarget } from './types'
 
 /**
  * Where a project's processes run: on this machine, in a WSL distro, or in a running Docker container that mounts
@@ -231,6 +231,52 @@ export function targetForPath(path: string | undefined, opts: ResolveOptions): W
   return opts.versions?.get(w.distro.toLowerCase()) === 1 ? { kind: 'local' } : { kind: 'wsl', distro: w.distro }
 }
 
+/**
+ * Why a process starts, which decides where it runs in a container project: `app` is the app's own work on the
+ * project (git, gh, docker, editors, the code map and context readers), which stays on this computer; `run` executes
+ * the project (terminals, typed commands, agents, setup, checks) and goes into the container. A WSL folder runs both
+ * in its distro, a local one both here.
+ */
+export type TargetPurpose = 'app' | 'run'
+
+/** `/a/b/` → `/a/b` (the root stays `/`) */
+const folderOf = (p: string): string => p.replace(/\/+$/, '') || '/'
+
+/**
+ * The container setting a folder falls under: its own, or the nearest parent folder's (a subfolder opened as a
+ * project, a worktree inside the repo), the deepest one winning. POSIX paths only: Docker projects run on Linux.
+ */
+export function containerSettingFor(path: string | undefined, settings: Readonly<Record<string, ContainerSetting>>): { folder: string; setting: ContainerSetting } | null {
+  if (!path || !path.startsWith('/')) return null
+  const p = folderOf(path)
+  let best: { folder: string; setting: ContainerSetting } | null = null
+  for (const [key, setting] of Object.entries(settings)) {
+    if (setting?.kind !== 'docker' || !key.startsWith('/')) continue
+    const folder = folderOf(key)
+    const under = p === folder || folder === '/' || p.startsWith(`${folder}/`)
+    if (under && (!best || folder.length > best.folder.length)) best = { folder, setting }
+  }
+  return best
+}
+
+/**
+ * Where a folder's process runs, by purpose: a folder with a container setting runs the project (`run`) in the
+ * container, by its name, and the app's own work (`app`) here. Any other folder goes to `byPath` (local or WSL) for
+ * both purposes, exactly as before settings existed.
+ */
+export function resolveByPurpose(
+  path: string | undefined,
+  purpose: TargetPurpose,
+  settings: Readonly<Record<string, ContainerSetting>>,
+  byPath: (path: string | undefined) => WorkspaceTarget
+): WorkspaceTarget {
+  const found = containerSettingFor(path, settings)
+  if (!found) return byPath(path)
+  if (purpose === 'app') return { kind: 'local' }
+  const { container, mounts, user } = found.setting
+  return { kind: 'docker', container, mounts: mounts.map((m) => ({ host: m.host, inside: m.inside })), ...(user ? { user } : {}) }
+}
+
 const wslExe = (opts: WrapOptions): string => opts.wslExe || 'wsl.exe'
 
 const dockerExe = (opts: WrapOptions): string => opts.dockerExe || 'docker'
@@ -395,11 +441,13 @@ export function parseFoundCommands(out: string, asked: string[], driveRoot?: str
 
 /** The target key (targetKey) of what `project:target` answered: a WSL 1 distro's folder runs locally. */
 export function projectTargetKey(t: ProjectTarget): string {
+  if (t.kind === 'docker') return `docker:${t.container}`
   return t.kind === 'wsl' && t.version === 2 ? targetKey({ kind: 'wsl', distro: t.distro }) : 'local'
 }
 
-/** Where an agent is missing, for "`claude` isn't …" hints: `on your PATH`, or `installed in the WSL distro Ubuntu`. */
+/** Where an agent is missing, for "`claude` isn't …" hints: `on your PATH`, `installed in the WSL distro Ubuntu`, or a container. */
 export function installPlace(t: ProjectTarget | null | undefined): string {
+  if (t?.kind === 'docker') return `installed in the container ${t.container}`
   return t?.kind === 'wsl' && t.version === 2 ? `installed in the WSL distro ${t.distro}` : 'on your PATH'
 }
 

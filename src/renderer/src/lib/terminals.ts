@@ -7,6 +7,7 @@ import '@xterm/xterm/css/xterm.css'
 import { workspace } from '../state/workspace'
 import { shellQuote, type ShellKind } from './paths'
 import { commandText } from './agents'
+import { containerToStart } from '@shared/containers'
 
 /**
  * Terminal sessions live here, outside React. A dock panel only *hosts* a session's DOM node,
@@ -108,6 +109,8 @@ export type TerminalEvent =
   | { type: 'attention'; id: string; text?: string }
   /** the user typed into the running program (answered a prompt, sent a message) */
   | { type: 'input'; id: string }
+  /** the last start was refused because the project's container isn't running (its name), or that cleared (null) */
+  | { type: 'blocked'; id: string; container: string | null }
 
 const eventListeners = new Set<(e: TerminalEvent) => void>()
 
@@ -150,6 +153,8 @@ interface Session {
   listeners: Listeners
   lastInput: number
   lastActivity: number
+  /** the container whose being stopped refused the last start (main never runs it here instead) */
+  blocked?: string
 }
 
 const sessions = new Map<string, Session>()
@@ -380,6 +385,17 @@ export function terminalCursor(id: string): { line: number; alt: boolean } | und
   return b && { line: b.baseY + b.cursorY, alt: b.type === 'alternate' }
 }
 
+/** The stopped container that refused terminal `id`'s last start, if that's why it isn't running. */
+export function terminalBlocked(id: string): string | undefined {
+  return sessions.get(id)?.blocked
+}
+
+function setBlocked(s: Session, container: string | undefined): void {
+  if (s.blocked === container) return
+  s.blocked = container
+  emit({ type: 'blocked', id: s.id, container: container ?? null })
+}
+
 export function terminalStatus(id: string): TerminalStatus | undefined {
   return sessions.get(id)?.status
 }
@@ -518,6 +534,7 @@ async function startPty(s: Session): Promise<void> {
     }
     s.ptyCols = cols
     s.ptyRows = rows
+    setBlocked(s, undefined)
     setStatus(s, 'running')
     if (document.activeElement === document.body && s.host.isConnected) s.term.focus()
     if (s.initialInput) {
@@ -526,8 +543,10 @@ async function startPty(s: Session): Promise<void> {
     }
     fitNow(s) // the panel may have been resized while spawning
   } catch (err) {
-    setStatus(s, 'exited')
     const msg = String(err).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')
+    // before the status, so whoever watches the exit (Run checks, the panel) already knows why
+    if (!s.ssh) setBlocked(s, containerToStart(msg) ?? undefined)
+    setStatus(s, 'exited')
     s.term.write(`\r\n\x1b[31m${s.ssh ? 'Connection failed' : 'Failed to start shell'}: ${msg}\x1b[0m\r\n\x1b[2m[Press Enter to retry]\x1b[0m\r\n`)
   }
 }

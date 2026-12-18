@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { IDockviewPanelProps } from 'dockview-react'
 import { ClipboardCopy, ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
 import {
@@ -10,11 +10,16 @@ import {
   ensureTerminal,
   focusTerminal,
   holdCommand,
+  onTerminalEvent,
   pasteIntoTerminal,
+  restartTerminal,
   selectAllInTerminal,
   setTerminalListeners as setListeners,
+  terminalBlocked,
   terminalHasSelection
 } from '../lib/terminals'
+import { ContainerStartButton } from '../components/ContainerStart'
+import { refreshContainerTargets } from '../state/project'
 import { showContextMenu, type MenuItem } from '../components/ContextMenu'
 import { consumeFresh, type TerminalPanelParams } from './dockApi'
 import { linkPanel } from '../state/runs'
@@ -54,8 +59,36 @@ export function TerminalPanel(props: IDockviewPanelProps<TerminalPanelParams>): 
   return (
     <div className="terminal-panel">
       <TerminalSearch id={id} panelApi={props.api} />
+      <ContainerStoppedStrip id={id} />
       {props.params.missionId && <PrintModeStrip missionId={props.params.missionId} />}
       <div className="terminal-mount" ref={ref} onContextMenu={(e) => showContextMenu(e, terminalMenu(id))} />
+    </div>
+  )
+}
+
+/**
+ * The terminal didn't start because its project's container isn't running (main refused it rather than run it on
+ * this computer): Start starts the container and then this terminal's command again.
+ */
+function ContainerStoppedStrip({ id }: { id: string }): React.JSX.Element | null {
+  const [container, setContainer] = useState(() => terminalBlocked(id))
+  useEffect(
+    () =>
+      onTerminalEvent((e) => {
+        if (e.id !== id || e.type !== 'blocked') return
+        setContainer(e.container ?? undefined)
+        // the project hint may still say it runs
+        if (e.container) refreshContainerTargets()
+      }),
+    [id]
+  )
+  if (!container) return null
+  return (
+    <div className="terminal-blocked-strip" role="status">
+      <span>
+        The container <b>{container}</b> isn’t running, so nothing was started here: this project runs only in it.
+      </span>
+      <ContainerStartButton container={container} then={() => restartTerminal(id)} />
     </div>
   )
 }

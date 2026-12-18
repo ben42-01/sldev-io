@@ -61,7 +61,7 @@ export class PtyManager {
   create(owner: PtySink, id: string, opts: PtyCreateOptions): PtyInfo {
     this.kill(id)
     const env = { ...(process.env as Record<string, string>), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'sldev-io', ...opts.env }
-    const launch = ptyLaunch(targetFor(opts.cwd), opts, env)
+    const launch = ptyLaunch(targetFor(opts.cwd, 'run'), opts, env)
     const proc = ptySpawn(launch.file, launch.args, {
       name: 'xterm-256color',
       cols: clampInt(opts.cols, 80),

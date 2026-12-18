@@ -281,6 +281,8 @@ export interface StoreFiles {
   evals: { runs: EvalRun[] }
   /** the Review tab's state for pull requests (a mission keeps its own on the mission), keyed by prReviewKey in src/shared/review.ts */
   prReviews: { reviews: PrReview[] }
+  /** projects that run in a container, by host folder (src/shared/workspaceTarget.ts containerSettingFor); Linux only */
+  projectTargets: { targets: Record<string, ContainerSetting> }
 }
 
 /** a mission written in the New mission form and kept to launch later (Save for later) */
@@ -353,7 +355,37 @@ export interface WslDistro {
  * to the resolver) and says how to convert it; `pathNote` says the distro's PATH couldn't be read.
  */
 /** `interop: false`: the distro can't start Windows programs, so agents' hooks and sldev tools can't reach the app */
-export type ProjectTarget = { kind: 'local' } | { kind: 'wsl'; distro: string; version: 1 | 2; pathNote?: string; interop?: false }
+export type ProjectTarget =
+  | { kind: 'local' }
+  | { kind: 'wsl'; distro: string; version: 1 | 2; pathNote?: string; interop?: false }
+  | ContainerProjectTarget
+
+/**
+ * A folder set to run in a container (its ContainerSetting), as Docker answers now: `running` false means nothing of
+ * the project's runs until it's started; `problem` says why (stopped, no container by that name, Docker not answering).
+ */
+export interface ContainerProjectTarget {
+  kind: 'docker'
+  container: string
+  running: boolean
+  state: ContainerState
+  problem?: string
+}
+
+/** What `docker inspect` says about a container name: running, stopped, gone, or Docker itself didn't answer. */
+export type ContainerState = 'running' | 'stopped' | 'missing' | 'unavailable'
+
+/**
+ * "Run in container" for a project folder (the projectTargets store): the container's name (looked up on every use,
+ * so a container recreated under the same name keeps working), its bind mounts (host folder → where the container
+ * sees it) and the user processes run as (`uid:gid`, docker exec -u). Its git, gh and files stay on this computer.
+ */
+export interface ContainerSetting {
+  kind: 'docker'
+  container: string
+  mounts: { host: string; inside: string }[]
+  user?: string
+}
 
 /**
  * How a mission's agent reaches the app (missions:hookInfo), as its folder's target sees it: Claude's hook settings

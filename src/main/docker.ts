@@ -1,6 +1,9 @@
 import { homedir } from 'os'
-import type { DockerAction, DockerContainer, DockerList } from '@shared/types'
+import type { ContainerProjectTarget, DockerAction, DockerContainer, DockerList } from '@shared/types'
+import { containerProblem, INSPECT_FORMAT, parseInspect, type ContainerStatus } from '@shared/containers'
+import type { WorkspaceTarget } from '@shared/workspaceTarget'
 import { whichAsync } from './editors'
+import * as proc from './exec'
 import { run } from './git'
 
 const ID = /^[0-9a-f]{6,64}$/
@@ -52,4 +55,45 @@ export async function containerAction(id: string, action: DockerAction): Promise
   if (!ID.test(id) || !['start', 'stop', 'restart', 'rm'].includes(action)) throw new Error('Invalid container action')
   const r = await run('docker', [action, id], homedir(), 60000)
   if (r.code !== 0) throw new Error(r.stderr.trim() || `docker ${action} failed`)
+}
+
+// the same rule as a target's container name (src/shared/workspaceTarget.ts): never starting with `-`
+const NAME = /^[A-Za-z0-9][\w.-]*$/
+
+/**
+ * A container by name, as Docker sees it now: running, stopped, gone or Docker not answering. Asked on every use
+ * (a container recreated under the same name has a new id), on this computer: docker is never run in a container.
+ */
+export async function containerState(name: string): Promise<ContainerStatus> {
+  if (!NAME.test(name)) return { state: 'missing' }
+  const r = await run('docker', ['inspect', '--type', 'container', '--format', INSPECT_FORMAT, name], homedir(), 15000)
+  return parseInspect(r.code, r.stdout, r.stderr)
+}
+
+/**
+ * The target that runs `cwd`'s project (terminals, typed commands, setup, checks), once it can: a container project's
+ * container must be running, or this rejects with the reason (Start it), never falling back to this computer.
+ * Local and WSL folders get their target as before.
+ */
+export async function readyTarget(cwd: string | undefined): Promise<WorkspaceTarget> {
+  const target = proc.targetFor(cwd, 'run')
+  if (target.kind !== 'docker') return target
+  const problem = containerProblem(target.container, await containerState(target.container))
+  if (problem) throw new Error(problem)
+  return target
+}
+
+/** project:target for a container project: its container, and whether it runs now (with the reason when not). */
+export async function containerProjectTarget(container: string): Promise<ContainerProjectTarget> {
+  const status = await containerState(container)
+  const problem = containerProblem(container, status)
+  return { kind: 'docker', container, running: status.state === 'running', state: status.state, ...(problem ? { problem } : {}) }
+}
+
+/** Starts a project's container by name (the Start button next to "isn't running"). */
+export async function startContainer(name: string): Promise<void> {
+  const status = await containerState(name)
+  if (status.state === 'running') return
+  if (!status.id) throw new Error(containerProblem(name, status) ?? `Couldn't find the container "${name}".`)
+  await containerAction(status.id, 'start')
 }
