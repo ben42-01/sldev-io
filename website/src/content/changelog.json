@@ -1,7 +1,7 @@
 [
   {
     "version": "1.1.1",
-    "date": null,
+    "date": "2026-12-18",
     "changes": [
       "WSL: a mission whose agent isn't installed in the project's distro is refused up front with the reason (\"Claude Code isn't installed in the WSL distro Ubuntu…\"), including one-click starts like Map this project, instead of failing in its terminal. Settings → Agents now checks where the open project runs and says \"not in Ubuntu\", so an agent installed only on Windows no longer shows as installed for a WSL project."
     ]
