@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Mission } from '@shared/types'
 import { ChartGantt, LayoutGrid, Rocket } from 'lucide-react'
-import { activeIn, addTokens, NO_TOKENS, timeIn, tokenTotal, type TokenUsage } from '@shared/usage'
+import { activeIn, addTokens, NO_TOKENS, timeIn, tokensOf, tokenTotal, type MissionUsage, type TokenUsage } from '@shared/usage'
 import { showView } from '../lib/commands'
 import { getAgent } from '../state/agents'
 import { nextNeedsYou, runWaits, useMissionCounts } from '../state/attention'
@@ -93,7 +93,7 @@ export function OverviewView(): React.JSX.Element {
   const today = list.filter((m) => activeIn(m, start, end, end))
 
   // token counts from the agents' own logs (Claude Code, Codex); main reads only what was appended
-  const [usage, setUsage] = useState<Record<string, TokenUsage | null>>({})
+  const [usage, setUsage] = useState<Record<string, MissionUsage>>({})
   const reqKey = today.map((m) => `${m.id}:${m.updatedAt}`).join(',')
   useEffect(() => {
     const reqs = today
@@ -105,7 +105,7 @@ export function OverviewView(): React.JSX.Element {
 
   const byAgent = new Map<string, TokenUsage>()
   for (const m of today) {
-    const u = usage[m.id]
+    const u = tokensOf(usage[m.id])
     if (!u) continue
     const name = getAgent(m.options.agent).name
     byAgent.set(name, addTokens(byAgent.get(name) ?? NO_TOKENS, u))

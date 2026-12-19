@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { TokenUsage } from '@shared/usage'
+import type { MissionUsage } from '@shared/usage'
 import type { MissionKind } from '@shared/missionKinds'
 import type { SpecInfo } from '@shared/specs'
 import type { ContextHit, ContextStats } from '@shared/context'
@@ -331,7 +331,7 @@ const api = {
     remove: (root: string, path: string): Promise<void> => ipcRenderer.invoke('specs:remove', root, path)
   },
   usage: {
-    tokens: (reqs: Array<{ id: string; agent: string; cwd: string; from: number; to: number; transcriptPath?: string }>): Promise<Record<string, TokenUsage | null>> =>
+    tokens: (reqs: Array<{ id: string; agent: string; cwd: string; from: number; to: number; transcriptPath?: string }>): Promise<Record<string, MissionUsage>> =>
       ipcRenderer.invoke('usage:tokens', reqs)
   },
   phone: {

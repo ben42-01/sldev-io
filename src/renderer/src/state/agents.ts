@@ -80,7 +80,7 @@ export async function requireInstalled(agent: AgentDef, folder: string): Promise
 export interface AgentEntry extends AgentDef {
   /** undefined while detection is pending */
   installed?: boolean
-  /** for lists: ` (not installed)` on this computer, ` (not in Ubuntu)` for a WSL project's distro, else '' */
+  /** for lists: ` (not installed)` on this computer, ` (not in Ubuntu)` for a WSL project's distro, ` (not in the container)`, else '' */
   missing: string
 }
 
@@ -120,7 +120,7 @@ export function useAgents(folder?: string | null): AgentEntry[] {
   // until the folder's target is known, nothing is said either way
   const key = folder ? knownTargetKey(folder) : 'local'
   const bins = key ? all[key] : undefined
-  const missing = key && key !== 'local' ? ` (not in ${distro || 'the WSL distro'})` : ' (not installed)'
+  const missing = !key || key === 'local' ? ' (not installed)' : key.startsWith('docker:') ? ' (not in the container)' : ` (not in ${distro || 'the WSL distro'})`
   return allAgents(custom).map((a) => {
     const installed = bins ? !!installedBin(a, key) : undefined
     return { ...a, installed, missing: installed === false ? missing : '' }

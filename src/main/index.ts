@@ -435,7 +435,7 @@ function registerIpc(): void {
   ipcMain.handle('diagram:schema', (_e, root: string) => diagram.schemaGraph(root))
   ipcMain.handle('kinds:list', (_e, root: string | null) => missionKinds.listKinds(root, userData()))
   ipcMain.handle('kinds:create', (_e, scope: 'project' | 'user', root: string | null, name: string, text: string) => missionKinds.createKind(userData(), scope, root, name, text))
-  ipcMain.handle('usage:tokens', (_e, reqs: UsageRequest[]) => missionTokens(reqs, targets.codexWhere))
+  ipcMain.handle('usage:tokens', (_e, reqs: UsageRequest[]) => missionTokens(reqs, { codex: targets.codexWhere, claude: targets.claudeWhere }))
   ipcMain.handle('evals:list', (_e, root: string) => evals.listEvals(root))
   ipcMain.handle('evals:save', (_e, root: string, slug: string, text: string) => evals.saveEval(root, slug, text))
   ipcMain.handle('evals:write', (_e, p: string, text: string) => evals.writeEval(p, text))
