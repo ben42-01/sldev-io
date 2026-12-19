@@ -3,6 +3,7 @@
 // claude bind-mounted (no image to pull), the fixture at /workspace and TMPDIR on a folder the app's mapping doesn't
 // know: the transcript is out of the app's reach, so the report can only come from the relay. The mission goes
 // Needs you → Ready for you with its report, and sldev_status, sldev_remember and sldev_check answer from inside.
+// A brief too long for the command line is written into the mailbox and read there by its container path.
 // Needs docker and the ubuntu:24.04 image (skipped with a note otherwise); the container is removed at the end.
 const fs = require('fs')
 const path = require('path')
@@ -80,6 +81,23 @@ module.exports = async (h) => {
     h.expect(fs.readdirSync(mailbox).every((f) => !/\.(req|res)\.json$/.test(f)), 'no request or answer left behind')
     await h.wait(500)
     await h.shot('2-ready')
+
+    // a brief over 12,000 characters (#22) goes to a file the container can read: the mailbox, not userData
+    const long = 'Long container task\n\n' + 'Read every line of this brief. '.repeat(450)
+    await h.click('.btn', 'New mission')
+    await h.wait(400)
+    await h.setValue('.form select', 'claude', `e.querySelector('option[value=claude]')`)
+    await h.setValue('.form textarea', long)
+    await h.wait(200)
+    await h.click('.form .btn.primary', 'Launch')
+    h.expect(await h.until(async () => (await pills(h))['Long container task'] === 'Ready for you', 30000), 'the long mission starts in the container and finishes')
+    const lm = await h.js(`window.api.store.get('missions').then(s => s.missions.find(m => m.title === 'Long container task'))`)
+    h.expect(fs.readFileSync(path.join(mailbox, `${lm.id}.brief.md`), 'utf8').includes(long.trim()), "the brief is in the mission's file in the mailbox")
+    const read = fs.readFileSync(path.join(out, 'brief-read.txt'), 'utf8')
+    h.expect(read.includes(long.trim()), `the agent read it through its container path (${read.slice(0, 120)})`)
+    const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: h.fixture, encoding: 'utf8' })
+    h.expect(!dirty.includes('.sldev/runs'), `and it is git-ignored (${dirty.trim()})`)
+    await h.shot('3-long-brief')
   } finally {
     try {
       execFileSync(real, ['rm', '-f', '-v', name], { stdio: 'ignore' })

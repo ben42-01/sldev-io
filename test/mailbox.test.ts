@@ -112,13 +112,13 @@ describe('the mailbox reader', () => {
   it("removes a deleted mission's files once they are old, and answers nobody took", async () => {
     box.watch(dir)
     const old = (Date.now() - 11 * 60_000) / 1000
-    for (const f of ['m-1.jsonl', 'm-gone.jsonl', 'm-gone.1-a-0.res.json', 'm-1.1-a-0.res.json', 'hook-relay.cjs']) {
+    for (const f of ['m-1.jsonl', 'm-gone.jsonl', 'm-gone.1-a-0.res.json', 'm-1.1-a-0.res.json', 'm-gone.brief.md', 'm-1.brief.md', 'hook-relay.cjs']) {
       writeFileSync(join(dir, f), '')
       utimesSync(join(dir, f), old, old)
     }
     writeFileSync(join(dir, 'm-new.jsonl'), '')
     await box.poll()
-    expect(readdirSync(dir).sort()).toEqual(['hook-relay.cjs', 'm-1.jsonl', 'm-new.jsonl'])
+    expect(readdirSync(dir).sort()).toEqual(['hook-relay.cjs', 'm-1.brief.md', 'm-1.jsonl', 'm-new.jsonl'])
   })
 })
 

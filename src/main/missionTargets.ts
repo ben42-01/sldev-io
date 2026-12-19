@@ -1,6 +1,7 @@
 import type { HookInfo } from '@shared/types'
 import type { WorkspaceTarget } from '@shared/workspaceTarget'
 import * as proc from './exec'
+import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
@@ -38,6 +39,32 @@ export async function missionHookInfo(folder?: string): Promise<HookInfo | null>
 
 /** A container project's hook mailbox: in the folder its setting is for, the main checkout for every worktree (Decision 8). */
 export const mailboxDir = (project: string): string => join(project, ...MAILBOX_DIR)
+
+/**
+ * missions:briefFile: a brief too long for a command line, written where the folder's agent can read it, and its path as
+ * that agent sees it. Here and in a WSL distro (through /mnt/c): `<userData>/briefs/<id>.md`. In a container, userData is
+ * outside every mount, so the brief goes into the project's mailbox folder as `<id>.brief.md`, which the mailbox sweep
+ * removes with the mission's other files.
+ */
+export function writeBriefFile(userData: string, id: string, text: string, folder?: string): string {
+  if (!/^[\w-]+$/.test(id)) throw new Error('Bad mission id')
+  const project = folder ? proc.containerFolder(folder) : null
+  if (folder && project && proc.targetFor(folder, 'run').kind === 'docker') {
+    const dir = mailboxDir(project)
+    mkdirSync(dir, { recursive: true })
+    // git-ignored like the rest of .sldev/runs (a .gitignore someone wrote stays theirs)
+    const ignore = join(dir, '..', '.gitignore')
+    if (!existsSync(ignore)) writeFileSync(ignore, '*\n')
+    const file = join(dir, `${id}.brief.md`)
+    writeFileSync(file, text)
+    return targetPathFor(folder, file)
+  }
+  const dir = join(userData, 'briefs')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, `${id}.md`)
+  writeFileSync(file, text)
+  return folder ? targetPathFor(folder, file) : file
+}
 
 /** Follow every container project's mailbox from startup, so a mission resumed after a restart is heard again. */
 export function watchContainerMailboxes(): void {
