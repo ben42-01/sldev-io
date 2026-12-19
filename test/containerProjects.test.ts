@@ -9,6 +9,7 @@ import { containerSettingFor, projectTargetKey, installPlace, resolveByPurpose, 
 import { containerResolver, execShell, pathResolver, ptyLaunch, setTargetResolver, targetFor, type Resolver } from '../src/main/exec'
 import { run } from '../src/main/git'
 import { containerProjectTarget, readyTarget, startContainer } from '../src/main/docker'
+import { writeBriefFile } from '../src/main/missionTargets'
 
 const local: WorkspaceTarget = { kind: 'local' }
 const dev = (host = '/home/ann/shop', inside = '/workspace'): ContainerSetting => ({ kind: 'docker', container: 'shop-dev', mounts: [{ host, inside }], user: '1000:1000' })
@@ -185,6 +186,21 @@ describe.skipIf(process.platform === 'win32')('a container project through a fak
     expect(calls()).toEqual(['inspect --type container --format {{.Id}} {{.State.Running}} shop-dev'])
     rmSync(join(fake, 'calls'))
     expect(await readyTarget(other)).toEqual(local)
+    expect(calls()).toEqual([])
+  })
+
+  it("writes a long brief into the project's mailbox, named as the container sees it; a local folder's stays in userData", () => {
+    const data = join(root, 'data')
+    const brief = 'x'.repeat(13_000)
+    expect(writeBriefFile(data, 'm-long', brief, project)).toBe('/workspace/.sldev/runs/hooks/m-long.brief.md')
+    expect(readFileSync(join(project, '.sldev', 'runs', 'hooks', 'm-long.brief.md'), 'utf8')).toBe(brief)
+    expect(readFileSync(join(project, '.sldev', 'runs', '.gitignore'), 'utf8')).toBe('*\n')
+    // a worktree's mission uses the main checkout's mailbox, which the container mounts
+    const tree = join(project, '.sldev', 'worktrees', 'feat')
+    expect(writeBriefFile(data, 'm-tree', 'go', tree)).toBe('/workspace/.sldev/runs/hooks/m-tree.brief.md')
+    expect(writeBriefFile(data, 'm-here', 'go', other)).toBe(join(data, 'briefs', 'm-here.md'))
+    expect(writeBriefFile(data, 'm-none', 'go')).toBe(join(data, 'briefs', 'm-none.md'))
+    expect(() => writeBriefFile(data, '../x', 'go', project)).toThrow('Bad mission id')
     expect(calls()).toEqual([])
   })
 

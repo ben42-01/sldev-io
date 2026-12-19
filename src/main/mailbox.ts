@@ -31,7 +31,7 @@ interface Tail {
 
 const EVENTS_FILE = /^([\w-]+)\.jsonl$/
 const REQUEST = /^([\w-]+)\.[\w-]+\.req\.json$/
-const MISSION_FILE = /^([\w-]+)(?:\.jsonl|\.[\w-]+\.(?:req\.json|res\.json|tmp|res\.tmp))$/
+const MISSION_FILE = /^([\w-]+)(?:\.jsonl|\.brief\.md|\.[\w-]+\.(?:req\.json|res\.json|tmp|res\.tmp))$/
 /** a line longer than this is dropped (the relay trims payloads far below it) */
 const MAX_LINE = 2_000_000
 const CHUNK = 1024 * 1024

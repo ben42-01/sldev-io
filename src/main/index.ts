@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
-import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'fs'
+import { existsSync, renameSync, statSync, writeFileSync } from 'fs'
 import { arch, homedir, release, type as osType } from 'os'
 import { basename, isAbsolute, join } from 'path'
 import { DEFAULT_SETTINGS, type AppInfo, type AppSettings, type PtyCreateOptions, type StoreFiles } from '@shared/types'
@@ -347,16 +347,10 @@ function registerIpc(): void {
     const known = knownTranscripts.has(path) || stores.missions.get().missions.some((m) => m.transcriptPath === path)
     return known ? lastAssistantText(path) : undefined
   })
-  ipcMain.handle('missions:briefFile', (_e, id: string, text: string, folder?: string) => {
-    // a brief too long for a command line is handed over as a file the agent reads
-    if (!/^[\w-]+$/.test(id)) throw new Error('Bad mission id')
-    const dir = join(app.getPath('userData'), 'briefs')
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${id}.md`)
-    writeFileSync(file, text)
-    // named as the agent sees it: an agent in a WSL distro reads it through /mnt/c
-    return folder ? targets.targetPathFor(String(folder), file) : file
-  })
+  // a brief too long for a command line is handed over as a file the agent reads, named as the agent sees it
+  ipcMain.handle('missions:briefFile', (_e, id: string, text: string, folder?: string) =>
+    targets.writeBriefFile(app.getPath('userData'), String(id), String(text), folder ? String(folder) : undefined)
+  )
 
   // Claude assets
   ipcMain.handle('claude:assets', (_e, root: string | null) => listClaudeAssets(root))

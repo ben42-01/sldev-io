@@ -20,6 +20,18 @@ if (wslRoot && String(args[args.length - 1]).includes(path.dirname(wslRoot) + '/
   console.error(`host path in a WSL prompt: ${String(args[args.length - 1]).match(new RegExp(path.dirname(wslRoot).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/\\S*'))[0]}`)
   process.exit(3)
 }
+// a brief too long for the command line is a file the agent reads (launchPrompt): in the container scenario (TMPDIR=/out)
+// what it read, or why it couldn't, goes to $TMPDIR/brief-read.txt
+const briefRef = /^Your task is in (\S+) \(it was too long/.exec(String(args[args.length - 1]))
+if (briefRef && process.env.TMPDIR === '/out') {
+  let read
+  try {
+    read = fs.readFileSync(briefRef[1], 'utf8')
+  } catch (e) {
+    read = `unreadable ${briefRef[1]}: ${e.message}`
+  }
+  fs.writeFileSync(path.join(process.env.TMPDIR, 'brief-read.txt'), read)
+}
 const inDistro = (p) => (wslRoot && p.startsWith('/') && !p.startsWith(wslRoot + '/') ? path.join(wslRoot, p) : p)
 console.log('\x1b[35m✻ fake claude\x1b[0m  args:', args.slice(2).join(' '))
 // "Lessons and suggestions" (src/shared/suggest.ts): with the sldev tools, a lesson and suggestions (SUGGEST_MANY: six,
