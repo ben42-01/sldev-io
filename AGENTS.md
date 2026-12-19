@@ -46,7 +46,7 @@ src/main/       Electron main process (Node): everything privileged
                   resolver (`pathResolver`) runs a WSL 2 distro's folder there, everything else locally
   missionTargets.ts what a mission needs from its folder's target (no electron): hook info (`hookInfoFor` in hooks.ts: a WSL
                   distro's agents reach the app through interop, or get no hooks when it's off), agents installed there,
-                  paths both ways for prompts, hook payloads, sldev tools and Codex usage; a local folder gets exactly the old answers
+                  paths both ways for prompts, hook payloads, sldev tools, and where usage logs are read (a container's through `docker exec`, appended bytes only, else "not available"); a local folder gets exactly the old answers
   ssh.ts          ssh2 shells, SFTP, port forwards, host-key TOFU (known_hosts.json)
   vault.ts        credentials encrypted with safeStorage async APIs; secrets never reach the renderer (also named
                   secrets: setSecret/getSecret, the phone channel's bot token and URLs)
