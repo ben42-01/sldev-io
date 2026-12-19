@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { ContextGraph } from '../components/ContextGraph'
+import { installCommand } from '../lib/download'
 
 /**
  * Docs pages: /docs lists them, /docs/<id> shows one with its sections as the table of contents.
@@ -15,7 +16,42 @@ export interface DocPage {
   id: string
   title: string
   summary: string
+  /** the day the guide was added (YYYY-MM-DD): /docs marks it New for a while */
+  added?: string
+  /** tutorial videos on the same subject, from `tutorials` */
+  videos?: Tutorial[]
   sections: DocSection[]
+}
+
+export interface Tutorial {
+  n: number
+  title: string
+  /** the YouTube video id */
+  id: string
+}
+
+/** The narrated tutorials (marketing/promo/src/tutorials), linked rather than embedded so the site loads nothing from YouTube. */
+export const tutorialsPlaylist = 'https://youtube.com/playlist?list=PLeRCobWW2iPE'
+export const tutorials: Tutorial[] = [
+  { n: 1, title: 'Getting started', id: 'U4wymQ4DqwE' },
+  { n: 2, title: 'Several agents at once', id: 'nC8287CPnnw' },
+  { n: 3, title: 'The Software Factory', id: 'vR2441NeXMA' },
+  { n: 4, title: 'The work board', id: '7ABhkZKt2-c' },
+  { n: 5, title: 'Review with the walkthrough', id: 'jtzATlwBQqY' },
+  { n: 6, title: 'Nuts and bolts', id: 'EkYvUsdW4Ek' },
+  { n: 7, title: 'Lead missions', id: 'kzlSJV2lQbk' },
+  { n: 8, title: 'The everyday workspace', id: '-QGvdKS_RWk' },
+  { n: 9, title: 'The sldev CLI', id: 'cBs7QsB37xE' },
+  { n: 10, title: 'Teams', id: 'NjsF9gB4rHA' }
+]
+const video = (...n: number[]): Tutorial[] => n.map((i) => tutorials[i - 1])
+
+/** /docs shows the guides in these groups, in this order; every guide is in exactly one (test/docsPages.test.ts) */
+export interface DocGroup {
+  id: string
+  title: string
+  blurb: string
+  pages: DocPage[]
 }
 
 function Code({ file, children }: { file?: string; children: string }) {
@@ -66,6 +102,7 @@ function FeatureGraph() {
 
 const recipes: DocPage = {
   id: 'recipes',
+  videos: video(3),
   title: 'Software Factory recipes',
   summary:
     'A recipe turns a one-line request into a pull request: stages run agents, checks and approvals in order, each in an isolated git worktree. This guide walks through writing one, from the smallest recipe to parallel builds, retry loops and bake-offs.',
@@ -679,6 +716,7 @@ stages:
 
 const missions: DocPage = {
   id: 'missions',
+  videos: video(2),
   title: 'Missions, limits, memory and automations',
   summary:
     'A mission is one agent on one task. This guide covers mission kinds (research is not a build), what happens when an agent hits its usage limit, the project memory every mission starts from, and automations that start work on their own.',
@@ -1089,6 +1127,7 @@ Project context that looks relevant to this task (read what applies; check anyth
 
 const workspace: DocPage = {
   id: 'workspace',
+  videos: video(8),
   title: 'Runtimes, tasks and terminals',
   summary:
     "The everyday workspace: start your project's dev servers and scripts with one click, save the commands and agent prompts you run often as tasks, and work across split terminals with the keyboard.",
@@ -1235,6 +1274,7 @@ const workspace: DocPage = {
 
 const agents: DocPage = {
   id: 'agents',
+  videos: video(6),
   title: 'Agents, skills and shared rules',
   summary:
     'sldev-io works with the coding agents you already use. Add any other CLI, give every agent the same project rules from one file, and run your skills on any of them.',
@@ -1391,7 +1431,8 @@ const remote: DocPage = {
         <p>
           <b>Remote → Containers</b> lists your Docker containers, grouped by compose project. Start, stop, restart or remove one, open a shell
           in it, follow its logs in a terminal, or open its published ports in your browser. It uses the <code>docker</code> CLI you already
-          have.
+          have. To run a whole project (its terminals, scripts and agents) inside a dev container, see{' '}
+          <a href="/docs/docker">Projects in Docker containers</a>.
         </p>
       )
     }
@@ -1610,6 +1651,7 @@ const phone: DocPage = {
 
 const lead: DocPage = {
   id: 'lead',
+  videos: video(7),
   title: 'Lead missions: one agent delegates to others',
   summary:
     'Give a Lead a big goal. It plans, hands the parts to other agents running in parallel in their own worktrees, reviews each diff, sends work back and merges what passes. Nothing is pushed.',
@@ -1698,6 +1740,7 @@ const lead: DocPage = {
 
 const teams: DocPage = {
   id: 'teams',
+  videos: video(10),
   title: 'Teams: agents in the roles of a software team',
   summary:
     'Install a team of agent profiles into your project, edit each role as a Markdown file, and let a Lead hand work to a role. Evals pick the best agent for each role, the Lead’s card shows who does what, and a recipe runs the whole team. You still approve, review and push.',
@@ -1888,6 +1931,7 @@ checks:
 
 const board: DocPage = {
   id: 'board',
+  videos: video(4),
   title: 'The Board: stories, approval and pick-up',
   summary:
     'Plan work in columns. Agents write well-defined stories into Proposed, you approve them, and the factory picks up Agent ready cards on its own. GitHub issues come in; merged pull requests move cards to Done.',
@@ -2045,12 +2089,25 @@ const board: DocPage = {
           base and runs the checks; the badge goes once the branch has the base again. Nothing is merged or run for you.
         </p>
       )
+    },
+    {
+      id: 'tracker',
+      title: 'Track the board in GitHub issues',
+      body: (
+        <p>
+          Importing is once. To keep the board and the repository's issues in step, with labels as columns, <code>Blocked by:</code> lines as
+          the order and the issue's status labels following the work, link the board: <b>Track in GitHub issues…</b> in its menu. See{' '}
+          <a href="/docs/github-issues">GitHub issues as your tracker</a>, and <a href="/docs/specs">Specs</a> for splitting a feature into
+          ordered issues.
+        </p>
+      )
     }
   ]
 }
 
 const evalsGuide: DocPage = {
   id: 'evals',
+  videos: video(6),
   title: 'Evals: measure agents on your own code',
   summary:
     'An eval is a task from your repository with checks. Run a suite against any agents and models, each attempt in its own worktree, and compare pass rate, time and diff size on a leaderboard.',
@@ -2149,6 +2206,7 @@ Keep the change as small as the task allows, and run the tests before you finish
 
 const pullRequests: DocPage = {
   id: 'pull-requests',
+  videos: video(5),
   title: 'Reviewing pull requests',
   summary:
     'The Review tab works on any pull request of your repository, not only on missions: the walkthrough, what changed since you last looked, where to start, what else the change touches, your checks on its code, and approving, asking for changes or merging, each on a click.',
@@ -2502,10 +2560,921 @@ enabled=true`}</Code>
           <li>With interop off there are no hooks or sldev tools (no second way to report back).</li>
           <li>sldev-io installed on a network share has no path the distro can run, so missions there start without hooks.</li>
           <li>JetBrains IDEs get the <code>\\wsl.localhost</code> path; whether they open it well depends on the IDE.</li>
+          <li>
+            Docker dev containers aren't supported on Windows: WSL is the way to run a project in Linux there. On Linux, see{' '}
+            <a href="/docs/docker">Projects in Docker containers</a>.
+          </li>
         </ul>
       )
     }
   ]
 }
 
-export const docs: DocPage[] = [newProject, wsl, lead, phone, teams, board, pullRequests, evalsGuide, recipes, missions, context, workspace, agents, remote]
+const gettingStarted: DocPage = {
+  id: 'getting-started',
+  videos: video(1, 2),
+  title: 'Getting started',
+  summary:
+    'Install sldev-io, open a project, run your first mission and ship its change: the short path through the app, and which guide to read next.',
+  sections: [
+    {
+      id: 'install',
+      title: 'Install',
+      body: (
+        <>
+          <p>
+            Get the installer for your system from the <a href="/download">download page</a>, or install from a terminal on Linux or macOS:
+          </p>
+          <Code>{installCommand}</Code>
+          <p>
+            On Linux this puts the AppImage in <code>~/Applications</code> with an app-menu entry, and it updates itself without a password.  Windows and macOS builds aren't code-signed yet: on Windows choose <b>More info → Run anyway</b>, on macOS right-click the app and
+            choose <b>Open</b> the first time.
+          </p>
+          <p>
+            sldev-io is free and open source. There's no account, no licence key and nothing locked: every feature in these guides is in the
+            download.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'tools',
+      title: 'Your tools and agents',
+      body: (
+        <>
+          <p>
+            sldev-io drives the command-line tools you already use. On the first start it checks for <code>git</code>, <code>gh</code> (the
+            GitHub CLI), <code>node</code>, <code>docker</code> and <code>ssh</code>, and shows the install command for your package manager for
+            anything missing. Only git is needed to begin; gh unlocks pull requests, issues and the Ship bar.
+          </p>
+          <p>
+            Then the agents: install at least one coding-agent CLI (Claude Code, Codex, Cursor Agent, GitHub Copilot, OpenCode or Gemini CLI)
+            and log in to it in a terminal once. <b>Settings → Agents</b> lists which ones it finds and which one is the default. See{' '}
+            <a href="/docs/agents">Agents, skills and shared rules</a>.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'open',
+      title: 'Open a project',
+      body: (
+        <>
+          <p>
+            <b>Open folder…</b> and pick a git repository, or use <b>New project…</b> to clone one from GitHub or start from scratch (
+            <a href="/docs/new-project">Starting a new project</a>). The Explorer shows the files (they open in your own editor; sldev-io isn't
+            an IDE), and <b>Runtimes</b> finds the project's scripts, so <code>npm run dev</code> and friends are one click away (
+            <a href="/docs/workspace">Runtimes, tasks and terminals</a>).
+          </p>
+          <p>
+            On Windows, a folder inside a WSL 2 distro runs everything in the distro (<a href="/docs/wsl">Projects in WSL</a>). On Linux, a
+            project can run in a dev container instead (<a href="/docs/docker">Projects in Docker containers</a>).
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'mission',
+      title: 'Your first mission',
+      body: (
+        <>
+          <p>
+            A mission is one agent on one task. Open <b>Mission Control</b> (top of the left bar) and press <b>New mission</b>: give it a title
+            and a brief, optionally acceptance criteria, pick the agent and the kind (<b>Build</b> changes code, <b>Research</b> and{' '}
+            <b>Plan</b> only read), and keep <b>Isolate in a new git worktree</b> ticked so its work stays on a branch of its own. Then{' '}
+            <b>Launch</b>.
+          </p>
+          <p>
+            The agent runs in a real terminal you can watch and type into. Its card says what it's doing: green while it works, amber when it
+            needs you (a permission prompt or a question), and when it's done, a report of what it did. You can leave it and start another one; the
+            app tells you when one needs you, and with <a href="/docs/phone">the phone channel</a> it can tell you away from the desk too.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'review',
+      title: 'Review the change',
+      body: (
+        <>
+          <p>
+            When the agent is done, open its <b>Review</b> tab. You get the diff, plus a walkthrough: <b>Explain the change</b> has an agent
+            split it into parts in reading order, each with why it's there, and every hunk the walkthrough leaves out is still shown, so nothing
+            can hide. <b>Run checks</b> runs your tests in the mission's worktree. Mark parts as fine or not, and <b>Send back</b> what needs
+            another pass as one follow-up to the same agent.
+          </p>
+          <p>
+            More in <a href="/docs/missions#review">Missions</a> and <a href="/docs/pull-requests">Reviewing pull requests</a>, which works the
+            same on anyone's pull request.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'ship',
+      title: 'Ship it',
+      body: (
+        <>
+          <p>
+            The Ship bar under the review takes it the rest of the way, one click per step: <b>Push and open PR</b>, watch your GitHub Actions
+            runs, then <b>Merge</b> the exact commit you reviewed. Nothing is ever pushed or merged without that click.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'next',
+      title: 'Where to go next',
+      body: (
+        <table className="docs-table">
+          <thead>
+            <tr>
+              <th>When you want to…</th>
+              <th>Read</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Think a feature through before anyone codes it</td>
+              <td>
+                <a href="/docs/specs">Specs</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Keep a queue of work agents pick up one by one</td>
+              <td>
+                <a href="/docs/board">The Board</a>, <a href="/docs/github-issues">GitHub issues as your tracker</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Run the same process every time (spec → build → test → review → PR)</td>
+              <td>
+                <a href="/docs/recipes">Software Factory recipes</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Hand a big goal to one agent that delegates</td>
+              <td>
+                <a href="/docs/lead">Lead missions</a>, <a href="/docs/teams">Teams</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Let agents learn from each job and suggest the next ones</td>
+              <td>
+                <a href="/docs/lessons">Lessons and suggestions</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Find out which agent is best at your code</td>
+              <td>
+                <a href="/docs/evals">Evals</a>
+              </td>
+            </tr>
+            <tr>
+              <td>Answer agents from your phone</td>
+              <td>
+                <a href="/docs/phone">Phone</a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      )
+    }
+  ]
+}
+
+/** The loop from a spec to merged work and back: the person's steps are the amber "you" tags. */
+function SpecLoopGraph() {
+  const steps = [
+    { id: 'spec', kind: 'agreed with an agent', you: true },
+    { id: 'split', kind: 'ordered issues · proposed', you: false },
+    { id: 'approve', kind: 'agent:ready', you: true },
+    { id: 'pick-up', kind: 'one at a time, fresh base', you: false },
+    { id: 'review', kind: 'push, PR, merge', you: true },
+    { id: 'lessons', kind: 'memory · suggestions', you: false }
+  ]
+  const w = 112
+  const gap = 20
+  const width = steps.length * (w + gap) - gap
+  return (
+    <figure className="docs-graph">
+      <svg
+        viewBox={`0 0 ${width} 124`}
+        role="img"
+        aria-label="spec, split, approve, pick-up, review and lessons in a row; lessons loop back to approve as proposed issues"
+      >
+        {steps.map((s, i) => {
+          const x = i * (w + gap)
+          return (
+            <g key={s.id}>
+              {i > 0 && <line x1={x - gap} y1={32} x2={x} y2={32} className="edge" />}
+              <rect x={x + 0.5} y={8.5} width={w - 1} height={48} rx={2} className="node" />
+              <text x={x + 10} y={28} className="id">{s.id}</text>
+              <text x={x + 10} y={45} className="kind">{s.kind}</text>
+              {s.you && <text x={x + w - 10} y={28} className="gate" textAnchor="end">you</text>}
+            </g>
+          )
+        })}
+        <path d={`M ${5 * (w + gap) + w / 2} 57 C ${5 * (w + gap) + w / 2} 108, ${2 * (w + gap) + w / 2} 108, ${2 * (w + gap) + w / 2} 57`} className="loop" />
+        <text x={3.5 * (w + gap) + w / 2 - gap / 2} y={118} className="kind" textAnchor="middle">suggested issues come back as proposed: only you make them ready</text>
+      </svg>
+    </figure>
+  )
+}
+
+const specs: DocPage = {
+  id: 'specs',
+  added: '2026-12-19',
+  title: 'Specs: think it through, then split it into work',
+  summary:
+    'A spec is a feature written down and argued over before any code: Markdown in your repository that an agent helps draft and refine, then splits into ordered issues or cards that agents work off one by one.',
+  sections: [
+    {
+      id: 'loop',
+      title: 'The loop',
+      body: (
+        <>
+          <p>
+            Agents are good at doing a well-defined item and bad at guessing what you meant. Specs move the thinking to the front: you agree
+            on the design once, and every item that comes out of it points back at the part of the spec it implements. The whole loop:
+          </p>
+          <SpecLoopGraph />
+          <ul>
+            <li>
+              <b>Spec</b>: you write it, an agent drafts or refines it, you agree it (this guide).
+            </li>
+            <li>
+              <b>Split</b>: an agent proposes ordered items; you edit them and create them as proposed issues or cards (this guide).
+            </li>
+            <li>
+              <b>Approve</b> and <b>pick-up</b>: you make items ready; the board starts them one at a time (
+              <a href="/docs/github-issues">GitHub issues as your tracker</a>, <a href="/docs/board">The Board</a>).
+            </li>
+            <li>
+              <b>Review</b>: you review, push and merge each one (<a href="/docs/missions#review">the review</a>).
+            </li>
+            <li>
+              <b>Lessons</b>: each job leaves notes for the next agent and suggests what else should change (
+              <a href="/docs/lessons">Lessons and suggestions</a>).
+            </li>
+          </ul>
+          <p>The amber steps are yours. Nothing an agent writes becomes work until you say so.</p>
+        </>
+      )
+    },
+    {
+      id: 'files',
+      title: 'Where specs live',
+      body: (
+        <>
+          <p>
+            Specs are Markdown files in <code>.sldev/specs/</code> of the project, so they're committed, reviewed and shared like code, and the
+            project's agents find them through the <a href="/docs/context">project context</a>. They're listed in the <b>Specs</b> section at the
+            top of the <b>Notes</b> view (with a project open) and open in the note editor with a spec toolbar.
+          </p>
+          <Code file=".sldev/specs/docker-workspaces.md">{`
+---
+status: building
+issues: [62, 63, 64, 65, 66, 67, 68, 69]
+---
+
+# Docker workspaces
+
+## Goal
+## Model
+## Decisions
+## D1: Container projects
+## Testing
+## Risks
+## Open questions`}</Code>
+          <p>
+            The front matter is the app's; the rest is yours. The headings above are the shape that works well (they're what Draft writes), not
+            a rule. <code>issues</code> (or <code>cards</code>, for a board not linked to GitHub) is filled in by Split.
+          </p>
+          <p>
+            <b>New spec</b> (the + next to Specs) starts an empty one. A note you've been scribbling in becomes a spec with{' '}
+            <b>Make it a spec</b> in its menu: it moves into <code>.sldev/specs</code> with its text kept.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'status',
+      title: 'Status',
+      body: (
+        <table className="docs-table">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Means</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Draft</td>
+              <td>Being written.</td>
+            </tr>
+            <tr>
+              <td>Review</td>
+              <td>Ready for others to read and argue with.</td>
+            </tr>
+            <tr>
+              <td>Agreed</td>
+              <td>Settled. Only an agreed spec can be split.</td>
+            </tr>
+            <tr>
+              <td>Building</td>
+              <td>Split into work; set by Split.</td>
+            </tr>
+            <tr>
+              <td>Done</td>
+              <td>
+                Everything it was split into is finished. When all its issues are closed and its cards are Done, the Specs list says{' '}
+                <b>all finished</b> and the toolbar offers <b>Mark done</b>. Only your click sets it.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      )
+    },
+    {
+      id: 'draft',
+      title: 'Draft and Refine with an agent',
+      body: (
+        <>
+          <p>
+            <b>Draft</b> hands what's in the editor (a few lines are enough) to an agent that reads the code and writes the spec. <b>Refine</b>{' '}
+            has it answer the open questions it can from the code, flag the ones only you can answer, and check the spec against what's really
+            there. Pick the agent from the toolbar.
+          </p>
+          <p>
+            Neither touches your file. The agent works read-only and writes its version to a file under <code>.sldev/runs</code>; the editor then
+            lists the sections that differ (changed, new, removed) and you <b>Take in</b> or <b>Skip</b> each one. A part you take in is applied
+            to what the editor holds at that moment, so you can keep typing while the agent works.
+          </p>
+          <Note>
+            A good refine is worth more than a good draft. In practice the agent catches what a design takes for granted (a tool version, a path
+            the other side can't see) and turns it into a Decision with the reason, and leaves the real choices to you as questions.
+          </Note>
+        </>
+      )
+    },
+    {
+      id: 'split',
+      title: 'Split into issues or stories',
+      body: (
+        <>
+          <p>
+            Set an agreed spec's status to <b>Agreed</b>, then <b>Split into issues</b> (on a board <a href="/docs/github-issues">tracked in
+            GitHub issues</a>) or <b>Split into stories</b> (any other board). An agent proposes the items in order, each with why, what to
+            change, acceptance criteria and how to check it. You see the list first: edit titles and details, untick what you don't want, then{' '}
+            <b>Create</b>.
+          </p>
+          <ul>
+            <li>
+              Issues are created with only the <code>agent:proposed</code> label; cards go to <b>Proposed</b>. Making them ready is a separate
+              step that is always yours.
+            </li>
+            <li>
+              The order becomes <code>Blocked by: #12</code> lines, so pick-up never starts an item before the ones it builds on are merged.
+              Renaming or dropping an item keeps the order of the rest.
+            </li>
+            <li>
+              Each item gets a <code>Spec:</code> line naming its section, such as{' '}
+              <code>.sldev/specs/docker-workspaces.md#d3-everything-else-and-ship</code>. When pick-up starts it, the agent's brief points at that
+              section by path and line rather than pasting it, so the agent reads the spec as it is now.
+            </li>
+          </ul>
+          <p>The spec gets the new numbers and the status <b>Building</b>.</p>
+        </>
+      )
+    },
+    {
+      id: 'alive',
+      title: 'Keeping the spec true',
+      body: (
+        <>
+          <p>
+            Building teaches you things the spec didn't know. With <a href="/docs/lessons">Lessons and suggestions</a> on, an agent that worked
+            from a spec section can propose an edit to the spec when it had to deviate. The Specs list then says <b>edit proposed</b>, and you
+            take it in section by section, like a refine. The app never writes it for you.
+          </p>
+          <p>
+            For writing a spec by hand from <b>New mission</b>, there's also a <b>Spec</b> mission kind: read-only, writes one file in{' '}
+            <code>.sldev/specs</code>.
+          </p>
+        </>
+      )
+    }
+  ]
+}
+
+const githubIssues: DocPage = {
+  id: 'github-issues',
+  added: '2026-12-19',
+  title: 'GitHub issues as your tracker',
+  summary:
+    "Link a project's board to its GitHub issues: issues labelled for agents become cards, you approve them with a label, the board works them off in order, and each issue's labels follow the work. The app never edits or closes an issue.",
+  sections: [
+    {
+      id: 'link',
+      title: 'Link the board',
+      body: (
+        <>
+          <p>
+            Open the Board's menu and choose <b>Track in GitHub issues…</b>. It's per project, off by default, and asks through your own{' '}
+            <code>gh</code>, so it works on any repository gh can reach. The labels it uses are created on the repository if they're missing.
+          </p>
+          <p>
+            From then on, open issues with one of its labels are the board's cards. They're read every 5 minutes while the app is open, and on
+            focus at most every 30 seconds; <b>Read GitHub issues now</b> reads them at once. <b>Stop tracking GitHub issues</b> unlinks it and
+            leaves the issues as they are.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'labels',
+      title: 'Labels are the columns',
+      body: (
+        <>
+          <table className="docs-table">
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Column</th>
+                <th>Who sets it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <code>agent:proposed</code>
+                </td>
+                <td>Proposed</td>
+                <td>a split, an agent's suggestion, or you</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>agent:ready</code>
+                </td>
+                <td>Agent ready</td>
+                <td>
+                  <b>only you</b>: on GitHub, or by moving a card to Agent ready on the board
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <code>agent:working</code>
+                </td>
+                <td>In progress</td>
+                <td>the app, when pick-up starts it</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>agent:review</code>
+                </td>
+                <td>Review</td>
+                <td>the app, when its pull request is open (with one comment linking it)</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>agent:blocked</code>
+                </td>
+                <td>Backlog</td>
+                <td>the app, when it couldn't start (with one comment saying why)</td>
+              </tr>
+              <tr>
+                <td>closed</td>
+                <td>Done</td>
+                <td>GitHub, when the pull request that closes it merges</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Rename them in <b>Pick-up settings… → GitHub issue labels</b>. An open issue without any of them isn't on the board; one you close by
+            hand leaves it.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'approve',
+      title: 'You approve, the board works',
+      body: (
+        <>
+          <p>
+            <code>agent:ready</code> is the gate. No poll, tool, agent or automation ever sets it: only your label on GitHub or your own drag (or{' '}
+            <b>Approve</b>) on the board. Everything an agent creates, whether a split's items or its own suggestions, arrives as proposed and
+            waits for you.
+          </p>
+          <p>
+            With <b>Auto pick-up</b> on, the board starts the next ready issue (highest priority first, from a <code>priority:high</code> or{' '}
+            <code>priority:low</code> label) as a run or mission, in a worktree branched from your default branch as it is on GitHub right after
+            a fetch. With <b>Wait until Done</b> (on by default) the next one starts only after the last one's pull request merged, so each
+            builds on the one before. See <a href="/docs/board#pickup">Pick-up</a> for the settings.
+          </p>
+          <p>
+            You can move cards between Proposed, Agent ready and Backlog on either side: a label changed on GitHub moves the card here, and a
+            drag here changes the label there. A card whose work is running doesn't move.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'order',
+      title: 'Order: Blocked by',
+      body: (
+        <>
+          <p>A line in the issue's text decides what waits for what:</p>
+          <Code file="issue text">{`
+Blocked by: #68
+Spec: .sldev/specs/docker-workspaces.md#d3-everything-else-and-ship`}</Code>
+          <p>
+            The issue isn't picked up until #68 is closed by a merged pull request. <code>Depends on:</code> works too. Split writes these lines
+            for you; for issues you write yourself, add them by hand. An open issue that isn't on the board still counts as unfinished.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'writes',
+      title: 'What the app writes on GitHub',
+      body: (
+        <>
+          <ul>
+            <li>The status labels above, as the work moves.</li>
+            <li>One comment with the pull request, and one with the reason if a card couldn't start.</li>
+            <li>New issues, only from a split or an agent's suggestion you allowed, always as proposed.</li>
+          </ul>
+          <p>
+            It never edits an issue's title or text, never closes one (the merge of its pull request does), and never pushes or merges on its
+            own. Those requests go through your <code>gh</code> to GitHub, which the <a href="/privacy">privacy page</a> lists.
+          </p>
+          <Note>
+            For a pull request to close its issue when it merges, its description needs <code>Closes #n</code>. Check it's there before you
+            merge; otherwise close the issue by hand and the card moves to Done.
+          </Note>
+        </>
+      )
+    },
+    {
+      id: 'import',
+      title: 'Without linking: import once',
+      body: (
+        <p>
+          If you'd rather not link the board, <b>Import GitHub issues…</b> in the Board's menu makes cards from open issues once (filter by any
+          label), into Backlog or Agent ready. Later changes on GitHub don't reach those cards, but a card's run still closes its issue with its
+          pull request.
+        </p>
+      )
+    }
+  ]
+}
+
+const lessons: DocPage = {
+  id: 'lessons',
+  added: '2026-12-19',
+  title: 'Lessons and suggestions: agents that improve the project',
+  summary:
+    'After each job an agent can leave what the next agent should know in the project memory, and suggest up to three changes that weren\u2019t its job, as proposed issues or cards. The project gets better with every item, and you still decide what gets built.',
+  sections: [
+    {
+      id: 'what',
+      title: 'What it does',
+      body: (
+        <>
+          <p>
+            An agent that just finished a job knows things nobody wrote down: the test that's flaky, the guard that's missing, the doc that's
+            wrong, the follow-up its own item shouldn't grow into. A closing step, <b>Lessons and suggestions</b>, asks it for exactly that once
+            the work is done:
+          </p>
+          <ul>
+            <li>
+              <b>Lessons</b>, how to work in this project, go to <code>.sldev/memory.md</code>, which every later mission reads (
+              <a href="/docs/missions#memory">Project memory</a>).
+            </li>
+            <li>
+              <b>Suggestions</b>, things that should change but aren't this job, become issues labelled <code>agent:proposed</code> on a board
+              linked to GitHub, or cards in <b>Proposed</b> otherwise.
+            </li>
+            <li>
+              <b>A spec edit</b>, when the work came from a spec section and had to deviate from it (<a href="/docs/specs#alive">Keeping the
+              spec true</a>).
+            </li>
+          </ul>
+          <p>It changes no code: the step only writes those three things.</p>
+        </>
+      )
+    },
+    {
+      id: 'turn-on',
+      title: 'Turn it on',
+      body: (
+        <>
+          <p>It's off until you choose where it runs:</p>
+          <ul>
+            <li>
+              <b>Missions</b>: <b>Settings → Agents → Lessons and suggestions after missions of these kinds</b>. Tick Build, Investigate or any other kind.
+              Every way such a mission starts gets it: the form, a saved mission, an automation, board pick-up. A custom kind can turn it on in
+              its own file with <code>lessons: true</code>.
+            </li>
+            <li>
+              <b>Recipes</b>: a stage of its own. The built-in Feature recipe has one between review and the pull request:
+            </li>
+          </ul>
+          <Code file=".sldev/factory/feature.yml">{`
+  - id: review
+    agent: Reviewer
+    prompt: |
+      Review the changes on this branch against the spec in {spec.out}.
+      Write your findings to {out}.
+    gate: approve
+  - id: lessons
+    lessons: true
+    prompt: The spec is in {spec.out} and the review in {review.out}.
+  - id: pr
+    pr:
+      title: "{intent}"
+      body: "{spec.out}"`}</Code>
+          <p>
+            A lessons stage runs one agent (the default one unless you name it), writes its own prompt (yours is added to it) and can't run a
+            skill. It's in the recipe builder too.
+          </p>
+          <p>
+            It's never added to Freeform missions, follow-ups, other factory stages, evals, review helpers, repeat passes or a Lead's workers.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'limits',
+      title: 'Why it can\u2019t run away',
+      body: (
+        <>
+          <ul>
+            <li>
+              <b>Proposed only.</b> A suggestion is never ready and never skips the queue. Only you make it <code>agent:ready</code> or move it
+              to Agent ready, so the loop can't feed itself.
+            </li>
+            <li>
+              <b>Three per mission.</b> The tool tells the agent how many it has left.
+            </li>
+            <li>
+              <b>No duplicates.</b> A title an open issue, an earlier suggestion or a card outside Done already has is refused, even when an
+              agent suggests in parallel.
+            </li>
+            <li>
+              <b>Where it came from.</b> Each suggestion ends with a footer naming the agent and the mission or recipe stage, and its card shows{' '}
+              <b>Suggested by …</b>, which opens that mission or run, so you can read the context before you approve.
+            </li>
+          </ul>
+          <Code file="a suggested issue's footer">{`
+Suggested by claude during mission "#15 Add the hook and MCP mailbox for missions in containers" (sldev).
+A person decides whether an agent works on it.`}</Code>
+        </>
+      )
+    },
+    {
+      id: 'agents',
+      title: 'Agents with and without the sldev tools',
+      body: (
+        <p>
+          Agents with the sldev tools (MCP) call <code>sldev_remember</code> and <code>sldev_suggest_issue</code>. Agents without them write a
+          small JSON file under <code>.sldev/runs</code> with their lessons and suggestions; when the mission stops the app reads it once and
+          sends each entry through the same path, cap and duplicate check included. The mission's details name the files.
+        </p>
+      )
+    },
+    {
+      id: 'triage',
+      title: 'Triage what comes in',
+      body: (
+        <>
+          <p>A few habits that keep suggestions useful:</p>
+          <ul>
+            <li>
+              Read the suggestion's <b>Why</b> and check it against the code before approving: agents are usually right about a real gap and
+              sometimes wrong about how often it bites.
+            </li>
+            <li>
+              Approve a suggestion that touches the same files as ready work with a <code>Blocked by:</code> line, so the two never run side by
+              side.
+            </li>
+            <li>Close the ones you won't do: a closed issue leaves the board and stops counting as a duplicate.</li>
+            <li>
+              Read <code>.sldev/memory.md</code> now and then. It's plain Markdown; edit or delete a lesson that's wrong, and every later
+              mission gets the fix. <a href="/docs/board#retro">Retros</a> add to it too.
+            </li>
+          </ul>
+        </>
+      )
+    }
+  ]
+}
+
+const docker: DocPage = {
+  id: 'docker',
+  added: '2026-12-19',
+  title: 'Projects in Docker containers',
+  summary:
+    'On Linux, run a project in the dev container it already has: terminals, scripts, checks and your agents run inside it, git and the files stay on this computer, and missions, review, the board and the factory work as for any project.',
+  sections: [
+    {
+      id: 'what',
+      title: 'What it is',
+      body: (
+        <>
+          <p>
+            Many projects only build inside their container: the right compiler, the database client, the system libraries. A project set to{' '}
+            <b>Run in container</b> keeps its folder on this computer, mounted into a container that's already running (a VS Code dev container,
+            a compose service, a plain <code>docker run -v</code>), and everything that executes the project runs in that container. It's the
+            whole app, not a reduced mode: missions with live status and reports, worktrees, Review with Explain the change and Run checks, the
+            Ship bar, Board pick-up, the Software Factory, Evals, Lead missions, repeats and usage.
+          </p>
+          <Note>Linux only. On Windows, use a WSL 2 distro instead (<a href="/docs/wsl">Projects in WSL</a>).</Note>
+        </>
+      )
+    },
+    {
+      id: 'before',
+      title: 'Before you start',
+      body: (
+        <ul>
+          <li>
+            <b>A running container that mounts the project</b>, or a folder above it, as a bind mount. sldev-io doesn't build, start or stop
+            your dev container on its own; start it the way you always do (or from <b>Remote → Containers</b>).
+          </li>
+          <li>
+            <b>The <code>docker</code> command working for your user</b> on this computer.
+          </li>
+          <li>
+            <b>Inside the container:</b> <code>git</code> (agents commit there), <code>node</code> (Claude Code needs it anyway, and it carries
+            the hooks and the sldev tools), and the agents you want to use, logged in. Only agents installed in the container are offered for
+            the project.
+          </li>
+        </ul>
+      )
+    },
+    {
+      id: 'pick',
+      title: 'Pick the container',
+      body: (
+        <>
+          <p>
+            Open the project, then <b>Settings → Project → Run in container</b>. The list holds the running containers that mount this folder or
+            a folder above it; pick one and it shows the mapping (<code>/home/you/app → /workspace</code>) and the user it runs as. Choose{' '}
+            <b>This computer</b> to go back.
+          </p>
+          <p>
+            The setting is kept on this computer, not in the repository, and stores the container's <i>name</i>, so a container that's
+            recreated (with a new id) is still found. A setting on a parent folder covers the folders inside it.
+          </p>
+          <p>
+            New terminals use the container straight away. Terminals already open keep running where they started and get a <b>Restart</b> to
+            move over.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'where',
+      title: 'What runs where',
+      body: (
+        <>
+          <table className="docs-table">
+            <tbody>
+              <tr>
+                <td>In the container</td>
+                <td>
+                  terminals, runtimes and tasks, setup commands, Run checks, factory run stages, eval checks, and every agent (including the git
+                  commits it makes)
+                </td>
+              </tr>
+              <tr>
+                <td>On this computer</td>
+                <td>
+                  the files, the app's own git (status, diffs, branches, worktrees), <code>gh</code>, <code>docker</code> itself, your editor,
+                  the Explorer, notes, memory and the code map
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Commands go in with <code>docker exec</code> as the container's user, in the folder that maps to yours. Variables the app adds (a
+            mission's id, <code>CI=1</code> for checks) are passed by name, so tokens never show on a command line. Prompts and reports name
+            paths as the agent sees them inside the container.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'worktrees',
+      title: 'Worktrees in .sldev/worktrees',
+      body: (
+        <>
+          <p>
+            A mission's or a run's worktree usually goes next to the project, in <code>../.sldev-worktrees/</code>. The container can't see
+            that, so a container project's worktrees go inside it, in <code>.sldev/worktrees/</code>, which is git-ignored and hidden from the
+            Explorer and the code map.
+          </p>
+          <p>
+            Each worktree's <code>.git</code> file points at the repository with a relative path, so the git in the container and the git on
+            this computer both find it, whatever their versions. (git's own <code>--relative-paths</code> isn't used: it marks the whole
+            repository with an extension that every git before 2.48 refuses.)
+          </p>
+          <Note>
+            Test runners and linters started in the main checkout may walk into <code>.sldev/worktrees</code> and find every file twice. Most
+            skip git-ignored folders; for the rest, exclude it (for example <code>exclude: [...configDefaults.exclude, '.sldev/**']</code> in Vitest,{' '}
+            <code>--ignore-path .gitignore</code> for ESLint, <code>norecursedirs = .sldev</code> for pytest).
+          </Note>
+        </>
+      )
+    },
+    {
+      id: 'user',
+      title: 'The container user',
+      body: (
+        <>
+          <p>
+            Everything runs as the user the container's config names, or else as the owner of the mounted folder, never as root by default.
+            Files an agent writes as root would be owned by root on this computer, and your git then refuses the repository with{' '}
+            <i>detected dubious ownership</i>.
+          </p>
+          <p>
+            Best: a container whose user has the same uid as you on this computer (most dev container images do this, or use{' '}
+            <code>--user $(id -u):$(id -g)</code>). If they differ, the container user must be able to write the project folder, including{' '}
+            <code>.sldev/runs</code>, or agents can't save their work and missions can't report back.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'missions',
+      title: 'Missions, hooks and the sldev tools',
+      body: (
+        <>
+          <p>
+            There's no network path from a container to the app here, and none is opened. Instead an agent in the container talks to the app
+            through files in the mounted folder: Claude Code's hook events are appended to <code>.sldev/runs/hooks/&lt;mission&gt;.jsonl</code>,
+            and the sldev tools (MCP) write a request file there and wait for the app's answer next to it. The app reads only what's new, about
+            four times a second. Live status, reports, follow-ups and the sldev tools work as usual, a fraction of a second slower.
+          </p>
+          <p>
+            One folder per project, in the main checkout, holds every mission's files, including worktree missions, factory stages and eval
+            attempts. A mission's files are removed with the mission. A brief too long for a command line is handed over the same way.
+          </p>
+          <p>
+            Usage is read from the agents' logs in the container's home through <code>docker exec</code>, only the new bytes each time. If it
+            can't be read, the dashboard says <b>not available for this project</b> rather than showing a wrong number.
+          </p>
+        </>
+      )
+    },
+    {
+      id: 'stopped',
+      title: 'A stopped container',
+      body: (
+        <p>
+          Nothing ever runs on this computer instead. If the project's container is stopped or gone, whatever you start (a terminal, a script, a
+          mission, a check) doesn't start, says why and offers <b>Start</b>. A container removed or renamed has to be created again under the
+          same name, or picked again in Settings.
+        </p>
+      )
+    },
+    {
+      id: 'limits',
+      title: 'Known limits',
+      body: (
+        <ul>
+          <li>Linux only; Docker Desktop on Windows or macOS isn't supported.</li>
+          <li>The app uses a container that is already running: it doesn't build images or create containers.</li>
+          <li>
+            The folder has to be bind-mounted from this computer. A project that lives only inside a volume or the container's own file system
+            can't be opened.
+          </li>
+          <li>
+            If the container user can't write <code>.sldev/runs/hooks</code>, a mission's status stays on Working and the sldev tools fail.
+            Make the folder writable for that user, or run the container as you.
+          </li>
+        </ul>
+      )
+    }
+  ]
+}
+export const docGroups: DocGroup[] = [
+  { id: 'start', title: 'Start here', blurb: 'Install it, open a project, run your first mission and ship the change.', pages: [gettingStarted, newProject] },
+  { id: 'everyday', title: 'Everyday work', blurb: 'Missions, terminals, the agents you already use and the context they share.', pages: [missions, workspace, agents, context] },
+  {
+    id: 'plan',
+    title: 'Plan the work',
+    blurb: 'From a spec to an ordered queue that agents work off, one reviewed item at a time, and back again.',
+    pages: [specs, board, githubIssues, lessons]
+  },
+  { id: 'delegate', title: 'Delegate and automate', blurb: 'Repeatable pipelines, agents that hand out work, and measuring which agent is best.', pages: [recipes, lead, teams, evalsGuide] },
+  { id: 'review', title: 'Review and ship', blurb: 'Read a change in the right order, then push, merge and close the loop.', pages: [pullRequests] },
+  { id: 'where', title: 'Where it runs', blurb: 'Your projects in WSL, in a dev container, or on a server over SSH.', pages: [wsl, docker, remote] },
+  { id: 'away', title: 'Away from the desk', blurb: 'Alerts and answers from your phone.', pages: [phone] }
+]
+
+export const docs: DocPage[] = [gettingStarted, newProject, missions, workspace, agents, context, specs, board, githubIssues, lessons, recipes, lead, teams, evalsGuide, pullRequests, wsl, docker, remote, phone]

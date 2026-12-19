@@ -134,7 +134,7 @@ website/        the sldev site (Vercel): / is the family's home (src/App.tsx: ap
                   offline; refresh with `npm run catalog`; an MCP server's card never says read-only). Also: api/download.ts (/download/<os>), api/stats.ts (public download counts from GitHub), /changelog from
                   src/content/changelog.json (also baked into the app as What's new), public/install.sh,
                   pages: /features, /download, /privacy… (src/pages.tsx),
-                  /docs guides from src/content/docs.tsx (keep the recipe guide in step with src/shared/factory.ts; a new guide
+                  /docs guides from src/content/docs.tsx (grouped by `docGroups`, every guide in one group; tutorial videos linked, never embedded; keep the recipe guide in step with src/shared/factory.ts; a new guide
                   also needs website/docs/<id>/index.html, which test/docsPages.test.ts checks)
 marketing/promo/ the advert (about 2 min, Plan → Build → Review → Ship), animated with Remotion (own package.json; URL and colours read from website/,
                   music in public/ is git-ignored); see its README. Update a scene when the app UI it shows changes.
