@@ -22,4 +22,11 @@ describe('docs pages', () => {
     const name = new RegExp(`^const (\\w+): DocPage = \\{\\n {2}id: '${id}'`, 'm').exec(source)?.[1]
     expect(list.split(',').map((s) => s.trim())).toContain(name)
   })
+
+  it.each(ids)('%s is in exactly one group of /docs', (id) => {
+    const groups = /export const docGroups: DocGroup\[\] = \[([\s\S]*?)\n\]/.exec(source)?.[1] ?? ''
+    const name = new RegExp(`^const (\\w+): DocPage = \\{\\n {2}id: '${id}'`, 'm').exec(source)?.[1]
+    const listed = [...groups.matchAll(/pages: \[([^\]]*)\]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()))
+    expect(listed.filter((x) => x === name)).toHaveLength(1)
+  })
 })
