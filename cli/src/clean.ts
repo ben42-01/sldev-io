@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'fs'
-import { basename, dirname, join, resolve } from 'path'
+import { basename, dirname, join, resolve, sep } from 'path'
 import type { WorktreeInfo, WorktreeStatus } from '@shared/types'
+import { IN_REPO_WORKTREES } from '@shared/workspaceTarget'
 import { gitBranch, removeWorktree, run, worktreeStatus } from '../../src/main/git'
 import type { LoopInfo, PaneInfo } from './protocol'
 
@@ -23,7 +24,7 @@ export interface CleanItem {
 }
 
 export interface CleanOptions {
-  /** also worktrees in .sldev-worktrees no pane knows about (from before a daemon restart) */
+  /** also worktrees in .sldev-worktrees (or a docker project's .sldev/worktrees) no pane knows about (from before a daemon restart) */
   orphans?: boolean
   /** remove worktrees with uncommitted files too */
   discard?: boolean
@@ -56,19 +57,23 @@ const mentioned = (text: string, path: string): boolean => {
   return text.includes(escaped) || (process.platform === 'win32' && text.toLowerCase().includes(escaped.toLowerCase()))
 }
 
-/** sldev worktrees of `repo` (git worktree list), the ones in its .sldev-worktrees folder. */
+/**
+ * sldev worktrees of `repo` (git worktree list): the ones in its ../.sldev-worktrees/<repo> folder, or in
+ * <repo>/.sldev/worktrees, where the app puts a docker project's.
+ */
 async function sldevWorktrees(repo: string): Promise<WorktreeInfo[]> {
   const top = (await run('git', ['rev-parse', '--show-toplevel'], repo)).stdout.trim()
   if (!top) return []
   const root = resolve(top)
-  const dir = norm(join(dirname(root), '.sldev-worktrees', basename(root)))
+  // with the separator, so a sibling repo `app2` isn't taken for `app`
+  const dirs = [join(dirname(root), '.sldev-worktrees', basename(root)), join(root, ...IN_REPO_WORKTREES.split('/'))].map((d) => norm(d) + sep)
   const base = (await gitBranch(root)) || 'HEAD'
   const out = (await run('git', ['worktree', 'list', '--porcelain'], root)).stdout
   const list: WorktreeInfo[] = []
   for (const block of out.split(/\n\n+/)) {
     const path = /^worktree (.+)$/m.exec(block)?.[1]
     const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
-    if (path && branch && norm(path).startsWith(dir)) list.push({ path: resolve(path), branch, base, repo: root })
+    if (path && branch && dirs.some((d) => norm(path).startsWith(d))) list.push({ path: resolve(path), branch, base, repo: root })
   }
   return list
 }
