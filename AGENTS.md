@@ -53,6 +53,9 @@ src/main/       Electron main process (Node): everything privileged
   phone.ts        the phone channel's network side: alerts to Telegram/ntfy/webhook, Telegram long-poll for the paired
                   chat's commands (asks the window through phone:request/phone:reply, like the Lead), pairing, away delay, quiet hours
   hooks.ts        loopback HTTP server receiving Claude Code hook events and sldev MCP tool calls (token-protected)
+  mailbox.ts      the same for agents in a container (no loopback): hook events appended to <project>/.sldev/runs/hooks/
+                  <mission>.jsonl and MCP request/answer files there, polled every 250 ms, read by appended bytes only;
+                  hookInfoFor writes the mailbox relay, MCP script and Claude settings there (container paths)
   mcpServer.ts    the stdio MCP server agents start (script string, installed in userData); mcp.ts answers its tools
   updater.ts      electron-updater from this repo's GitHub Releases: Windows and the Linux AppImage update themselves, the .deb
                   asks for the admin password (said first), macOS notifies only until signed; install kinds in src/shared/updates.ts

@@ -1,7 +1,8 @@
 import type { HookInfo } from '@shared/types'
 import type { WorkspaceTarget } from '@shared/workspaceTarget'
 import * as proc from './exec'
-import { hookInfo, hookInfoFor } from './hooks'
+import { join } from 'path'
+import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
 import { localCodex, type CodexWhere } from './usage'
 import * as wsl from './wsl'
@@ -25,10 +26,22 @@ async function targetOf(folder: string | undefined): Promise<WorkspaceTarget> {
  */
 export async function missionHookInfo(folder?: string): Promise<HookInfo | null> {
   const target = await targetOf(folder)
-  if (target.kind !== 'wsl') return target.kind === 'local' ? hookInfo() : hookInfoFor(target, { toTarget: (p) => p })
+  if (target.kind === 'local') return hookInfo()
+  if (target.kind === 'docker') {
+    const project = proc.containerFolder(folder)
+    return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), mailbox: project ? mailboxDir(project) : undefined })
+  }
   // the read also sets the drive root targetPath maps the app's files with
   const interop = (await wsl.distroEnvReady(target.distro)).interop !== false
   return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), interop, interopOff: wsl.interopOffNote(target.distro) })
+}
+
+/** A container project's hook mailbox: in the folder its setting is for, the main checkout for every worktree (Decision 8). */
+export const mailboxDir = (project: string): string => join(project, ...MAILBOX_DIR)
+
+/** Follow every container project's mailbox from startup, so a mission resumed after a restart is heard again. */
+export function watchContainerMailboxes(): void {
+  for (const folder of proc.containerFolders()) watchMailbox(mailboxDir(folder))
 }
 
 /** agents:installed: which of `bins` are on PATH here, or in the folder's distro (one wsl.exe call). */

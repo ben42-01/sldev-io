@@ -6,7 +6,7 @@ import { homedir } from 'os'
 import { isAbsolute } from 'path'
 import type { PtyCreateOptions } from '@shared/types'
 import type { ContainerSetting } from '@shared/types'
-import { resolveByPurpose, shellArgv, targetForPath, toHost, toTarget, wrapArgv, WSL_PATH_VAR, type HostCommand, type PathOptions, type TargetPurpose, type WorkspaceTarget, type WrapOptions } from '@shared/workspaceTarget'
+import { containerSettingFor, resolveByPurpose, shellArgv, targetForPath, toHost, toTarget, wrapArgv, WSL_PATH_VAR, type HostCommand, type PathOptions, type TargetPurpose, type WorkspaceTarget, type WrapOptions } from '@shared/workspaceTarget'
 import { resolveLaunch, windowsShellLaunch, type Launch, type LaunchFs } from './launch'
 
 /**
@@ -104,8 +104,32 @@ export function pathResolver(versions: () => ReadonlyMap<string, 1 | 2> | undefi
  * `byPath`'s, both purposes alike. Off Linux settings are ignored: Docker projects run on Linux only.
  */
 export function containerResolver(settings: () => Readonly<Record<string, ContainerSetting>>, byPath: Resolver, platform: NodeJS.Platform = process.platform): Resolver {
-  if (platform !== 'linux') return byPath
+  if (platform !== 'linux') {
+    containerSettings = null
+    return byPath
+  }
+  containerSettings = settings
   return (cwd, purpose) => resolveByPurpose(cwd, purpose, settings(), (p) => byPath(p, purpose))
+}
+
+/** the settings the container resolver reads (null off Linux, or before one is set: no folder is a container's) */
+let containerSettings: (() => Readonly<Record<string, ContainerSetting>>) | null = null
+
+/**
+ * The project folder whose container setting covers `cwd` (itself, a parent, or for a worktree in
+ * `<repo>/.sldev/worktrees` the main checkout's folder), or null when it runs no container. Its `.sldev` is where a
+ * container project keeps what the container must reach (the hook mailbox).
+ */
+export function containerFolder(cwd: string | undefined): string | null {
+  return containerSettings ? (containerSettingFor(cwd, containerSettings())?.folder ?? null) : null
+}
+
+/** Every folder with a container setting (none off Linux). */
+export function containerFolders(): string[] {
+  if (!containerSettings) return []
+  return Object.entries(containerSettings())
+    .filter(([key, s]) => s?.kind === 'docker' && key.startsWith('/'))
+    .map(([key]) => key.replace(/\/+$/, '') || '/')
 }
 
 /** each distro's PATH as its interactive login shell has it (src/main/wsl.ts reads it once); passed to non-interactive spawns */

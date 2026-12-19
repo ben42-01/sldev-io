@@ -37,8 +37,12 @@ export const missions = createStore<MissionsState>({ list: [], panels: {} })
 
 /** this computer's hook info: the port and token every mission's env carries */
 let hook: HookInfo | null = null
-/** hook info per target key (`local`, `wsl:<distro>`): a WSL mission's agent starts with the distro's paths */
+/**
+ * hook info per target key (`local`, `wsl:<distro>`): a WSL mission's agent starts with the distro's paths. A
+ * container's is per folder too: its files are in the project's own mailbox, and two projects can share a container.
+ */
 const hooks = new Map<string, HookInfo | null>()
+const hookKey = (key: string, folder: string): string => (key.startsWith('docker:') ? `${key}\n${folder}` : key)
 /** the asks in flight per key, so missions starting together ask main once */
 const hookAsks = new Map<string, Promise<HookInfo | null>>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -61,18 +65,19 @@ async function hookOf(folder: string, key: string): Promise<{ key: string; info:
   // the agent check and the hook info wait for the same distro read in main (a cold start): asked together, so a
   // distro that doesn't answer costs one wait, not two
   const checked = ensureInstalledAgents(folder)
-  if (hooks.has(key)) await checked
+  const at = hookKey(key, folder)
+  if (hooks.has(at)) await checked
   else {
-    let p = hookAsks.get(key)
+    let p = hookAsks.get(at)
     if (!p) {
-      p = window.api.missions.hookInfo(folder).finally(() => hookAsks.delete(key))
-      hookAsks.set(key, p)
+      p = window.api.missions.hookInfo(folder).finally(() => hookAsks.delete(at))
+      hookAsks.set(at, p)
     }
     // only an answer is kept: a rejected ask (a distro that didn't start) is asked again next time
     const [, info] = await Promise.all([checked, p])
-    hooks.set(key, info)
+    hooks.set(at, info)
   }
-  return { key, info: hooks.get(key) ?? null }
+  return { key, info: hooks.get(at) ?? null }
 }
 
 /**
@@ -81,7 +86,8 @@ async function hookOf(folder: string, key: string): Promise<{ key: string; info:
  */
 function hookNow(folder: string): { key: string; info: HookInfo | null } {
   const key = knownTargetKey(folder) ?? 'local'
-  return key === 'local' || !hooks.has(key) ? { key: 'local', info: hook } : { key, info: hooks.get(key) ?? null }
+  const at = hookKey(key, folder)
+  return key === 'local' || !hooks.has(at) ? { key: 'local', info: hook } : { key, info: hooks.get(at) ?? null }
 }
 
 let markLoaded: () => void = () => undefined
