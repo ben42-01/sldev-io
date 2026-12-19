@@ -121,4 +121,21 @@ describe('sldev clean', () => {
     expect(lines).not.toContain(`sldev/kept${n}`)
     expect(lines).not.toContain(`elsewhere${n}`)
   })
+
+  it('finds the same orphans when run from inside one of the repository’s worktrees', async () => {
+    const fromMain = describeClean(await planClean([], [], { appDataDir: data, repo, orphans: true }))
+    expect(fromMain.some((l) => l.trim().startsWith('remove worktree'))).toBe(true)
+    // a worktree that isn't an orphan itself: its own top level used to name the wrong folders, finding nothing
+    const block = git(repo, 'worktree', 'list', '--porcelain').split(/\n\n+/).find((b) => b.includes('refs/heads/feature/app-mission'))
+    const appOwned = /^worktree (.+)$/m.exec(block ?? '')?.[1] ?? ''
+    expect(appOwned).not.toBe('')
+    const fromWorktree = describeClean(await planClean([], [], { appDataDir: data, repo: appOwned, orphans: true }))
+    expect(fromWorktree).toEqual(fromMain)
+  })
+
+  it('keeps the orphan it is run from inside', async () => {
+    const wt = await addWorktree(repo, 'feature/here', 'main')
+    const items = await planClean([], [], { appDataDir: data, repo: wt.path, orphans: true })
+    expect(items.find((i) => i.worktree?.branch === 'feature/here')?.keep).toBe('sldev clean runs from inside it')
+  })
 })
