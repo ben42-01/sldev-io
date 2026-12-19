@@ -7,6 +7,10 @@ for last; do :; done
 if [ -n "$FAKE_WSL_ROOT" ]; then
   case "$last" in *"$(dirname "$FAKE_WSL_ROOT")/"*) echo "host path in a WSL prompt" >&2; exit 3 ;; esac
 fi
+# in a docker project's container (FAKE_HOST_ROOT): a host path under the test root, which the container can't open
+if [ -n "$FAKE_HOST_ROOT" ]; then
+  case "$last" in *"$FAKE_HOST_ROOT/"*) echo "host path in a container prompt" >&2; exit 3 ;; esac
+fi
 # like the real CLI since 0.16x: --full-auto is gone and fails the whole command
 case " $* " in *" --full-auto "*) echo "error: unexpected argument '--full-auto' found" >&2; exit 2;; esac
 # global -c key=value options (the sldev MCP server) come before the subcommand, like the real CLI

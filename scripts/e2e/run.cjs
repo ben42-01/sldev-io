@@ -129,6 +129,9 @@ app.whenReady().then(async () => {
   fs.writeFileSync(path.join(out, 'console.log'), logs.join('\n') + '\n')
   console.log(logs.filter((l) => /^(PASS|FAIL|ERROR)/.test(l)).join('\n'))
   console.log(failures.length ? `\n${failures.length} failed. See ${out}` : `\nall passed. Screenshots in ${out}`)
+  // the app's own quit cleanup (ptys killed, stores flushed), which app.exit skips: a mission still live in a pty (a
+  // container's `docker exec -it`, a distro's wsl.exe) otherwise kept Electron from exiting after "all passed"
+  app.emit('before-quit', { preventDefault: () => undefined })
   fs.rmSync(tmp, { recursive: true, force: true })
   app.exit(failures.length ? 1 : 0)
 })
