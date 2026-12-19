@@ -559,18 +559,24 @@ window.api.missions.onHook((e: HookEvent) => {
   const m = getMission(e.mission)
   if (!m) return
   const base: Partial<Mission> = { ...(e.sessionId ? { sessionId: e.sessionId } : {}), ...(e.transcriptPath ? { transcriptPath: e.transcriptPath } : {}) }
+  // An event read after the agent's process exited (a container's mailbox is polled, so a print-mode mission's Stop can
+  // come after its exit) keeps what it says (the report, the session) but never brings an ended mission back to life:
+  // a Lead's worker, a factory stage or an eval attempt would wait on it for ever.
+  const live = isLive(m.status)
+  const status = (s: MissionStatus): Partial<Mission> => (live ? { status: s } : {})
   switch (e.type) {
     case 'session-start':
-      update(m.id, { ...base, status: m.status === 'starting' && m.prompt ? 'working' : 'waiting' })
+      update(m.id, { ...base, ...status(m.status === 'starting' && m.prompt ? 'working' : 'waiting') })
       break
     case 'prompt':
       // a new message means the limit is behind it (a new model, a reset, an upgrade)
-      update(m.id, { ...base, status: 'working', notification: undefined, limited: undefined, activity: e.text ? `Prompt: ${e.text}` : m.activity, activityAt: Date.now() })
+      update(m.id, { ...base, ...status('working'), notification: undefined, limited: undefined, activity: e.text ? `Prompt: ${e.text}` : m.activity, activityAt: Date.now() })
       break
     case 'tool':
-      update(m.id, { ...base, status: 'working', notification: undefined, activity: e.text, activityAt: Date.now() })
+      update(m.id, { ...base, ...status('working'), notification: undefined, activity: e.text, activityAt: Date.now() })
       break
     case 'notification': {
+      if (!live) break
       const idle = /waiting for your input/i.test(e.text ?? '')
       const next = update(m.id, { ...base, status: idle ? 'waiting' : 'needs-input', notification: idle ? undefined : e.text })
       if (next && !idle) notify(next, `${m.title} needs you`, e.text ?? '', 'needs-you')
@@ -578,7 +584,7 @@ window.api.missions.onHook((e: HookEvent) => {
       break
     }
     case 'stop': {
-      const next = update(m.id, { ...base, status: 'waiting', lastMessage: e.text?.slice(0, 600) ?? m.lastMessage, report: e.text ?? m.report, ...(e.text ? { reportFrom: undefined } : {}), notification: undefined })
+      const next = update(m.id, { ...base, ...status('waiting'), lastMessage: e.text?.slice(0, 600) ?? m.lastMessage, report: e.text ?? m.report, ...(e.text ? { reportFrom: undefined } : {}), notification: undefined })
       setTimeout(() => void rereadReply(m.id), 1500)
       if (next) notify(next, `${m.title} finished`, e.text ?? `${getAgent(m.options.agent).name} is waiting for your next message`, 'finished')
       void refreshStats(m.id)
