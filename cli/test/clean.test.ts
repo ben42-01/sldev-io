@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -10,7 +10,9 @@ import type { LoopInfo, PaneInfo } from '../src/protocol'
 
 /** sldev clean against a real repository and real worktrees; the panes are plain objects. */
 
-const tmp = mkdtempSync(join(tmpdir(), 'sldev-clean-'))
+// the long path git reports: Windows' temp folder can be an 8.3 name (C:\Users\RUNNER~1), which records written
+// with it wouldn't match
+const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'sldev-clean-')))
 const repo = join(tmp, 'repo')
 const data = join(tmp, 'data')
 const git = (cwd: string, ...a: string[]): string => execFileSync('git', a, { cwd, encoding: 'utf8' })
@@ -100,18 +102,23 @@ describe('sldev clean', () => {
     expect(lines).not.toContain('app-mission')
   })
 
+  let attempt = 0
   it('finds orphans among a docker project’s worktrees in <repo>/.sldev/worktrees too', async () => {
+    // names of their own per attempt, so a retry (CI runs with --retry 1) doesn't trip over the first one's branches
+    const n = ++attempt
     const dir = join(repo, '.sldev', 'worktrees')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, '.gitignore'), '*\n')
-    git(repo, 'worktree', 'add', '-q', '-b', 'sldev/x', join(dir, 'x'), 'main')
-    git(repo, 'worktree', 'add', '-q', '-b', 'sldev/kept', join(dir, 'kept'), 'main')
+    const orphan = join(dir, `x${n}`)
+    const kept = join(dir, `kept${n}`)
+    git(repo, 'worktree', 'add', '-q', '-b', `sldev/x${n}`, orphan, 'main')
+    git(repo, 'worktree', 'add', '-q', '-b', `sldev/kept${n}`, kept, 'main')
     // not sldev's: a worktree the user made elsewhere in the repository
-    git(repo, 'worktree', 'add', '-q', '-b', 'mine', join(repo, 'elsewhere'), 'main')
-    writeFileSync(join(data, 'factory-runs.json'), JSON.stringify({ runs: [{ id: 'r1', worktree: { path: join(dir, 'kept') } }] }))
+    git(repo, 'worktree', 'add', '-q', '-b', `mine${n}`, join(repo, `elsewhere${n}`), 'main')
+    writeFileSync(join(data, 'factory-runs.json'), JSON.stringify({ runs: [{ id: 'r1', worktree: { path: kept } }] }))
     const lines = describeClean(await planClean([], [], { appDataDir: data, repo, orphans: true })).join('\n')
-    expect(lines).toContain(`worktree sldev/x: ${join(dir, 'x')}`)
-    expect(lines).not.toContain('sldev/kept')
-    expect(lines).not.toContain('elsewhere')
+    expect(lines).toContain(`remove worktree sldev/x${n}: ${orphan}`)
+    expect(lines).not.toContain(`sldev/kept${n}`)
+    expect(lines).not.toContain(`elsewhere${n}`)
   })
 })
