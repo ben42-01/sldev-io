@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve, sep } from 'path'
 import type { WorktreeInfo, WorktreeStatus } from '@shared/types'
 import { IN_REPO_WORKTREES } from '@shared/workspaceTarget'
 import { gitBranch, removeWorktree, run, worktreeStatus } from '../../src/main/git'
+import { cliRoot } from './briefs'
 import type { LoopInfo, PaneInfo } from './protocol'
 
 /**
@@ -38,6 +39,7 @@ export interface CleanOptions {
 
 const LIVE = new Set(['starting', 'working', 'waiting', 'needs-input'])
 const norm = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+const inside = (p: string, dir: string): boolean => norm(p) === norm(dir) || norm(p).startsWith(norm(dir) + sep)
 
 /** The app's own records, as text: a worktree whose path appears in them belongs to the app. */
 function appMentions(dataDir: string): string {
@@ -59,12 +61,12 @@ const mentioned = (text: string, path: string): boolean => {
 
 /**
  * sldev worktrees of `repo` (git worktree list): the ones in its ../.sldev-worktrees/<repo> folder, or in
- * <repo>/.sldev/worktrees, where the app puts a docker project's.
+ * <repo>/.sldev/worktrees, where the app puts a docker project's. Both folders are the main checkout's, also
+ * when `repo` is one of its worktrees (its own top level would name the worktree's folders instead).
  */
 async function sldevWorktrees(repo: string): Promise<WorktreeInfo[]> {
-  const top = (await run('git', ['rev-parse', '--show-toplevel'], repo)).stdout.trim()
-  if (!top) return []
-  const root = resolve(top)
+  if ((await run('git', ['rev-parse', '--show-toplevel'], repo)).code !== 0) return []
+  const root = await cliRoot(repo)
   // with the separator, so a sibling repo `app2` isn't taken for `app`
   const dirs = [join(dirname(root), '.sldev-worktrees', basename(root)), join(root, ...IN_REPO_WORKTREES.split('/'))].map((d) => norm(d) + sep)
   const base = (await gitBranch(root)) || 'HEAD'
@@ -108,6 +110,8 @@ export async function planClean(panes: PaneInfo[], loops: LoopInfo[], o: CleanOp
     const known = new Set(panes.flatMap((p) => (p.worktree ? [norm(p.worktree.path)] : [])))
     for (const wt of await sldevWorktrees(o.repo)) {
       if (known.has(norm(wt.path)) || mentioned(app, wt.path)) continue
+      // run from inside a worktree: that one stays, or the shell would be left in a removed folder
+      if (inside(o.repo, wt.path)) busy.set(norm(wt.path), 'sldev clean runs from inside it')
       await add(undefined, `worktree ${wt.branch}`, wt)
     }
   }
