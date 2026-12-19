@@ -1,11 +1,14 @@
 import type { HookInfo } from '@shared/types'
-import type { WorkspaceTarget } from '@shared/workspaceTarget'
+import { COMMANDS_SCRIPT, type WorkspaceTarget } from '@shared/workspaceTarget'
+import { containerProblem } from '@shared/containers'
+import { USAGE_UNAVAILABLE } from '@shared/usage'
 import * as proc from './exec'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
-import { localCodex, type CodexWhere } from './usage'
+import { containerState } from './docker'
+import { localCodex, type ClaudeWhere, type CodexWhere, type LogSource } from './usage'
 import * as wsl from './wsl'
 
 /**
@@ -71,17 +74,41 @@ export function watchContainerMailboxes(): void {
   for (const folder of proc.containerFolders()) watchMailbox(mailboxDir(folder))
 }
 
-/** agents:installed: which of `bins` are on PATH here, or in the folder's distro (one wsl.exe call). */
+type DockerTarget = Extract<WorkspaceTarget, { kind: 'docker' }>
+
+/** Rejects with the reason (Start it) when a container project's container isn't running: never this computer's answer instead. */
+async function runningContainer(target: DockerTarget): Promise<void> {
+  const problem = containerProblem(target.container, await containerState(target.container))
+  if (problem) throw new Error(problem)
+}
+
+/**
+ * agents:installed: which of `bins` are on PATH here, in the folder's distro (one wsl.exe call), or in its container
+ * (one `docker exec`, the PATH agents start with there; a stopped container rejects with the reason).
+ */
 export async function installedAgents(bins: string[], folder?: string): Promise<string[]> {
   const target = await targetOf(folder)
   if (target.kind === 'wsl') return wsl.installedIn(target.distro, bins)
+  if (target.kind === 'docker') {
+    await runningContainer(target)
+    const asked = bins.filter((b) => typeof b === 'string' && b && !b.startsWith('-'))
+    if (!asked.length) return []
+    const r = await proc.exec(target, ['sh', '-c', COMMANDS_SCRIPT, 'sh', ...asked], undefined, { timeout: 15000 })
+    if (r.code !== 0) throw new Error(`Couldn't check the agents in the container ${target.container}: ${r.stderr.trim() || `exit ${r.code}`}`)
+    const found = new Set(r.stdout.split('\n').map((l) => l.split('\t')[0].trim()))
+    return asked.filter((b) => found.has(b))
+  }
   const found = await Promise.all(bins.map((b) => (b ? whichAsync(b) : null)))
   return bins.filter((_b, i) => !!found[i])
 }
 
-/** Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder; a WSL one waits for the drive root or rejects. */
+/**
+ * Host paths as the folder's target sees them (prompts name files this way). Identity for a local folder; a WSL one
+ * waits for the drive root or rejects; a container's maps through its mounts (a path outside them rejects).
+ */
 export async function targetPaths(folder: string, paths: string[]): Promise<string[]> {
   const target = await targetOf(folder)
+  if (target.kind === 'docker') return paths.map((p) => proc.targetPath(target, p))
   return target.kind === 'local' ? paths : Promise.all(paths.map((p) => wsl.targetPathReady(target, p)))
 }
 
@@ -95,12 +122,111 @@ export function targetPathFor(folder: string, p: string): string {
   return proc.targetPath(proc.targetFor(folder, 'run'), p)
 }
 
-/** Codex's sessions for a mission's folder: this machine's, or the distro's (unknown when its home wasn't read). */
+/**
+ * Codex's sessions for a mission's folder: this machine's, the distro's (unknown when its home wasn't read), or the
+ * container's ($CODEX_HOME or ~/.codex there, read through `docker exec`; `unavailable` when it can't be asked).
+ */
 export const codexWhere: CodexWhere = async (cwd) => {
   const target = proc.targetFor(cwd, 'run')
   if (target.kind === 'local') return localCodex(cwd)
-  if (target.kind !== 'wsl') return null
+  if (target.kind === 'docker') {
+    const r = await proc.exec(target, ['sh', '-c', 'printf "%s" "${CODEX_HOME:-$HOME/.codex}"'], undefined, { timeout: 15000 }).catch(() => null)
+    const home = r?.code === 0 ? r.stdout.trim() : ''
+    if (!home.startsWith('/')) return USAGE_UNAVAILABLE
+    const inside = proc.targetPath(target, cwd)
+    // a CODEX_HOME the container mounts from here is read here
+    const host = hostIfMounted(target, home)
+    return host ? { home: host, cwd: inside } : { home, cwd: inside, logs: containerLogs(target) }
+  }
   const env = await wsl.distroEnv(target.distro)
   if (!env?.codexHome) return null
   return { home: proc.hostPath(target, env.codexHome, cwd), cwd: proc.targetPath(target, cwd) }
+}
+
+/** A container path under one of its mounts, as this computer's path; null when only the container has it. */
+function hostIfMounted(target: DockerTarget, p: string): string | null {
+  try {
+    return proc.hostPath(target, p)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Where a mission's Claude transcript is read. Hooks store a container's transcript_path as this computer's path when
+ * a mount covers it (`~/.claude` mounted from the host included): read here then. Otherwise it's the container's own
+ * file, read through `docker exec`.
+ */
+export const claudeWhere: ClaudeWhere = (cwd, path) => {
+  const target = proc.targetFor(cwd, 'run')
+  if (target.kind !== 'docker') return null
+  try {
+    proc.targetPath(target, path)
+    return null
+  } catch {
+    return containerLogs(target)
+  }
+}
+
+/**
+ * A container's logs, read only from where the last read stopped: the size, then at most `max` bytes from the offset
+ * (`tail -c +<offset+1> | head -c`), so a poll moves only what was appended. One `docker exec` a read, as the
+ * container's user.
+ */
+const READ_SCRIPT = [
+  '[ -r "$1" ] || exit 3',
+  's=$(wc -c < "$1" | tr -d " ")',
+  'printf "%s\\n" "$s"',
+  'n=$((s - $2 + 1)); [ "$n" -gt "$3" ] && n=$3',
+  '[ "$n" -gt 0 ] && tail -c +"$2" "$1" | head -c "$n"',
+  'exit 0'
+].join('\n')
+const LIST_SCRIPT = 'for d; do for f in "$d"/*.jsonl; do [ -f "$f" ] && printf "%s\\t%s\\n" "$(wc -c < "$f" | tr -d " ")" "$f"; done; done; exit 0'
+
+export function containerLogs(target: DockerTarget): LogSource {
+  return {
+    key: `docker:${target.container}`,
+    async read(path, offset, max) {
+      const out = await execBytes(target, ['sh', '-c', READ_SCRIPT, 'sh', path, String(offset + 1), String(max)])
+      const nl = out.indexOf(0x0a)
+      const size = Number(out.subarray(0, Math.max(0, nl)).toString())
+      if (nl < 0 || !Number.isFinite(size)) throw new Error(`Couldn't read ${path} in the container ${target.container}`)
+      return { size, bytes: out.subarray(nl + 1) }
+    },
+    async list(dirs) {
+      if (!dirs.length) return []
+      const out = (await execBytes(target, ['sh', '-c', LIST_SCRIPT, 'sh', ...dirs])).toString()
+      return out
+        .split('\n')
+        .map((l) => l.split('\t'))
+        .filter((p) => p.length === 2 && p[1].endsWith('.jsonl'))
+        .map(([size, path]) => ({ path, size: Number(size) }))
+    }
+  }
+}
+
+/** A program's stdout as bytes (a log's chunk can end inside a character); rejects on a failure or after 15 s. */
+function execBytes(target: WorkspaceTarget, argv: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let child: ReturnType<typeof proc.spawnProcess>
+    try {
+      child = proc.spawnProcess(target, argv, undefined)
+    } catch (e) {
+      return reject(e)
+    }
+    const chunks: Buffer[] = []
+    const timer = setTimeout(() => child.kill(), 15000)
+    child.stdout.on('data', (b: Buffer) => chunks.push(b))
+    child.stderr.resume()
+    child.stdin.end()
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve(Buffer.concat(chunks))
+      else reject(new Error(`exit ${code}`))
+    })
+  })
 }

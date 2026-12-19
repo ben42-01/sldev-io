@@ -327,6 +327,8 @@ if (args[args.length - 1].includes('LATE_REPLY')) {
   fs.appendFileSync(tp, reply('Findings: the parser allocates per token. Fix: reuse one buffer.'))
 } else {
   fs.writeFileSync(tp, reply('Done! I updated src/app.js:1 and added NOTES.md.'))
+  // WITH_USAGE: token counts in the transcript, as the real CLI keeps them (the container scenario reads them there)
+  if (args[args.length - 1].includes('WITH_USAGE')) fs.appendFileSync(tp, JSON.stringify({ type: 'assistant', message: { id: 'msg_u', model: 'claude-sonnet-4-6', content: [], usage: { input_tokens: 12000, output_tokens: 3000, cache_read_input_tokens: 30000, cache_creation_input_tokens: 0 } } }) + '\n')
   fire('Stop', { transcript_path: tp })
 }
 console.log('Done! I updated src/app.js:1 and added NOTES.md.')

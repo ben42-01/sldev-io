@@ -4,7 +4,7 @@ import { DEFAULT_LEAD, canDelegate, resolveRole, waitText, workerBrief, workerAg
 import { renderKind } from '@shared/missionKinds'
 import { applyProfile, promptWithRole } from '@shared/profiles'
 import type { AgentOptions, Mission, MissionSpent } from '@shared/types'
-import { segments, tokenTotal } from '@shared/usage'
+import { segments, tokensOf, tokenTotal, USAGE_UNAVAILABLE, USAGE_UNAVAILABLE_NOTE } from '@shared/usage'
 import { activatePanel, activePanelId, closePanel } from '../dock/dockApi'
 import { allAgents } from '../lib/agents'
 import { getAgent, refreshInstalledAgents } from './agents'
@@ -245,9 +245,9 @@ async function measure(m: Mission): Promise<void> {
     const got = await window.api.usage
       .tokens([{ id: m.id, agent: agent.id, cwd: m.cwd, from: m.createdAt, to: m.updatedAt, transcriptPath: m.transcriptPath }])
       .catch(() => ({}) as Record<string, null>)
-    const u = got[m.id]
+    const u = tokensOf(got[m.id])
     if (u && tokenTotal(u)) Object.assign(spent, { tokens: tokenTotal(u), cost: u.cost || undefined })
-    else spent.noTokens = `no ${agent.name} log with tokens found for this run`
+    else spent.noTokens = got[m.id] === USAGE_UNAVAILABLE ? USAGE_UNAVAILABLE_NOTE : `no ${agent.name} log with tokens found for this run`
   }
   if (getMission(m.id)) setSpent(m.id, spent)
 }

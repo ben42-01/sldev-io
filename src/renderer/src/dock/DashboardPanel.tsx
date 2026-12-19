@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Mission } from '@shared/types'
 import { PRICES_CHECKED } from '@shared/prices'
-import { activeIn, addTokens, clipSegments, median, NO_TOKENS, responseTimes, segments, timeIn, timeTicks, tokenTotal, type Segment, type TokenUsage } from '@shared/usage'
+import { activeIn, addTokens, clipSegments, median, NO_TOKENS, responseTimes, segments, timeIn, timeTicks, tokensOf, tokenTotal, USAGE_UNAVAILABLE, type MissionUsage, type Segment, type TokenUsage } from '@shared/usage'
 import { getAgent } from '../state/agents'
 import { factory } from '../state/factory'
 import { focusOrResume, isLive, missions } from '../state/missions'
@@ -59,7 +59,7 @@ export function DashboardPanel(): React.JSX.Element {
   const shown = useMemo(() => list.filter((m) => (scope === 'all' || m.root === root) && activeIn(m, start, now, now)), [list, scope, root, start, now])
   const shownRuns = runs.filter((r) => (scope === 'all' || r.root === root) && r.updatedAt >= start)
 
-  const [usage, setUsage] = useState<Record<string, TokenUsage | null>>({})
+  const [usage, setUsage] = useState<Record<string, MissionUsage>>({})
   const reqKey = shown.map((m) => `${m.id}:${m.updatedAt}`).join(',')
   useEffect(() => {
     const reqs = shown
@@ -73,12 +73,13 @@ export function DashboardPanel(): React.JSX.Element {
   const waiting = timeIn(shown, 'needs-input', start, now, now)
   const responses = responseTimes(shown, start, now, now)
   const med = median(responses)
-  const byAgent = new Map<string, { usage: TokenUsage; reported: number; missions: number }>()
+  const byAgent = new Map<string, AgentTokens>()
   for (const m of shown) {
     const name = getAgent(m.options.agent).name
-    const e = byAgent.get(name) ?? { usage: NO_TOKENS, reported: 0, missions: 0 }
-    const u = usage[m.id]
-    byAgent.set(name, { usage: u ? addTokens(e.usage, u) : e.usage, reported: e.reported + (u ? 1 : 0), missions: e.missions + 1 })
+    const e = byAgent.get(name) ?? { usage: NO_TOKENS, reported: 0, unavailable: 0, missions: 0 }
+    const u = tokensOf(usage[m.id])
+    const out = usage[m.id] === USAGE_UNAVAILABLE ? 1 : 0
+    byAgent.set(name, { usage: u ? addTokens(e.usage, u) : e.usage, reported: e.reported + (u ? 1 : 0), unavailable: e.unavailable + out, missions: e.missions + 1 })
   }
   const total = [...byAgent.values()].reduce((t, e) => t + tokenTotal(e.usage), 0)
   const all = [...byAgent.values()].reduce((t, e) => addTokens(t, e.usage), NO_TOKENS)
@@ -251,7 +252,15 @@ function Timeline({ missions: list, start: rangeFrom, end }: { missions: Mission
   )
 }
 
-function TokenBars({ byAgent }: { byAgent: Map<string, { usage: TokenUsage; reported: number; missions: number }> }): React.JSX.Element {
+/** an agent's tokens in the range; `unavailable`: missions whose logs are out of reach (a container's), counted as no number */
+interface AgentTokens {
+  usage: TokenUsage
+  reported: number
+  unavailable: number
+  missions: number
+}
+
+function TokenBars({ byAgent }: { byAgent: Map<string, AgentTokens> }): React.JSX.Element {
   const rows = [...byAgent.entries()].sort((a, b) => tokenTotal(b[1].usage) - tokenTotal(a[1].usage))
   const max = Math.max(1, ...rows.map(([, e]) => tokenTotal(e.usage)))
   if (!rows.length) return <div className="muted-note">No missions in this period.</div>
@@ -264,13 +273,14 @@ function TokenBars({ byAgent }: { byAgent: Map<string, { usage: TokenUsage; repo
             <span className="token-name">{name}</span>
             <span className="token-track">{e.reported > 0 && <i style={{ width: `${(t / max) * 100}%` }} />}</span>
             <span className="token-value">
-              {e.reported ? tokens(t) : 'not reported'}
+              {e.reported ? tokens(t) : e.unavailable ? 'not available for this project' : 'not reported'}
               {e.reported > 0 && e.usage.cost > 0 && <span className="token-cost"> · ~{dollars(e.usage.cost)}</span>}
             </span>
             {e.reported > 0 && (
               <span className="token-split">
                 in {tokens(e.usage.input)} · out {tokens(e.usage.output)} · cache {tokens(e.usage.cacheRead + e.usage.cacheWrite)}
                 {e.reported < e.missions ? ` · ${e.reported} of ${e.missions} missions` : ''}
+                {e.unavailable ? ` · not available for ${e.unavailable}` : ''}
               </span>
             )}
           </div>

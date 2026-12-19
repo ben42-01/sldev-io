@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Bot, NotebookText, Rocket, Search, Users } from 'lucide-react'
 import type { Mission } from '@shared/types'
-import type { TokenUsage } from '@shared/usage'
+import { tokensOf, USAGE_UNAVAILABLE, USAGE_UNAVAILABLE_NOTE, type MissionUsage } from '@shared/usage'
 import { missionSignal, needsYou } from '@shared/status'
 import { openPanel } from './dockApi'
 import { getAgent } from '../state/agents'
@@ -35,7 +35,7 @@ export function AgentsPanel(): React.JSX.Element {
   const [filter, setFilter] = useState<Filter>('live')
   const [query, setQuery] = useState('')
   const [now, setNow] = useState(Date.now())
-  const [usage, setUsage] = useState<Record<string, TokenUsage | null>>({})
+  const [usage, setUsage] = useState<Record<string, MissionUsage>>({})
   const [home, setHome] = useState('')
   const live = list.filter((m) => isLive(m.status))
   const anyLive = live.length > 0
@@ -140,7 +140,8 @@ export function AgentsPanel(): React.JSX.Element {
         <div className="agent-table" role="table" aria-label="Agents">
           {shown.map((m) => {
             const s = missionSignal(m.status)
-            const u = usage[m.id]
+            const u = tokensOf(usage[m.id])
+            const unavailable = usage[m.id] === USAGE_UNAVAILABLE
             const agent = getAgent(m.options.agent)
             const elapsed = (isLive(m.status) ? now : m.updatedAt) - m.createdAt
             return (
@@ -167,8 +168,8 @@ export function AgentsPanel(): React.JSX.Element {
                   {m.options.model && <span className="mono"> · {m.options.model}</span>}
                 </div>
                 <div className="agent-col mono num" title="Running time">{duration(elapsed)}</div>
-                <div className="agent-col mono num" title={u ? `${u.input.toLocaleString()} in · ${u.output.toLocaleString()} out · ${u.cacheRead.toLocaleString()} cache read` : 'Token counts come from Claude Code and Codex logs'}>
-                  {u ? `↑${tokens(u.input + u.cacheRead + u.cacheWrite)} ↓${tokens(u.output)}` : '—'}
+                <div className="agent-col mono num" title={u ? `${u.input.toLocaleString()} in · ${u.output.toLocaleString()} out · ${u.cacheRead.toLocaleString()} cache read` : unavailable ? USAGE_UNAVAILABLE_NOTE : 'Token counts come from Claude Code and Codex logs'}>
+                  {u ? `↑${tokens(u.input + u.cacheRead + u.cacheWrite)} ↓${tokens(u.output)}` : unavailable ? 'n/a' : '—'}
                 </div>
                 <button
                   className="icon-btn reveal"

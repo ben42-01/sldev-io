@@ -65,6 +65,16 @@ export interface TokenUsage {
   unpriced: number
 }
 
+/**
+ * What a mission's usage request answers: its tokens, null when no log with tokens was found, or `unavailable` when
+ * the logs are out of sldev's reach (a container project whose agent home can't be read): say so, never a number.
+ */
+export const USAGE_UNAVAILABLE = 'unavailable'
+export type MissionUsage = TokenUsage | null | typeof USAGE_UNAVAILABLE
+export const USAGE_UNAVAILABLE_NOTE = 'Usage is not available for this project'
+/** The tokens of an answer, null for none or unavailable. */
+export const tokensOf = (u: MissionUsage | undefined): TokenUsage | null => (u && u !== USAGE_UNAVAILABLE ? u : null)
+
 export const tokenTotal = (u: TokenUsage): number => u.input + u.output + u.cacheRead + u.cacheWrite
 
 export function addTokens(a: TokenUsage, b: TokenUsage): TokenUsage {

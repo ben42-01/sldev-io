@@ -2,7 +2,7 @@ import { PR_POLL_MS, approveItem, baseMovedCleared, flagBaseMoved, sameBase, typ
 import type { FactoryRun } from '@shared/factory'
 import { mergeIssues, offBoardRefs, personMoved, TRACKER_LABEL_LOOK, TRACKER_STATUSES, trackerLabels, trackerWrites, type TrackerSettings, type TrackerStatus } from '@shared/tracker'
 import type { GhIssue, Mission } from '@shared/types'
-import { NO_TOKENS, addTokens, timeIn, tokenTotal, type TokenUsage } from '@shared/usage'
+import { NO_TOKENS, addTokens, timeIn, tokensOf, tokenTotal, type MissionUsage, type TokenUsage } from '@shared/usage'
 import { activatePanel, activePanelId } from '../dock/dockApi'
 import { startAction } from './automations'
 import { factory } from './factory'
@@ -508,8 +508,8 @@ async function measure(id: string): Promise<void> {
     .filter((m) => m.options.agent === 'codex' || (m.options.agent ?? 'claude') === 'claude')
     .map((m) => ({ id: m.id, agent: m.options.agent ?? 'claude', cwd: m.cwd, from: m.createdAt, to: m.updatedAt, transcriptPath: m.transcriptPath }))
   if (reqs.length) {
-    const usage = await window.api.usage.tokens(reqs).catch((): Record<string, TokenUsage | null> => ({}))
-    const sum = Object.values(usage).reduce<TokenUsage>((a, u) => (u ? addTokens(a, u) : a), NO_TOKENS)
+    const usage = await window.api.usage.tokens(reqs).catch((): Record<string, MissionUsage> => ({}))
+    const sum = Object.values(usage).map(tokensOf).reduce<TokenUsage>((a, u) => (u ? addTokens(a, u) : a), NO_TOKENS)
     if (tokenTotal(sum)) Object.assign(spent, { tokens: tokenTotal(sum), cost: sum.cost || undefined })
   }
   // only what it took is saved, not a change to the card: its place in the file stays as it was

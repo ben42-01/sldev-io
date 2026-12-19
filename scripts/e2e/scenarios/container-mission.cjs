@@ -4,6 +4,7 @@
 // know: the transcript is out of the app's reach, so the report can only come from the relay. The mission goes
 // Needs you → Ready for you with its report, and sldev_status, sldev_remember and sldev_check answer from inside.
 // A brief too long for the command line is written into the mailbox and read there by its container path.
+// The agents offered are the container's only (#16), and usage counts the transcript read there through docker exec.
 // Needs docker and the ubuntu:24.04 image (skipped with a note otherwise); the container is removed at the end.
 const fs = require('fs')
 const path = require('path')
@@ -50,19 +51,26 @@ module.exports = async (h) => {
     h.expect(['hook-relay.cjs', 'sldev-mcp.cjs', 'claude-hooks.json'].every((f) => fs.existsSync(path.join(mailbox, f))), 'the mailbox files are in the project')
     h.expect(!execFileSync('git', ['status', '--porcelain'], { cwd: h.fixture, encoding: 'utf8' }).includes('.sldev'), 'and git-ignored')
 
+    // #16: the agents offered are the container's (only the fake claude is in it), never this computer's
+    const bins = ['claude', 'codex', 'cursor-agent', 'opencode', 'gemini', 'copilot']
+    const inside = await h.js(`window.api.agents.installed(${JSON.stringify(bins)}, ${JSON.stringify(h.fixture)})`)
+    h.expect(JSON.stringify(inside) === '["claude"]', `only the container's agents are installed (${JSON.stringify(inside)})`)
+
     h.key('3', ['control', 'shift'])
     await h.wait(500)
     await h.click('.btn', 'New mission')
     await h.wait(400)
+    const codexOption = await h.until(() => h.js(`document.querySelector('.form select option[value=codex]')?.textContent ?? ''`).then((t) => (t.includes('not in the container') ? t : '')), 5000)
+    h.expect(!!codexOption, `the form says codex isn't in the container (${codexOption})`)
     await h.setValue('.form select', 'claude', `e.querySelector('option[value=claude]')`)
-    await h.setValue('.form textarea', 'Container task WSL_TOOLS')
+    await h.setValue('.form textarea', 'Container task WSL_TOOLS WITH_USAGE')
     await h.wait(200)
     await h.click('.form .btn.primary', 'Launch')
 
-    const pill = (want) => h.until(async () => (await pills(h))['Container task WSL_TOOLS'] === want, 30000)
+    const pill = (want) => h.until(async () => (await pills(h))['Container task WSL_TOOLS WITH_USAGE'] === want, 30000)
     h.expect(await pill('Needs you'), 'Notification through the mailbox → Needs you')
     h.expect(await pill('Ready for you'), 'Stop through the mailbox → Ready for you')
-    const mission = () => h.js(`window.api.store.get('missions').then(s => s.missions.find(m => m.title === 'Container task WSL_TOOLS'))`)
+    const mission = () => h.js(`window.api.store.get('missions').then(s => s.missions.find(m => m.title === 'Container task WSL_TOOLS WITH_USAGE'))`)
     // the report is stored just after the status
     await h.until(async () => !!(await mission())?.report, 5000)
     const m = await mission()
@@ -70,6 +78,14 @@ module.exports = async (h) => {
     h.expect(m?.sessionId === 'sess-123', 'the session id came through for resume')
     h.expect(fs.existsSync(path.join(mailbox, `${m.id}.jsonl`)), "the events are in the mission's file in the main checkout's mailbox")
     h.expect(docker('top', name).includes('sleep'), 'the container is still running')
+
+    // #16: the transcript is in the container (/out isn't mapped): usage reads it there, through docker exec
+    h.expect(m?.transcriptPath?.startsWith('/out/'), `the transcript is the container's (${m?.transcriptPath})`)
+    const req = (p) => JSON.stringify([{ id: 'u', agent: 'claude', cwd: h.fixture, from: m.createdAt, to: m.updatedAt, transcriptPath: p }])
+    const usage = await h.js(`window.api.usage.tokens(${req(m.transcriptPath)})`)
+    h.expect(usage?.u?.input === 12000 && usage.u.output === 3000 && usage.u.cacheRead === 30000, `usage counts the container transcript's tokens (${JSON.stringify(usage?.u)})`)
+    const none = await h.js(`window.api.usage.tokens(${req('/out/never-written.jsonl')})`)
+    h.expect(none?.u === 'unavailable', `a transcript out of reach is not available (${JSON.stringify(none?.u)})`)
 
     // the sldev tools, answered through request files
     const replies = JSON.parse(fs.readFileSync(path.join(out, 'wsl-tools.json'), 'utf8'))
