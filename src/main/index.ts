@@ -638,6 +638,8 @@ app.whenReady().then(async () => {
       paths: { toTarget: (m, p) => targets.targetPathFor(m.cwd, p), toHost: (m, p) => targets.hostPathFor(m.cwd, p) }
     }
   })
+  // a container project's agents report through files: follow them from now on
+  targets.watchContainerMailboxes()
   await loadShellEnv()
   buildMenu()
   registerIpc()

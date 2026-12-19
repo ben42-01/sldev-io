@@ -132,8 +132,8 @@ describe('hook info per target', () => {
     expect(stop('claude-hooks-wsl-debian.json')).toBe(interopHookCommand('/mnt/c/opt/sldev io/sldev-io', join(dir, 'hook-relay.cjs'), 'Stop'))
   })
 
-  it('docker is not supported yet', () => {
-    expect(() => hookInfoFor({ kind: 'docker', container: 'c', mounts: [] }, { toTarget: (p) => p })).toThrow(/Docker/)
+  it('docker without a mailbox in the container gets no hooks, and the reason (the mailbox itself: test/mailbox.test.ts)', () => {
+    expect(hookInfoFor({ kind: 'docker', container: 'c', mounts: [] }, { toTarget: (p) => p })).toMatchObject({ noHooks: expect.stringMatching(/container c/) })
   })
 
   const post = (mission: string, event: string, input: object): Promise<void> =>

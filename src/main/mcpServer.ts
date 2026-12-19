@@ -161,6 +161,24 @@ export const MCP_TOOLS = [
   }
 ]
 
+/** The stdio JSON-RPC loop both servers share; `call(tool, args)` is each one's way to the app. */
+const RPC_LOOP = `const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', async (line) => {
+  let msg
+  try { msg = JSON.parse(line) } catch { return }
+  const { id, method, params } = msg
+  if (method === 'initialize')
+    return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'sldev', version: '1.0.0' } } })
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } })
+  if (method === 'tools/call') {
+    const r = await call(params && params.name, (params && params.arguments) || {})
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: r.error || r.text || 'ok' }], isError: !!r.error } })
+  }
+  if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} })
+  if (id !== undefined && id !== null) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ' + method } })
+})
+`
+
 export const MCP_SERVER = `const http = require('http')
 const fs = require('fs')
 const path = require('path')
@@ -186,19 +204,48 @@ function call(tool, args) {
   })
 }
 
-const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n')
-readline.createInterface({ input: process.stdin }).on('line', async (line) => {
-  let msg
-  try { msg = JSON.parse(line) } catch { return }
-  const { id, method, params } = msg
-  if (method === 'initialize')
-    return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'sldev', version: '1.0.0' } } })
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } })
-  if (method === 'tools/call') {
-    const r = await call(params && params.name, (params && params.arguments) || {})
-    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: r.error || r.text || 'ok' }], isError: !!r.error } })
-  }
-  if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} })
-  if (id !== undefined && id !== null) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ' + method } })
-})
-`
+${RPC_LOOP}`
+
+/**
+ * The sldev MCP server for an agent in a container (no loopback to the app, Decision 1 of the docker spec): each tool
+ * call is a request file in the mailbox folder the script sits in (`<mission>.<n>.req.json`, written whole through a
+ * rename), and the answer is the `.res.json` the app writes next to it (src/main/mailbox.ts). Plain node: the
+ * container's, which Claude Code needs anyway.
+ */
+export const MCP_MAILBOX_SERVER = `const fs = require('fs')
+const path = require('path')
+const readline = require('readline')
+const TOOLS = ${JSON.stringify(MCP_TOOLS)}
+const LONG = ['sldev_wait', 'sldev_integrate', 'sldev_delegate']
+const at = process.argv.indexOf('--mission')
+const mission = at > 0 ? process.argv[at + 1] : ''
+let n = 0
+
+function call(tool, args) {
+  return new Promise((resolve) => {
+    if (!/^[\\w-]+$/.test(mission)) return resolve({ error: 'This session was not started by sldev-io, so it has no mission to report to.' })
+    const base = path.join(__dirname, mission + '.' + process.pid + '-' + Date.now().toString(36) + '-' + n++)
+    const req = base + '.req.json', res = base + '.res.json'
+    try {
+      fs.writeFileSync(base + '.tmp', JSON.stringify({ mission, tool, args, cwd: process.cwd() }))
+      fs.renameSync(base + '.tmp', req)
+    } catch (e) { return resolve({ error: 'Could not write to the sldev-io mailbox: ' + e.message }) }
+    const until = Date.now() + (LONG.includes(tool) ? 180000 : 20000)
+    const look = () => {
+      let text = null
+      try { text = fs.readFileSync(res, 'utf8') } catch {}
+      if (text !== null) {
+        try { fs.unlinkSync(res) } catch {}
+        try { return resolve(JSON.parse(text)) } catch { return resolve({ error: 'sldev-io sent an unreadable reply' }) }
+      }
+      if (Date.now() > until) {
+        try { fs.unlinkSync(req) } catch {}
+        return resolve({ error: 'sldev-io did not answer in time. Is the app open?' })
+      }
+      setTimeout(look, 100)
+    }
+    look()
+  })
+}
+
+${RPC_LOOP}`
