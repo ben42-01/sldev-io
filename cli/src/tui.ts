@@ -12,6 +12,7 @@ import { loadRuns, openRun, rerunFailed, runColumns } from './workflows'
 import type { DaemonEvent, LoopInfo, PaneInfo, TabState } from './protocol'
 import { addRuntime, checkName, listRuntimes, nameFrom, removeRuntime, runtimesFile, type Runtime } from './runtimes'
 import { ACCENT, at, box, brandMark, DIM, edgeColor, ellipsis, gradient, MUTED, isLightBackground, logo, LIFT, onFill, PANE, setLight, stripColor, SUBTLE, SURFACE, vEdge, width, drawTerm, fit, glyph, hints, layout, paneDetails, paneSignal, popup, popupHit, ruleLine, sidebar, SIDEBAR_W, sidebarWidth, tabBarLayout, tilde, TONE_SGR, tailFit, selectionText, type Cell, type PopupRow, type Rect, type Selection, type Sidebar, type TabBar } from './render'
+import { Screen } from './frame'
 import { createTerm, type Term } from './screen'
 import { readConfig } from './config'
 import { INSTALL_COMMAND, markAnnounced, updateCheckOff, updateToAnnounce } from './updates'
@@ -213,6 +214,10 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
   let update: string | null = null
   let loops = new Map<string, LoopInfo>()
   let frame: NodeJS.Timeout | null = null
+  /** the cells on screen, so a frame writes only what changed (full repaints flickered on Windows) */
+  const screen = new Screen(out.columns || 80, out.rows || 24)
+  /** the cursor as the last frame left it: where it shows, or '' while hidden */
+  let shownCursor: string | null = null
   let restored = false
   /** the spinner's frame, and its timer while an agent works */
   let spin = 0
@@ -279,8 +284,10 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
     void client.request('focus', { pane: visible()[0] ?? null }).catch(() => undefined)
   }
 
+  /** when the last frame was drawn: a key after a quiet spell draws at once, a flood of output at most every 33 ms */
+  let lastDraw = 0
   const schedule = (): void => {
-    if (!frame && !restored && !suspended) frame = setTimeout(draw, 33)
+    if (!frame && !restored && !suspended) frame = setTimeout(draw, Math.max(0, 33 - (Date.now() - lastDraw)))
   }
 
   /** the brand, the tab bar, the rule under it and the sidebar: everything but the panes */
@@ -342,10 +349,11 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
   function draw(): void {
     frame = null
     if (restored || suspended) return
+    lastDraw = Date.now()
     const cols = out.columns || 80
     const rows = out.rows || 24
     const l = lay()
-    let s = '\x1b[?2026h\x1b[?25l' + chrome()
+    let s = chrome()
     const shown = visible()
     const area = paneArea(l)
     if (runsView) s += stripColor(drawRuns(runsView, area))
@@ -363,9 +371,29 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
     if (menu) s += stripColor(popup(area, menu.title, menu.rows, menu.sel, menu.footer))
     else if (help) s += stripColor(popup(area, 'Keys · after Ctrl-b', HELP_ROWS, -1, 'Mouse: × closes a tab, a right click renames it, drag copies.'))
     s += at(0, l.status.y) + stripColor(statusLine(cols))
-    // every frame ends on a reset, so nothing between frames (a clear, the shell after exit) takes a fill
-    out.write(s + RESET + cursor() + '\x1b[?2026l')
+    paint(s)
     spinning()
+  }
+
+  /**
+   * Writes a frame: only the cells that changed, inside a synchronized update, the cursor hidden while they're
+   * written and put back where it belongs. Nothing at all when nothing changed. `over`: `s` is drawn on top of
+   * the last frame instead of a blank screen.
+   */
+  function paint(s: string, over = false): void {
+    const cells = screen.frame(s, over)
+    const cur = cursor()
+    if (!cells && cur === shownCursor) return
+    // every write ends on a reset (the frame's own), so nothing between frames (the shell after exit) takes a fill
+    const hide = cells || !cur ? '\x1b[?25l' : ''
+    out.write('\x1b[?2026h' + hide + cells + cur + '\x1b[?2026l')
+    shownCursor = cur
+  }
+
+  /** The terminal's screen is no longer what the last frame left (a resize, an editor had it): write it all again. */
+  function repaintAll(): void {
+    screen.reset(out.columns || 80, out.rows || 24)
+    shownCursor = null
   }
 
   /** nothing open yet: what to do, in the pane area, as a card framed in the brand gradient */
@@ -411,7 +439,7 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
     if (busy && !spinTimer && !restored)
       spinTimer = setInterval(() => {
         spin++
-        if (!frame && !restored) out.write('\x1b[?2026h\x1b[?25l' + chrome() + RESET + cursor() + '\x1b[?2026l')
+        if (!frame && !restored && !suspended) paint(chrome(), true)
       }, SPIN_MS)
     else if (!busy && spinTimer) {
       clearInterval(spinTimer)
@@ -735,7 +763,8 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
     } finally {
       suspended = false
       if (!restored) {
-        out.write('\x1b[?1049h\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h')
+        out.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h')
+        repaintAll()
         if (input.isTTY) input.setRawMode?.(true)
         input.on('data', onKey)
         input.resume()
@@ -1339,12 +1368,13 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
   })
   // the alternate screen, and the mouse reported (presses, drags, releases, SGR form): sldev selects and copies itself
   // and the background colour asked for (OSC 11), so lines and popups suit a light terminal too
-  out.write('\x1b[?1049h\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b]11;?\x07')
+  out.write('\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b]11;?\x07')
   if (input.isTTY) input.setRawMode?.(true)
   input.resume()
   input.on('data', onKey)
+  // no clear here: the next frame writes every cell, so the screen never shows blank in between
   out.on('resize', () => {
-    out.write(RESET + '\x1b[2J')
+    repaintAll()
     sizeViews()
     schedule()
   })

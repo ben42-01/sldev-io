@@ -7,7 +7,8 @@
       "Track the board in GitHub issues: open issues labelled agent:proposed or agent:ready become cards, \"Blocked by: #12\" lines set the order, and as the work moves the app sets agent:working, agent:review and agent:blocked on the issue. agent:ready is only ever set by you. Guide at /docs/github-issues.",
       "Specs: think a feature through in .sldev/specs (the Specs section of Notes), have an agent draft or refine it and take its version in section by section, then split an agreed spec into ordered issues or cards, each pointing at its section. Guide at /docs/specs.",
       "Lessons and suggestions: after missions of the kinds you choose (Settings → Agents), or as a recipe stage, the agent saves what the next agent should know to the project memory and suggests up to 3 follow-ups as proposed issues or cards, with where they came from. Never ready on their own. Guide at /docs/lessons.",
-      "Docs: grouped guides with search, a sidebar across all guides, Getting started, and links to the video tutorials."
+      "Docs: grouped guides with search, a sidebar across all guides, Getting started, and links to the video tutorials.",
+      "CLI 0.6.6: no more flicker. The screen used to be redrawn whole up to 30 times a second while an agent worked, and Windows terminals showed the panes under a menu, or half-drawn rows, between frames. Now only the cells that changed are written, each once with its final content: about 3% of what was sent before while an agent prints, and a single cell for the spinner. Resizing no longer flashes a blank screen, keys in menus answer without waiting for the next frame, and an emoji a terminal draws narrower no longer shifts the rest of its row."
     ]
   },
   {
