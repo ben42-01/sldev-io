@@ -5,7 +5,7 @@ import { USAGE_UNAVAILABLE } from '@shared/usage'
 import * as proc from './exec'
 import { existsSync, mkdirSync, promises as fsp, writeFileSync } from 'fs'
 import { join } from 'path'
-import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
+import { hookInfo, hookInfoFor, lastAssistantIn, lastAssistantText, MAILBOX_DIR, REPLY_TAIL, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
 import { containerState } from './docker'
 import { localCodex, type ClaudeWhere, type CodexWhere, type LogSource } from './usage'
@@ -188,6 +188,24 @@ export const claudeWhere: ClaudeWhere = (cwd, path) => {
     return null
   } catch {
     return containerLogs(target)
+  }
+}
+
+/**
+ * missions:lastReply: Claude's last reply from a mission's transcript, read again after the Stop hook. A container's own
+ * transcript (outside every mount) is read through `docker exec`, its last REPLY_TAIL bytes only; the rest here.
+ */
+export async function lastReplyFor(path: string, cwd?: string, logs: ClaudeWhere = claudeWhere): Promise<string | undefined> {
+  const source = cwd ? logs(cwd, path) : null
+  if (!source) return lastAssistantText(path)
+  try {
+    const { size } = await source.read(path, Number.MAX_SAFE_INTEGER, 0)
+    const from = Math.max(0, size - REPLY_TAIL)
+    const { bytes } = await source.read(path, from, REPLY_TAIL)
+    return lastAssistantIn(bytes.toString('utf8'))
+  } catch {
+    // the container stopped or the file went away: no late reply, the report stays
+    return undefined
   }
 }
 

@@ -5,6 +5,7 @@
 // Needs you → Ready for you with its report, and sldev_status, sldev_remember and sldev_check answer from inside.
 // A brief too long for the command line is written into the mailbox and read there by its container path.
 // The agents offered are the container's only (#16), and usage counts the transcript read there through docker exec.
+// The late-reply re-read (missions:lastReply) reads that transcript through docker exec as well (#85).
 // Needs docker and the ubuntu:24.04 image (skipped with a note otherwise); the container is removed at the end.
 const fs = require('fs')
 const path = require('path')
@@ -86,6 +87,9 @@ module.exports = async (h) => {
     h.expect(usage?.u?.input === 12000 && usage.u.output === 3000 && usage.u.cacheRead === 30000, `usage counts the container transcript's tokens (${JSON.stringify(usage?.u)})`)
     const none = await h.js(`window.api.usage.tokens(${req('/out/never-written.jsonl')})`)
     h.expect(none?.u === 'unavailable', `a transcript out of reach is not available (${JSON.stringify(none?.u)})`)
+    // #85: the late-reply re-read reads the container's transcript through docker exec too
+    const late = await h.js(`window.api.missions.lastReply(${JSON.stringify(m.transcriptPath)}, ${JSON.stringify(h.fixture)})`)
+    h.expect(late?.startsWith('Done! I updated src/app.js:1'), `the late reply is read in the container (${late})`)
 
     // the sldev tools, answered through request files
     const replies = JSON.parse(fs.readFileSync(path.join(out, 'wsl-tools.json'), 'utf8'))

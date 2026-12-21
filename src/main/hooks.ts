@@ -385,6 +385,9 @@ function toolSummary(tool: string, input: Record<string, unknown>): string {
   return clip(detail ? `${tool}: ${detail}` : tool, 160)!
 }
 
+/** Bytes read from a transcript's end for its last reply. */
+export const REPLY_TAIL = 256 * 1024
+
 /** Read the tail of the session transcript (JSONL) and return the last assistant text block. */
 export function lastAssistantText(path: unknown): string | undefined {
   if (typeof path !== 'string' || !path) return undefined
@@ -392,26 +395,31 @@ export function lastAssistantText(path: unknown): string | undefined {
   try {
     fd = openSync(path, 'r')
     const size = fstatSync(fd).size
-    const len = Math.min(size, 256 * 1024)
+    const len = Math.min(size, REPLY_TAIL)
     const buf = Buffer.alloc(len)
     readSync(fd, buf, 0, len, size - len)
-    const lines = buf.toString('utf8').split('\n').reverse()
-    for (const line of lines) {
-      if (!line.includes('"assistant"')) continue
-      try {
-        const msg = JSON.parse(line)
-        const content = msg?.message?.content
-        if (msg.type !== 'assistant' || !Array.isArray(content)) continue
-        const text = content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n').trim()
-        if (text) return clipReport(text)
-      } catch {
-        // partial first line of the tail
-      }
-    }
+    return lastAssistantIn(buf.toString('utf8'))
   } catch {
     // transcript unreadable
   } finally {
     if (fd !== undefined) closeSync(fd)
+  }
+  return undefined
+}
+
+/** The last assistant text block in the tail of a transcript (its first line may be cut). */
+export function lastAssistantIn(tail: string): string | undefined {
+  for (const line of tail.split('\n').reverse()) {
+    if (!line.includes('"assistant"')) continue
+    try {
+      const msg = JSON.parse(line)
+      const content = msg?.message?.content
+      if (msg.type !== 'assistant' || !Array.isArray(content)) continue
+      const text = content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n').trim()
+      if (text) return clipReport(text)
+    } catch {
+      // partial first line of the tail
+    }
   }
   return undefined
 }

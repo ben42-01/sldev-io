@@ -32,7 +32,7 @@ import * as phone from './phone'
 import { phoneSettings, type PhoneAlert, type PhoneChannel, type PhoneReply, type PhoneRequest } from '@shared/phone'
 import { createSkill, listClaudeAssets, listMcpServers } from './claudeAssets'
 import { installSkills, listDrafts, settleDraft, skillsState } from './sldevSkills'
-import { knownTranscripts, lastAssistantText, startHookServer } from './hooks'
+import { knownTranscripts, startHookServer } from './hooks'
 import { importSshConfig, ping as pingHost, SshManager } from './ssh'
 import type { AgentProfile, CredentialInput, DockerAction, PortForward, SshConnection, WorktreeInfo } from '@shared/types'
 import type { CreateRepoRequest } from '@shared/newProject'
@@ -343,9 +343,10 @@ function registerIpc(): void {
   ipcMain.handle('missions:hookInfo', (_e, folder?: string) => targets.missionHookInfo(folder ? String(folder) : undefined))
   // Claude writes its last reply to the transcript about when the Stop hook fires; the renderer reads it
   // again a moment later, so a reply written just after the hook isn't lost
-  ipcMain.handle('missions:lastReply', (_e, path: string) => {
+  // (a container's own transcript through docker exec, by the mission's folder)
+  ipcMain.handle('missions:lastReply', (_e, path: string, cwd?: string) => {
     const known = knownTranscripts.has(path) || stores.missions.get().missions.some((m) => m.transcriptPath === path)
-    return known ? lastAssistantText(path) : undefined
+    return known ? targets.lastReplyFor(String(path), cwd ? String(cwd) : undefined) : undefined
   })
   // a brief too long for a command line is handed over as a file the agent reads, named as the agent sees it
   ipcMain.handle('missions:briefFile', (_e, id: string, text: string, folder?: string) =>

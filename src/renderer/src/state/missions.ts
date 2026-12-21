@@ -134,7 +134,7 @@ export async function loadMissions(): Promise<void> {
  */
 async function rereadReply(id: string): Promise<void> {
   const path = getMission(id)?.transcriptPath
-  const text = path ? await window.api.missions.lastReply(path).catch(() => undefined) : undefined
+  const text = path ? await window.api.missions.lastReply(path, getMission(id)?.cwd).catch(() => undefined) : undefined
   const m = getMission(id)
   if (!m || !text || text === m.report) return
   update(id, { report: text, reportFrom: undefined, lastMessage: text.slice(0, 600) })
