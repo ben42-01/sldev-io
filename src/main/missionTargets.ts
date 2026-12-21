@@ -3,7 +3,7 @@ import { COMMANDS_SCRIPT, type WorkspaceTarget } from '@shared/workspaceTarget'
 import { containerProblem } from '@shared/containers'
 import { USAGE_UNAVAILABLE } from '@shared/usage'
 import * as proc from './exec'
-import { existsSync, mkdirSync, promises as fsp, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, promises as fsp, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hookInfo, hookInfoFor, lastAssistantIn, lastAssistantText, MAILBOX_DIR, REPLY_TAIL, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
@@ -33,11 +33,31 @@ export async function missionHookInfo(folder?: string): Promise<HookInfo | null>
   if (target.kind === 'local') return hookInfo()
   if (target.kind === 'docker') {
     const project = proc.containerFolder(folder)
-    return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), mailbox: project ? mailboxDir(project) : undefined })
+    const mailbox = project ? mailboxDir(project) : undefined
+    const info = hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), mailbox })
+    if (!info?.settingsPath || !mailbox) return info
+    const why = await mailboxUnwritable(target, mailbox)
+    return why ? { port: info.port, token: info.token, noHooks: why } : info
   }
   // the read also sets the drive root targetPath maps the app's files with
   const interop = (await wsl.distroEnvReady(target.distro)).interop !== false
   return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), interop, interopOff: wsl.interopOffNote(target.distro) })
+}
+
+/**
+ * The app makes the mailbox folder as this computer's user. A container that runs as another uid can't create the relay's
+ * and the MCP script's files there, and hooks and the sldev tools would fail without a word: say why and how to fix it.
+ * Only a clear "not writable" counts; a container that can't be asked (stopped) is the start's problem, not this one.
+ */
+async function mailboxUnwritable(target: DockerTarget, mailbox: string): Promise<string | null> {
+  const inside = proc.targetPath(target, mailbox)
+  const r = await proc.exec(target, ['sh', '-c', 'test -w "$1" || exit 42', 'sh', inside], undefined, { timeout: 15000 }).catch(() => null)
+  // 42: the test said no (1 is also what exec gives for a docker that couldn't start or was killed)
+  if (r?.code !== 42) return null
+  const owner = statSync(mailbox, { throwIfNoEntry: false })
+  const who = target.user ? `user ${target.user}` : 'default user'
+  const fix = owner ? `Run the container as the folder's owner (${owner.uid}:${owner.gid}), or let that user write ${inside}.` : `Run the container as the folder's owner, or let that user write ${inside}.`
+  return `The container ${target.container}'s ${who} can't write ${inside}, so agents there can't report back. ${fix}`
 }
 
 /** A container project's hook mailbox: in the folder its setting is for, the main checkout for every worktree (Decision 8). */
