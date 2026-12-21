@@ -4,7 +4,7 @@ import { ChevronDown, Search, SquareTerminal, X } from 'lucide-react'
 import { isLive, missions } from '../state/missions'
 import { runs } from '../state/runs'
 import { useStore } from '../state/store'
-import { missionSignal } from '@shared/status'
+import { missionCardSignal } from '@shared/status'
 import { RunDot, StatusDot } from '../components/StatusDot'
 import { confirmAction } from '../components/Modal'
 import type { MenuItem } from '../components/ContextMenu'
@@ -193,7 +193,7 @@ function TabRow({ panel, active, pick }: { panel: IDockviewPanel; active: boolea
   return (
     <div className={`tab-list-row${active ? ' active' : ''}`} role="menuitem" aria-current={active || undefined}>
       <button type="button" className="tab-list-pick" title={panel.title} onClick={pick}>
-        <span className="ctx-icon">{mission ? <StatusDot signal={missionSignal(mission.status)} small /> : run ? <RunDot run={run} /> : panel.id.startsWith(TERMINAL_PREFIX) ? <SquareTerminal size={13} /> : null}</span>
+        <span className="ctx-icon">{mission ? <StatusDot signal={missionCardSignal(mission)} small /> : run ? <RunDot run={run} /> : panel.id.startsWith(TERMINAL_PREFIX) ? <SquareTerminal size={13} /> : null}</span>
         <span className="ctx-label">{panel.title}</span>
       </button>
       <button type="button" className="icon-btn tab-list-close" title={`Close ${panel.title}`} aria-label={`Close ${panel.title}`} onClick={() => void closeTabs([panel])}>

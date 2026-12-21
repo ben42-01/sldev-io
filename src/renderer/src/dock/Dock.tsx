@@ -26,7 +26,7 @@ import { workspace } from '../state/workspace'
 import { useStore } from '../state/store'
 import { appearance } from '../lib/theme'
 import { RunDot, StatusDot } from '../components/StatusDot'
-import { missionSignal } from '@shared/status'
+import { missionCardSignal } from '@shared/status'
 import { startupSetupCheck } from '../state/setup'
 import { startupWhatsNew } from '../state/whatsNew'
 import { showContextMenu } from '../components/ContextMenu'
@@ -41,10 +41,10 @@ const components = { terminal: TerminalPanel, diff: DiffPanel, note: NotePanel, 
 /** Default tab plus a status dot for panels running a runtime, task or mission. */
 function Tab(props: IDockviewPanelHeaderProps): React.JSX.Element {
   const run = useStore(runs, (s) => s.byPanel[props.api.id])
-  const missionStatus = useStore(missions, (s) => {
-    const id = Object.keys(s.panels).find((k) => s.panels[k] === props.api.id)
-    return id ? s.list.find((m) => m.id === id)?.status : undefined
-  })
+  const missionId = useStore(missions, (s) => Object.keys(s.panels).find((k) => s.panels[k] === props.api.id))
+  const missionStatus = useStore(missions, (s) => (missionId ? s.list.find((m) => m.id === missionId)?.status : undefined))
+  // a mission whose start waits on a stopped container says so on its tab too
+  const stoppedOn = useStore(missions, (s) => (missionId ? s.list.find((m) => m.id === missionId)?.containerStopped : undefined))
   const [renaming, setRenaming] = useState(false)
   const rename = (name: string | null): void => {
     setRenaming(false)
@@ -64,7 +64,7 @@ function Tab(props: IDockviewPanelHeaderProps): React.JSX.Element {
       }}
       title="Double-click to rename, right-click for more"
     >
-      {missionStatus ? <StatusDot signal={missionSignal(missionStatus)} /> : run && <RunDot run={run} />}
+      {missionStatus ? <StatusDot signal={missionCardSignal({ status: missionStatus, containerStopped: stoppedOn })} /> : run && <RunDot run={run} />}
       {renaming ? (
         <input
           className="tab-rename"
