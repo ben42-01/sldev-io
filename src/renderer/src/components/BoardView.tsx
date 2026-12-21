@@ -5,7 +5,7 @@ import { ArrowUp, ArrowDown, Bot, Brain, Check, CheckCheck, CircleDot, Clipboard
 import { BOARD_COLUMNS, baseMovedBadge, baseMovedDetail, baseMovedShort, baseMovedStrong, blockerText, blockersOf, unmergedDone, boardLabels, columnItems, dependentsOf, importableIssues, matchesItem, parseKeys, parseLabels, releaseNotes, spentText, spentTotal, unreleased, wouldCycle, type BoardColumn, type BoardItem, type BoardPriority, type BoardWork, type StoryJob, type WorkState } from '@shared/board'
 import { suggestionSource } from '@shared/suggest'
 import { DEFAULT_TRACKER_LABELS, TRACKER_STATUSES, trackerLabels, type TrackerStatus } from '@shared/tracker'
-import { missionSignal, runSignal, type Signal } from '@shared/status'
+import { missionCardSignal, runSignal, type Signal } from '@shared/status'
 import { openMissionDetails } from './MissionDetails'
 import { Modal, confirmAction } from './Modal'
 import { showContextMenu, type MenuItem } from './ContextMenu'
@@ -207,14 +207,14 @@ function workLine(i: BoardItem): { signal: Signal; text: string; open?: () => vo
     return { signal: runSignal(w.run.status, waiting), text: `${w.run.recipe.name} · ${done}/${nodes.length} stages${waiting ? ' · waiting for you' : ''}${pr}`, open: () => openPipeline(w.run!.id) }
   }
   const m = w.mission!
-  return { signal: missionSignal(m.status), text: `${m.kind?.name ?? 'Mission'} · ${missionSignal(m.status).label}`, open: () => openMissionDetails(m.id) }
+  return { signal: missionCardSignal(m), text: `${m.kind?.name ?? 'Mission'} · ${missionCardSignal(m).label}`, open: () => openMissionDetails(m.id) }
 }
 
 /** A story-writing mission at the top of Proposed, until it reports. */
 function JobRow({ job }: { job: StoryJob }): React.JSX.Element | null {
   const m = useStore(missions, (s) => s.list.find((x) => x.id === job.mission))
   if (!m) return null
-  const signal = missionSignal(m.status)
+  const signal = missionCardSignal(m)
   return (
     <button type="button" className="board-job" onClick={() => openMissionDetails(m.id)} title="Open the mission">
       <StatusDot signal={signal} small />
@@ -375,7 +375,7 @@ function Card({ item: i, all, onOpen }: { item: BoardItem; all: BoardItem[]; onO
 
 function RefiningLine({ mission, label = 'Refining' }: { mission: string; label?: string }): React.JSX.Element {
   const m = useStore(missions, (s) => s.list.find((x) => x.id === mission))
-  const signal = m ? missionSignal(m.status) : STATE_SIGNAL.working
+  const signal = m ? missionCardSignal(m) : STATE_SIGNAL.working
   return (
     <button type="button" className="board-work" onClick={() => m && openMissionDetails(m.id)} disabled={!m} title="Open the mission">
       <StatusDot signal={signal} small />

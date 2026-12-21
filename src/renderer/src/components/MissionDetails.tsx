@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, BookmarkPlus, Bot, CornerDownRight, FileDiff, GitBranch, MessagesSquare, SquareTerminal, Trash2 } from 'lucide-react'
-import { missionSignal } from '@shared/status'
+import { missionCardSignal } from '@shared/status'
 import { allAgents, statusSource } from '../lib/agents'
 import { openInEditor } from '../lib/actions'
 import { removeMissionFlow } from '../lib/removals'
@@ -110,7 +110,7 @@ function MissionDetails({ id, onClose }: { id: string; onClose: () => void }): R
       }
     >
       <div className="detail-meta">
-        <StatusPill signal={missionSignal(m.status)} />
+        <StatusPill signal={missionCardSignal(m)} />
         <span className="chip">{agent.name}</span>
         <TimeAgo t={m.updatedAt} />
         {parent && (
