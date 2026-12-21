@@ -2741,6 +2741,9 @@ a {
   font-size: 12px;
   color: var(--status-attention);
 }
+.mission-container-start {
+  display: flex;
+}
 .mission-message {
   font-size: 12px;
   color: var(--fg-muted);

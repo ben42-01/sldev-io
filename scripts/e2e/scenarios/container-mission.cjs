@@ -5,6 +5,8 @@
 // Needs you → Ready for you with its report, and sldev_status, sldev_remember and sldev_check answer from inside.
 // A brief too long for the command line is written into the mailbox and read there by its container path.
 // The agents offered are the container's only (#16), and usage counts the transcript read there through docker exec.
+// The late-reply re-read (missions:lastReply) reads that transcript through docker exec as well (#85).
+// A container user that can't write the mailbox gets no hooks and the reason, with the fix (#81).
 // Needs docker and the ubuntu:24.04 image (skipped with a note otherwise); the container is removed at the end.
 const fs = require('fs')
 const path = require('path')
@@ -86,6 +88,9 @@ module.exports = async (h) => {
     h.expect(usage?.u?.input === 12000 && usage.u.output === 3000 && usage.u.cacheRead === 30000, `usage counts the container transcript's tokens (${JSON.stringify(usage?.u)})`)
     const none = await h.js(`window.api.usage.tokens(${req('/out/never-written.jsonl')})`)
     h.expect(none?.u === 'unavailable', `a transcript out of reach is not available (${JSON.stringify(none?.u)})`)
+    // #85: the late-reply re-read reads the container's transcript through docker exec too
+    const late = await h.js(`window.api.missions.lastReply(${JSON.stringify(m.transcriptPath)}, ${JSON.stringify(h.fixture)})`)
+    h.expect(late?.startsWith('Done! I updated src/app.js:1'), `the late reply is read in the container (${late})`)
 
     // the sldev tools, answered through request files
     const replies = JSON.parse(fs.readFileSync(path.join(out, 'wsl-tools.json'), 'utf8'))
@@ -114,6 +119,15 @@ module.exports = async (h) => {
     const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: h.fixture, encoding: 'utf8' })
     h.expect(!dirty.includes('.sldev/runs'), `and it is git-ignored (${dirty.trim()})`)
     await h.shot('3-long-brief')
+
+    // #81: a container user that can't write the mailbox (the folder is the host user's, mode 755) gets no hooks, with why
+    const stranger = { ...setting, user: '4242:4242' }
+    await h.js(`window.api.store.set('projectTargets', ${JSON.stringify({ targets: { [h.fixture]: stranger } })})`)
+    const denied = await h.js(`window.api.missions.hookInfo(${JSON.stringify(h.fixture)})`)
+    h.expect(!denied?.settingsPath && /user 4242:4242 can't write \/workspace\/\.sldev\/runs\/hooks/.test(denied?.noHooks ?? '') && denied.noHooks.includes(`${st.uid}:${st.gid}`), `a user that can't write the mailbox gets no hooks, with the fix (${denied?.noHooks})`)
+    await h.js(`window.api.store.set('projectTargets', ${JSON.stringify({ targets: { [h.fixture]: setting } })})`)
+    const again = await h.js(`window.api.missions.hookInfo(${JSON.stringify(h.fixture)})`)
+    h.expect(!!again?.settingsPath && !again.noHooks, 'and the folder\'s owner gets them again')
   } finally {
     try {
       execFileSync(real, ['rm', '-f', '-v', name], { stdio: 'ignore' })

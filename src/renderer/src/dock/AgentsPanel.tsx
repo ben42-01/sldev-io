@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Bot, NotebookText, Rocket, Search, Users } from 'lucide-react'
 import type { Mission } from '@shared/types'
 import { tokensOf, USAGE_UNAVAILABLE, USAGE_UNAVAILABLE_NOTE, type MissionUsage } from '@shared/usage'
-import { missionSignal, needsYou } from '@shared/status'
+import { missionCardSignal, needsYou } from '@shared/status'
 import { openPanel } from './dockApi'
 import { getAgent } from '../state/agents'
 import { nextNeedsYou } from '../state/attention'
@@ -25,7 +25,7 @@ const DAY = 86400000
 
 /** Attention first, then working, then the most recently updated. */
 function rank(m: Mission): number {
-  const s = missionSignal(m.status)
+  const s = missionCardSignal(m)
   return needsYou(s) && isLive(m.status) ? 0 : s.tone === 'working' ? 1 : 2
 }
 
@@ -139,7 +139,7 @@ export function AgentsPanel(): React.JSX.Element {
       ) : (
         <div className="agent-table" role="table" aria-label="Agents">
           {shown.map((m) => {
-            const s = missionSignal(m.status)
+            const s = missionCardSignal(m)
             const u = tokensOf(usage[m.id])
             const unavailable = usage[m.id] === USAGE_UNAVAILABLE
             const agent = getAgent(m.options.agent)

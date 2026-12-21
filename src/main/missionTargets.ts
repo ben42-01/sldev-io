@@ -3,9 +3,9 @@ import { COMMANDS_SCRIPT, type WorkspaceTarget } from '@shared/workspaceTarget'
 import { containerProblem } from '@shared/containers'
 import { USAGE_UNAVAILABLE } from '@shared/usage'
 import * as proc from './exec'
-import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, promises as fsp, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
+import { hookInfo, hookInfoFor, lastAssistantIn, lastAssistantText, MAILBOX_DIR, REPLY_TAIL, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
 import { containerState } from './docker'
 import { localCodex, type ClaudeWhere, type CodexWhere, type LogSource } from './usage'
@@ -33,11 +33,31 @@ export async function missionHookInfo(folder?: string): Promise<HookInfo | null>
   if (target.kind === 'local') return hookInfo()
   if (target.kind === 'docker') {
     const project = proc.containerFolder(folder)
-    return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), mailbox: project ? mailboxDir(project) : undefined })
+    const mailbox = project ? mailboxDir(project) : undefined
+    const info = hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), mailbox })
+    if (!info?.settingsPath || !mailbox) return info
+    const why = await mailboxUnwritable(target, mailbox)
+    return why ? { port: info.port, token: info.token, noHooks: why } : info
   }
   // the read also sets the drive root targetPath maps the app's files with
   const interop = (await wsl.distroEnvReady(target.distro)).interop !== false
   return hookInfoFor(target, { toTarget: (p) => proc.targetPath(target, p), interop, interopOff: wsl.interopOffNote(target.distro) })
+}
+
+/**
+ * The app makes the mailbox folder as this computer's user. A container that runs as another uid can't create the relay's
+ * and the MCP script's files there, and hooks and the sldev tools would fail without a word: say why and how to fix it.
+ * Only a clear "not writable" counts; a container that can't be asked (stopped) is the start's problem, not this one.
+ */
+async function mailboxUnwritable(target: DockerTarget, mailbox: string): Promise<string | null> {
+  const inside = proc.targetPath(target, mailbox)
+  const r = await proc.exec(target, ['sh', '-c', 'test -w "$1" || exit 42', 'sh', inside], undefined, { timeout: 15000 }).catch(() => null)
+  // 42: the test said no (1 is also what exec gives for a docker that couldn't start or was killed)
+  if (r?.code !== 42) return null
+  const owner = statSync(mailbox, { throwIfNoEntry: false })
+  const who = target.user ? `user ${target.user}` : 'default user'
+  const fix = owner ? `Run the container as the folder's owner (${owner.uid}:${owner.gid}), or let that user write ${inside}.` : `Run the container as the folder's owner, or let that user write ${inside}.`
+  return `The container ${target.container}'s ${who} can't write ${inside}, so agents there can't report back. ${fix}`
 }
 
 /** A container project's hook mailbox: in the folder its setting is for, the main checkout for every worktree (Decision 8). */
@@ -67,6 +87,29 @@ export function writeBriefFile(userData: string, id: string, text: string, folde
   const file = join(dir, `${id}.md`)
   writeFileSync(file, text)
   return folder ? targetPathFor(folder, file) : file
+}
+
+/** A brief file is kept a day after its mission is gone: a mission being created right now isn't in the store yet. */
+const BRIEF_KEEP_MS = 24 * 60 * 60_000
+
+/**
+ * At startup: remove `<userData>/briefs/<id>.md` files whose mission no longer exists and that are older than a day, the
+ * way the mailbox sweep does for a container's briefs. A known mission's brief stays (it may be resumed or relaunched).
+ */
+export async function sweepBriefFiles(userData: string, known: (id: string) => boolean, now = Date.now()): Promise<number> {
+  const dir = join(userData, 'briefs')
+  const names = await fsp.readdir(dir).catch(() => [] as string[])
+  let removed = 0
+  for (const name of names) {
+    const m = /^([\w-]+)\.md$/.exec(name)
+    if (!m || known(m[1])) continue
+    const file = join(dir, name)
+    const st = await fsp.stat(file).catch(() => null)
+    if (!st?.isFile() || now - st.mtimeMs < BRIEF_KEEP_MS) continue
+    await fsp.rm(file, { force: true })
+    removed++
+  }
+  return removed
 }
 
 /** Follow every container project's mailbox from startup, so a mission resumed after a restart is heard again. */
@@ -165,6 +208,24 @@ export const claudeWhere: ClaudeWhere = (cwd, path) => {
     return null
   } catch {
     return containerLogs(target)
+  }
+}
+
+/**
+ * missions:lastReply: Claude's last reply from a mission's transcript, read again after the Stop hook. A container's own
+ * transcript (outside every mount) is read through `docker exec`, its last REPLY_TAIL bytes only; the rest here.
+ */
+export async function lastReplyFor(path: string, cwd?: string, logs: ClaudeWhere = claudeWhere): Promise<string | undefined> {
+  const source = cwd ? logs(cwd, path) : null
+  if (!source) return lastAssistantText(path)
+  try {
+    const { size } = await source.read(path, Number.MAX_SAFE_INTEGER, 0)
+    const from = Math.max(0, size - REPLY_TAIL)
+    const { bytes } = await source.read(path, from, REPLY_TAIL)
+    return lastAssistantIn(bytes.toString('utf8'))
+  } catch {
+    // the container stopped or the file went away: no late reply, the report stays
+    return undefined
   }
 }
 

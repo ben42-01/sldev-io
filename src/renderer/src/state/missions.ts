@@ -10,7 +10,7 @@ import { failoverBrief, limitLine, TAIL_ROWS, nextAgent } from '@shared/failover
 import { screenReport } from '@shared/screenReport'
 import { ASK_GENERIC, askLine } from '@shared/attention'
 import { playChime } from '../lib/sound'
-import { onTerminalEvent, restartTerminal, stopTerminal, terminalCursor, terminalStatus, terminalTail } from '../lib/terminals'
+import { onTerminalEvent, restartTerminal, stopTerminal, terminalBlocked, terminalCursor, terminalStatus, terminalTail } from '../lib/terminals'
 import { ensureInstalledAgents, getAgent, requireInstalled } from './agents'
 import { knownTargetKey, targetKeyFor, whileShown } from './project'
 import { getProfile, profilesFor, roleFor } from './profiles'
@@ -118,7 +118,7 @@ export async function loadMissions(): Promise<void> {
   hook = info
   // anything that was live when the app quit is no longer running
   const now = Date.now()
-  const list = (store?.missions ?? []).map((m) => (isLive(m.status) ? patchMission(m, { status: 'ended' }, m.updatedAt || now) : m))
+  const list = (store?.missions ?? []).map((m) => (isLive(m.status) ? patchMission(m, { status: 'ended', containerStopped: undefined }, m.updatedAt || now) : m))
   missions.set({ list })
   markLoaded()
   // each folder's target and hook info, warmed for the resume of a restored panel (resumeWhenKnown asks again for its
@@ -134,7 +134,7 @@ export async function loadMissions(): Promise<void> {
  */
 async function rereadReply(id: string): Promise<void> {
   const path = getMission(id)?.transcriptPath
-  const text = path ? await window.api.missions.lastReply(path).catch(() => undefined) : undefined
+  const text = path ? await window.api.missions.lastReply(path, getMission(id)?.cwd).catch(() => undefined) : undefined
   const m = getMission(id)
   if (!m || !text || text === m.report) return
   update(id, { report: text, reportFrom: undefined, lastMessage: text.slice(0, 600) })
@@ -741,7 +741,14 @@ onTerminalEvent((e) => {
       delete panels[missionId]
       return { panels }
     })
-    if (m && isLive(m.status)) update(missionId, { status: 'ended' })
+    if (m && isLive(m.status)) update(missionId, { status: 'ended', containerStopped: undefined })
+  } else if (e.type === 'status' && e.status === 'exited' && m && isLive(m.status) && terminalBlocked(e.id)) {
+    // the project's container is stopped, so nothing started: the mission waits for Start, it didn't run and end
+    const container = terminalBlocked(e.id)!
+    update(missionId, { status: 'needs-input', containerStopped: container, notification: `The container ${container} isn't running. Start it to launch the mission.` })
+  } else if (e.type === 'blocked' && !e.container && m?.containerStopped) {
+    // Start worked and the agent is starting in the container
+    update(missionId, { status: 'starting', containerStopped: undefined, notification: undefined })
   } else if (e.type === 'status' && e.status === 'exited' && m && isLive(m.status)) {
     clearTimeout(idleTimers.get(missionId))
     const failed = e.exitCode !== undefined && e.exitCode !== 0 && e.exitCode !== 130
