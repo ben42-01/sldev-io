@@ -29,6 +29,8 @@ import { RunDot, StatusDot } from '../components/StatusDot'
 import { missionSignal } from '@shared/status'
 import { startupSetupCheck } from '../state/setup'
 import { startupWhatsNew } from '../state/whatsNew'
+import { showContextMenu } from '../components/ContextMenu'
+import { TabListButton, tabMenu } from './TabMenus'
 
 const DOCK_THEMES: Record<'dark' | 'light', DockviewTheme> = {
   dark: { name: 'sldev', className: 'dockview-theme-sldev', colorScheme: 'dark', gap: 0 },
@@ -53,7 +55,15 @@ function Tab(props: IDockviewPanelHeaderProps): React.JSX.Element {
     }
   }
   return (
-    <div className="tab-wrap" onDoubleClick={() => setRenaming(true)} title="Double-click to rename">
+    <div
+      className="tab-wrap"
+      onDoubleClick={() => setRenaming(true)}
+      onContextMenu={(e) => {
+        const panel = props.containerApi.getPanel(props.api.id)
+        if (panel && !renaming) showContextMenu(e, tabMenu(panel, () => setRenaming(true)))
+      }}
+      title="Double-click to rename, right-click for more"
+    >
       {missionStatus ? <StatusDot signal={missionSignal(missionStatus)} /> : run && <RunDot run={run} />}
       {renaming ? (
         <input
@@ -85,8 +95,10 @@ function GroupActions({ group, containerApi }: IDockviewHeaderActionsProps): Rea
     return () => (d.dispose(), l.dispose())
   }, [containerApi])
   const max = group.api.isMaximized()
+  const side = useStore(workspace, (w) => w.tabLayout === 'side')
   return (
     <div className="group-actions">
+      <TabListButton group={group} side={side} />
       {(max || containerApi.groups.length > 1) && (
         <button
           className="icon-btn"
@@ -154,6 +166,8 @@ export function Dock(): React.JSX.Element {
       watermarkComponent={Welcome}
       defaultTabComponent={Tab}
       rightHeaderActionsComponent={GroupActions}
+      // our own list (TabListButton) shows every tab, with status and close, rather than only the hidden ones
+      disableTabsOverflowList
       onReady={(e) => void onReady(e)}
     />
   )
