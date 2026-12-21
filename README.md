@@ -1,134 +1,131 @@
+<div align="center">
+
+<img src="website/public/favicon.svg" width="64" alt="" />
+
 # sldev-io
 
-Agentic coding workspace for CLI agents: Claude Code, Codex, Cursor Agent, GitHub Copilot,
-OpenCode, Gemini CLI or any CLI you add. Dockable terminals, a file explorer, runtimes, agent
-missions with live status and diff review, skills and MCP, GitHub workflows, notes, SSH with an
-encrypted credential vault, and Docker containers (shells, logs, start/stop) under Remote. See [ROADMAP.md](ROADMAP.md).
+**Every coding agent, working as one team.**
 
-sldev-io is free and open source under the [Apache-2.0 license](LICENSE): every feature, no account, no license key.
-If it saves you time, **star the repo** so other developers find it, or
-[sponsor it on GitHub](https://github.com/sponsors/ben42-01). Sponsoring unlocks nothing: everyone gets the same app.
+One desktop window for Claude Code, Codex, Cursor Agent, GitHub Copilot, OpenCode, Gemini CLI or any CLI agent.<br />
+Start each on a task, see which one is working, which is done and which needs you,<br />
+then review the diff and commit, merge or open a PR.
 
-## Key shortcuts (Linux/Windows · macOS)
+[![Latest release](https://img.shields.io/github/v/release/ben42-01/sldev-io?label=release&color=3b82f6)](https://sldev-io.vercel.app/download)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22c55e)](LICENSE)
+![Linux · Windows · macOS](https://img.shields.io/badge/Linux%20·%20Windows%20·%20macOS-555)
+[![GitHub stars](https://img.shields.io/github/stars/ben42-01/sldev-io?style=flat&color=a855f7)](https://github.com/ben42-01/sldev-io/stargazers)
+
+[**Download**](https://sldev-io.vercel.app/download) · [Website](https://sldev-io.vercel.app/app) · [Docs](https://sldev-io.vercel.app/docs) · [CLI](https://sldev-io.vercel.app/cli) · [Changelog](https://sldev-io.vercel.app/changelog)
+
+<img src="docs/media/mission-control.png" alt="sldev-io Mission Control: a Codex mission that needs you to approve a command, a Claude Code mission ready for review, and finished missions with their diffs" />
+
+<sub>The real app: a Codex mission waiting for your answer, a Claude Code mission ready for review, each on its own branch.</sub>
+
+</div>
+
+## Why
+
+Writing code got cheap. Deciding what ships didn't. Running agents in nine terminal tabs, you end up checking each one,
+missing the one stuck on a `[y/N]` prompt, and untangling changes they made in the same checkout.
+
+sldev-io gives every agent its own git worktree, tells you when one needs you, and puts every change through a review
+you can actually read before anything is committed, merged or pushed. Agents do the work. You decide.
+
+- **Free and open source** (Apache-2.0): every feature, no account, no license key, no trial.
+- **Local**: your agents, your machine, your subscriptions. No telemetry, nothing proxied.
+- **Agent-agnostic**: mix vendors in one project and switch per task. Not an IDE: files open in your own editor.
+
+## Install
 
 | | |
 |---|---|
-| Command palette | `Ctrl+Shift+P` · `⌘⇧P` |
-| Quick open file | `Ctrl+Alt+P` · `⌘P` |
-| New terminal / split right / split down | `Ctrl+Shift+T` / `Ctrl+Shift+D` / `Ctrl+Alt+Shift+D` · `⌘T` / `⌘D` / `⌘⇧D` |
-| New agent mission | `Ctrl+Shift+M` · `⌘⇧M` |
-| Sidebar views 1–8 | `Ctrl+Shift+1…8` · `⌘1…8` |
-| Broadcast input to visible terminals | `Ctrl+Alt+B` · `⌘⇧B` |
-| Find in terminal | `Ctrl+Shift+F` · `⌘F` |
-| Copy / paste in terminal | `Ctrl+Shift+C` / `Ctrl+Shift+V` · `⌘C` / `⌘V` |
-| Settings | `Ctrl+,` · `⌘,` |
-| Show/hide window from anywhere | `Ctrl+Shift+Space` (configurable) |
+| **macOS / Linux** | `curl -fsSL https://sldev-io.vercel.app/install.sh \| sh` |
+| **Windows** | [Download the installer](https://sldev-io.vercel.app/download/windows) |
+| **All downloads** | [sldev-io.vercel.app/download](https://sldev-io.vercel.app/download) (AppImage, .deb, .dmg for Apple Silicon and Intel, .exe) |
 
-## First-run setup
+On first start a **Setup** panel checks git, the GitHub CLI, Node, Docker, SSH and every agent CLI, and installs what's
+missing with the right command for your machine. On Windows and Linux the app updates itself; on macOS it tells you
+when a new version is out.
 
-sldev-io drives tools that are already on your machine. On first start (and whenever a required tool
-is missing) it opens a **Setup** panel that checks git (required), the GitHub CLI and its login,
-Node.js/npm, Docker, the OpenSSH client and every agent CLI. Missing tools get an **Install** button
-with the right command for your machine (apt, dnf, pacman, zypper, Homebrew or winget), and tools
-that need a login or a running daemon get **Fix**. Commands run in a visible terminal so you can
-answer sudo/UAC prompts, and the check reruns when they finish. Reopen it any time with
-*Check setup* in the command palette or Settings → Setup.
+## How it works: Plan → Build → Review → Ship
 
-## How missions track agents
+<sub>The clips below are from the two-minute promo, drawn from the app's screens.</sub>
 
-Pick the agent per mission or task (default in Settings → Agents). Settings also shows which agent
-CLIs are on your PATH and lets you add custom ones as command templates (`{prompt}`, `{model}`,
-`{name}`), with optional non-interactive and "continue last session" variants.
+### Plan: a board your agents work from
 
-**Claude Code** gets the richest tracking: missions launch `claude --settings <userData>/claude-hooks.json …`. That file registers Claude Code
-hooks (SessionStart, UserPromptSubmit, PreToolUse, Notification, Stop, SessionEnd) that run a tiny
-relay script with Electron's bundled Node and POST to a loopback server in the app (random port,
-per-run token). Your own `~/.claude/settings.json` is never modified.
+Agents turn a feature into stories with acceptance criteria. They land in *Proposed*: you approve them, agents pick
+them up one by one, and the card moves to Done when its PR merges.
 
-**Every other agent** is tracked from its terminal: output means *Working*, 5 seconds of quiet
-means *Ready for you*, and a terminal bell or OSC 9 / OSC 777 notification means *Needs you*.
-Worktrees, diff review, commit / merge / PR and notifications work the same for all agents.
+<img src="docs/media/plan-board.webp" alt="The work board: agents write stories, you approve them, agents pick them up, and a merged PR moves the card to Done" width="100%" />
 
-## Develop
+### Build: many agents, one window
 
-```bash
-npm install          # also rebuilds node-pty for Electron
-npm run dev          # hot-reloading dev app
-npm run typecheck
-npm test             # unit tests (vitest)
-```
+Every mission runs in its own worktree. Mission Control shows who is working, who is done, and who is waiting on you,
+with a one-click answer when an agent asks for approval.
 
-On Ubuntu 23.10+ Electron may abort with a `chrome-sandbox` / SUID sandbox error. Either fix the helper once:
+<img src="docs/media/build-missions.webp" alt="Mission Control: each agent in its own git worktree, an alert when one needs you, and a card when it is done" width="100%" />
 
-```bash
-sudo chown root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-```
+A **Lead mission** plans the work, hands parts to other agents (even other vendors), merges their branches and runs the
+tests, so you review one branch.
 
-or run `npm run dev:nosandbox`.
+<img src="docs/media/build-lead.webp" alt="A Lead mission delegating three tasks to Codex, Claude Code and Gemini CLI, then merging them into one tested branch" width="100%" />
 
-## Installers
+The **Software Factory** runs a recipe: spec, build, test, pull request. Failed tests go back to the agent; nothing is
+pushed without your click.
 
-```bash
-npm run dist:linux   # deb
-npm run dist:mac     # dmg, plus the zip auto-update needs (on macOS)
-npm run dist:win     # NSIS installer (on Windows)
-```
+<img src="docs/media/build-factory.webp" alt="A Software Factory run: write the spec, build the API and UI in parallel, run the tests, then a pull request that waits for your click" width="100%" />
 
-node-pty is native, so each OS builds its own installer.
+### Review: read what changed, by purpose
 
-## CI and releases
+The review cockpit groups the diff into what you asked for and what you didn't, folds the noise, and flags what could
+break. Every changed line is still shown, so no agent can hide a change. Send a part back with a note in one click.
 
-Launching (downloads, signing): see
-[docs/go-to-production.md](docs/go-to-production.md).
+<img src="docs/media/review-cockpit.webp" alt="The review cockpit: changes grouped by purpose, noise folded, an unasked-for change sent back, and nothing hidden" width="100%" />
 
-- **CI** (`.github/workflows/ci.yml`) runs on pushes to `master` and on pull requests: typecheck, unit tests, build.
-  **CLI on Windows** (`.github/workflows/cli-windows.yml`) runs the CLI's tests on Windows when CLI files change.
-- **Release** (`.github/workflows/release.yml`) runs when you push a `release/**` branch
-  (e.g. `release/0.2.0`). It builds Linux (deb), Windows (NSIS exe) and macOS
-  (dmg, Intel and Apple Silicon), then publishes them with the update metadata electron-updater reads (`latest*.yml`,
-  `.blockmap`, the macOS zip) as release `v<package.json version>` in this repo. Bump `version` before cutting the
-  branch; pushing again to the branch replaces the assets. You can also start it from the
-  Actions tab and switch macOS off.
-- After publishing, releases older than 3 days (`KEEP_DAYS`) are deleted with their installers; their git
-  tags stay. Old builds don't pile up, and the previous release stays for a few days in case you need it.
-- Users never browse that page: the website's `/download/<windows|mac|mac-intel|linux>`
-  (`website/api/download.ts`) redirects to the newest matching installer, and
-  `curl -fsSL https://sldev-io.vercel.app/install.sh | sh` installs it on macOS and Linux.
-- A version with a suffix (`0.2.0-beta.1`, `0.2.0-rc.1`) becomes a GitHub **pre-release**,
-  so it never shows as "Latest".
+### Ship
 
-### Cutting a release
+Commit, merge or open a PR from the review, with the branch's CI runs beside it. Then get your standup written from the
+day's missions.
 
-```bash
-# 1. on an up-to-date master, set the version (no git tag: the workflow creates the release)
-git switch master && git pull
-npm version 0.2.0-beta.1 --no-git-tag-version   # or 0.2.0 for a stable release
-git commit -am "Release v0.2.0-beta.1" && git push origin master
+## Also in the box
 
-# 2. push a release branch with the same version: this starts the build
-git switch -c release/0.2.0-beta.1
-git push -u origin release/0.2.0-beta.1
+- **Terminals first**: dockable, splittable terminals with runtimes and tasks detected from your project
+- **Failover**: when an agent hits its usage limit mid-task, the next one picks up on the same branch
+- **Evals**: run the same task on several agents with real checks, and see which does best on *your* code
+- **Specs, memory and context** that missions point agents at, plus skills and MCP for any agent
+- **GitHub**: PR review with posted comments, Actions runs, issues as board cards
+- **Remote and containers**: SSH with an encrypted credential vault, Docker shells and logs, projects in WSL 2 or a container
+- **Phone alerts** (Telegram, ntfy, webhook) when an agent needs you while you're away
+- **Diagrams**: a code map, file tree and database schema drawn from your repo, locally
+- **The `sldev` CLI**: the same missions in a terminal UI, for SSH boxes and tmux people: `npm i -g sldev-cli`
 
-# 3. watch it (or open the Release workflow in the Actions tab), takes 10-20 minutes
-gh run watch $(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status
+## Supported agents
 
-# 4. back to work
-git switch master
-```
+Claude Code · Codex · Cursor Agent · GitHub Copilot CLI · OpenCode · Gemini CLI · any CLI you add as a command template.
 
-When it finishes, `v0.2.0-beta.1` on the downloads repo's Releases page has the deb, exe and the two dmgs (plus
-update files); the website's download buttons and `install.sh` serve them right away, and installed
-builds pick the update up within 6 hours. If one OS fails, fix it on the release branch and push again; the
-files on the release are replaced. Next betas are `-beta.2`, `-beta.3`, …; the final release is
-plain `0.2.0`.
+Claude Code is tracked through its hooks, without touching your `~/.claude/settings.json`. Every other agent is
+tracked from its terminal: output means *Working*, quiet means *Ready for you*, and a bell, a notification or its
+approval prompt on screen means *Needs you*. Worktrees, review, merge and PRs work the same for all of them.
 
-Builds are unsigned until signing secrets are added: Windows shows a SmartScreen warning, and
-on macOS users must right-click → Open the first time (or run `xattr -cr /Applications/sldev-io.app`).
+## Key shortcuts
 
-## Layout
+| | Linux / Windows | macOS |
+|---|---|---|
+| Command palette | `Ctrl+Shift+P` | `⌘⇧P` |
+| New agent mission | `Ctrl+Shift+M` | `⌘⇧M` |
+| New terminal / split right | `Ctrl+Shift+T` / `Ctrl+Shift+D` | `⌘T` / `⌘D` |
+| Quick open file | `Ctrl+Alt+P` | `⌘P` |
+| Broadcast input to visible terminals | `Ctrl+Alt+B` | `⌘⇧B` |
+| Show/hide the window from anywhere | `Ctrl+Shift+Space` | `Ctrl+Shift+Space` |
 
-- `src/main`: Electron main process: pty and SSH managers, git/gh, Claude hooks server,
-  skills scanner, notes, credential vault, persistence
-- `src/preload`: the `window.api` bridge
-- `src/renderer`: React UI; terminal sessions live in `lib/terminals.ts`, outside React
-- `src/shared`: types shared by both sides
+## Support the project
+
+sldev-io is free for everyone, and sponsoring unlocks nothing. If it saves you time, **[star the repo](https://github.com/ben42-01/sldev-io)**
+so other developers find it, or [sponsor it on GitHub](https://github.com/sponsors/ben42-01).
+
+## Contributing
+
+Bug reports, agent CLIs that misbehave, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to build
+and test it locally, and [ROADMAP.md](ROADMAP.md) for what's next.
+
+Licensed under [Apache-2.0](LICENSE).
