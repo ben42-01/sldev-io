@@ -3,7 +3,7 @@ import { COMMANDS_SCRIPT, type WorkspaceTarget } from '@shared/workspaceTarget'
 import { containerProblem } from '@shared/containers'
 import { USAGE_UNAVAILABLE } from '@shared/usage'
 import * as proc from './exec'
-import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, promises as fsp, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hookInfo, hookInfoFor, MAILBOX_DIR, watchMailbox } from './hooks'
 import { whichAsync } from './editors'
@@ -67,6 +67,29 @@ export function writeBriefFile(userData: string, id: string, text: string, folde
   const file = join(dir, `${id}.md`)
   writeFileSync(file, text)
   return folder ? targetPathFor(folder, file) : file
+}
+
+/** A brief file is kept a day after its mission is gone: a mission being created right now isn't in the store yet. */
+const BRIEF_KEEP_MS = 24 * 60 * 60_000
+
+/**
+ * At startup: remove `<userData>/briefs/<id>.md` files whose mission no longer exists and that are older than a day, the
+ * way the mailbox sweep does for a container's briefs. A known mission's brief stays (it may be resumed or relaunched).
+ */
+export async function sweepBriefFiles(userData: string, known: (id: string) => boolean, now = Date.now()): Promise<number> {
+  const dir = join(userData, 'briefs')
+  const names = await fsp.readdir(dir).catch(() => [] as string[])
+  let removed = 0
+  for (const name of names) {
+    const m = /^([\w-]+)\.md$/.exec(name)
+    if (!m || known(m[1])) continue
+    const file = join(dir, name)
+    const st = await fsp.stat(file).catch(() => null)
+    if (!st?.isFile() || now - st.mtimeMs < BRIEF_KEEP_MS) continue
+    await fsp.rm(file, { force: true })
+    removed++
+  }
+  return removed
 }
 
 /** Follow every container project's mailbox from startup, so a mission resumed after a restart is heard again. */

@@ -634,6 +634,8 @@ app.whenReady().then(async () => {
   })
   // a container project's agents report through files: follow them from now on
   targets.watchContainerMailboxes()
+  // long briefs of missions deleted since (nothing else removes them)
+  void targets.sweepBriefFiles(app.getPath('userData'), (id) => stores.missions.get().missions.some((m) => m.id === id)).catch(() => 0)
   await loadShellEnv()
   buildMenu()
   registerIpc()
