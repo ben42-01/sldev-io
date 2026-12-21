@@ -1,7 +1,7 @@
 [
   {
     "version": "1.2.0",
-    "date": null,
+    "date": "2026-12-21",
     "changes": [
       "Docker workspaces (Linux): Settings → Project → Run in container picks a running container that mounts the project, and terminals, scripts, tasks, Run checks and agents run in it while git, gh and the files stay on this computer. Missions keep their live status, reports and the sldev tools through a mailbox in the project folder (no network port), worktrees go to .sldev/worktrees so the container can see them, and Review, the Ship bar, Board pick-up, the Software Factory, Evals, Lead missions and repeats work there too. A stopped container is never replaced by a run on this computer: you get the reason and a Start button. Guide at /docs/docker.",
       "Track the board in GitHub issues: open issues labelled agent:proposed or agent:ready become cards, \"Blocked by: #12\" lines set the order, and as the work moves the app sets agent:working, agent:review and agent:blocked on the issue. agent:ready is only ever set by you. Guide at /docs/github-issues.",
