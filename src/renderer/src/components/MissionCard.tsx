@@ -17,7 +17,9 @@ import { openInEditor } from '../lib/actions'
 import { openTerminal } from '../dock/dockApi'
 import { showContextMenu, type MenuItem } from './ContextMenu'
 import { StatusDot, StatusPill } from './StatusDot'
-import { missionSignal } from '@shared/status'
+import { missionCardSignal, missionSignal } from '@shared/status'
+import { ContainerStartButton } from './ContainerStart'
+import { restartTerminal } from '../lib/terminals'
 import { groupByRole, spentLine, spentTitle, sumSpent, type SpentSum } from '@shared/lead'
 import { removeMissionFlow } from '../lib/removals'
 import { openMissionDetails } from './MissionDetails'
@@ -75,7 +77,7 @@ export function MissionCard({ mission: m, large = false, compact = false, projec
     { label: m.worktree ? 'Remove mission and worktree…' : 'Remove from list…', icon: <Trash2 size={13} />, run: () => void removeMissionFlow(m.id) }
   ]
   if (compact) {
-    const signal = missionSignal(m.status)
+    const signal = missionCardSignal(m)
     const alert = m.limited && !m.continuedBy ? `${getAgent(m.options.agent).name} hit its usage limit` : m.status === 'needs-input' ? m.notification : undefined
     const sub = alert ?? (live && m.status === 'working' ? m.activity : m.lastMessage)
     return (
@@ -107,7 +109,7 @@ export function MissionCard({ mission: m, large = false, compact = false, projec
   return (
     <div className={`mission-card ${m.status}${large ? ' large' : ''}`} onDoubleClick={() => focusOrResume(m.id)} onContextMenu={(e) => showContextMenu(e, menu())}>
       <div className="mission-head">
-        <MissionStatusPill status={m.status} />
+        <StatusPill signal={missionCardSignal(m)} />
         {project && <ProjectChip root={m.root} />}
         {m.kind && m.kind.id !== 'build' && <span className="mission-kind">{m.kind.name}</span>}
         <span className="mission-agent">{profileName ? `${profileName} · ` : ''}{getAgent(m.options.agent).name}</span>
@@ -119,6 +121,7 @@ export function MissionCard({ mission: m, large = false, compact = false, projec
       ) : (
         m.status === 'needs-input' && m.notification && <div className="mission-alert">{m.notification}</div>
       )}
+      {m.containerStopped && m.status === 'needs-input' && <MissionContainerStart mission={m} />}
       {live && m.activity && m.status === 'working' && <div className="mission-activity">{m.activity}</div>}
       {m.remote?.length ? <RemoteLine last={m.remote[m.remote.length - 1]} /> : null}
       {m.lastMessage && (m.status !== 'working' || large) && <div className={`mission-message${large ? ' large' : ''}`}>{m.lastMessage}</div>}
@@ -351,6 +354,17 @@ function RemoteLine({ last }: { last: { at: number; action: string } }): React.J
   return (
     <div className="mission-remote" title="Done from the phone (Settings → Phone)">
       <Smartphone size={11} aria-hidden="true" /> {last.action} from your phone · <TimeAgo t={last.at} className="" />
+    </div>
+  )
+}
+
+/** A mission that waits on its project's stopped container: Start starts it, then the mission's terminal again. */
+function MissionContainerStart({ mission: m }: { mission: Mission }): React.JSX.Element | null {
+  const panel = useStore(missions, (s) => s.panels[m.id])
+  if (!panel || !m.containerStopped) return null
+  return (
+    <div className="mission-container-start">
+      <ContainerStartButton container={m.containerStopped} then={() => restartTerminal(panel)} />
     </div>
   )
 }

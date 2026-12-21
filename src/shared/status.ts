@@ -31,6 +31,12 @@ const MISSION: Record<MissionStatus, Signal> = {
 
 export const missionSignal = (s: MissionStatus): Signal => MISSION[s]
 
+const CONTAINER_STOPPED = sig('attention', 'Container stopped')
+
+/** A mission's signal on its card: one waiting on a stopped container says so, rather than a plain Needs you. */
+export const missionCardSignal = (m: { status: MissionStatus; containerStopped?: string }): Signal =>
+  m.containerStopped && m.status === 'needs-input' ? CONTAINER_STOPPED : MISSION[m.status]
+
 const NODE: Record<NodeStatus, Signal> = {
   pending: sig('neutral', 'Waiting'),
   running: sig('working', 'Running', true),

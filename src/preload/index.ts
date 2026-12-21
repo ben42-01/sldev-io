@@ -244,7 +244,7 @@ const api = {
     /** the file's path as the folder's agent sees it */
     briefFile: (id: string, text: string, folder?: string): Promise<string> => ipcRenderer.invoke('missions:briefFile', id, text, folder),
     /** Claude's last reply from a transcript a hook reported or a mission saved */
-    lastReply: (transcriptPath: string): Promise<string | undefined> => ipcRenderer.invoke('missions:lastReply', transcriptPath),
+    lastReply: (transcriptPath: string, cwd?: string): Promise<string | undefined> => ipcRenderer.invoke('missions:lastReply', transcriptPath, cwd),
     onHook: (cb: (e: HookEvent) => void): Unsubscribe => on('mission:hook', cb),
     onMcp: (cb: (e: McpEvent) => void): Unsubscribe => on('mission:mcp', cb)
   },

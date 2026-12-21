@@ -4,7 +4,7 @@
 // names memory by container path, and its sldev tools (recall, check) answer with container paths, drafts going to the
 // main checkout's. A Codex mission is tracked from its terminal. A restart resumes the Claude mission in the container
 // with --resume, never sending the prompt again. A stopped container refuses a new mission with the reason and Start
-// (nothing runs here instead), and Start lets it go on.
+// (nothing runs here instead), its card says Container stopped (not Ended), and its Start lets it go on.
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -127,8 +127,10 @@ async function missions(h, c, shop, out) {
   h.expect(await h.until(() => h.js(`!!document.querySelector('.terminal-blocked-strip')`), 10000), 'the mission terminal says the container is stopped')
   h.expect(!agentCall('claude', mark), 'nothing was started while it was stopped')
   await h.wait(400)
+  // #87: its card says it waits on the container (not Ended) and offers the same Start
+  h.expect(await h.until(async () => (await pills())['Claude after a stop'] === 'Container stopped', 5000), `the card says the container is stopped (${(await pills())['Claude after a stop']})`)
   await h.shot('4-stopped')
-  h.expect(await h.click('.terminal-blocked-strip button', 'Start'), 'Start in the terminal')
+  h.expect(await h.click('.mission-container-start button', 'Start'), 'Start on the mission card')
   h.expect(await h.until(() => !!agentCall('claude', mark), 20000), 'once started, the mission starts claude in the container')
   h.expect(await h.until(async () => (await pills())['Claude after a stop'] === 'Ready for you', 30000), 'and it finishes')
   await h.wait(300)

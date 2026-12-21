@@ -544,6 +544,8 @@ export interface Mission {
   activityAt?: number
   lastMessage?: string
   notification?: string
+  /** the stopped container that refused the mission's start: it waits (Needs you) for Start, it didn't run and end */
+  containerStopped?: string
   stats?: DiffStat
   /** every status change, oldest first (feeds the usage dashboard) */
   history?: StatusChange[]
