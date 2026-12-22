@@ -1,8 +1,15 @@
 {
   "name": "sldev-cli",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "description": "Run coding agents (Claude Code, Codex, Cursor, Copilot, OpenCode, Gemini) side by side in your terminal, with rules sync, project memory, usage and failover.",
   "license": "Apache-2.0",
+  "keywords": [
+    "cli", "tui", "terminal", "terminal-multiplexer", "tmux",
+    "ai", "llm", "ai-agents", "coding-agent", "agentic-coding", "multi-agent", "parallel-agents",
+    "claude", "claude-code", "codex", "openai-codex", "cursor", "cursor-agent",
+    "copilot", "github-copilot", "opencode", "gemini", "gemini-cli",
+    "git-worktree", "mcp", "agents-md", "developer-tools"
+  ],
   "type": "module",
   "bin": { "sldev": "dist/sldev.mjs" },
   "files": ["dist", "SKILL.md", "README.md", "LICENSE"],
