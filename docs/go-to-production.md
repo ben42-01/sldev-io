@@ -418,7 +418,8 @@ standalone package to the `cli` branch of `ben42-01/downloads.sldev.io`, tagged 
 Bump `cli/package.json` first. It makes no GitHub release there, so the app updater and `/download` don't see it.
 
 **npm** (since 2026-11-20): the package is `sldev-cli` (npm refused `sldev` as too close to `sade`); the command is still
-`sldev`, and users install it with `npm i -g sldev-cli`. Published by hand from `cli/` after `npm run cli:build`:
+`sldev`, and users install it with `npm i -g sldev-cli`. Published by hand from `cli/`, which builds the
+bundle first (`prepublishOnly`; 0.6.8 went out with 0.6.7's old bundle in it, so `sldev --version` never changed):
 `npm publish --dry-run --access public`, then `npm publish --access public` (asks for the npm account's 2FA). Bump
 `cli/package.json` and `cli/src/version.ts` together first; npm never takes the same version twice.
 

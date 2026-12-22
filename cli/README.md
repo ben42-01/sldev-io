@@ -305,6 +305,15 @@ The daemon from the sldev you had before may still be running (for 0.4 and older
 running in it is replaced on the spot; one still running agents is left alone (stopping it would stop them), and
 `sldev` says so. Let them finish, then `sldev stop` and `sldev` again.
 
+You can update while sldev runs. On Windows npm may then warn that it failed to remove some directories (`npm warn cleanup`,
+`EPERM`): the running daemon still has the old version's files open. The new version is installed all the same, and
+`sldev --version` shows it. To update without the warnings, once your agents are done (`sldev stop` ends them and forgets them):
+
+```bash
+sldev stop
+npm install -g sldev-cli@latest
+```
+
 If a key does nothing, start `sldev` with `SLDEV_DEBUG_KEYS=<file>` set: each chunk the terminal sends is logged
 there (with the tab in front), which shows how your terminal encodes it. Windows Terminal's win32-input-mode
 (`ESC[66;48;2;1;8;1_` for Ctrl-b) is understood.
