@@ -248,6 +248,7 @@ resolve. Started without `--allow-spawn`, it says so and gives you the command t
 
 ```bash
 sldev skills install
+git add .claude/skills .agents/skills && git commit -m "Add sldev skills"   # a new worktree only has what's committed
 sldev new --allow-spawn 3 --kind build --worktree conduct/users \
   "/sldev-conductor Add pagination to the users list: the API, the UI table and the docs"
 ```

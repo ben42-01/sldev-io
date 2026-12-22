@@ -1,7 +1,7 @@
 import { promises as fsp } from 'fs'
 import { resolve } from 'path'
 import { recallText } from '@shared/context'
-import { APP_SKILLS, checkSkillFile, checkText, type SkillFileCheck, type SkillSet, type SkillState } from '@shared/sldevSkills'
+import { APP_SKILLS, SKILL_DIRS, checkSkillFile, checkText, type SkillFileCheck, type SkillSet, type SkillState } from '@shared/sldevSkills'
 import { createRules, rulesState, syncRules } from '../../src/main/rules'
 import { memoryInfo, remember } from '../../src/main/memory'
 import { initContext, recall } from '../../src/main/context'
@@ -95,6 +95,17 @@ export async function skillsStatus(root: string): Promise<string> {
   return [`sldev skills in ${root}:`, ...s.map((x) => `  /${x.name.padEnd(width)}  ${x.label.padEnd(24)} ${SKILL_STATE[x.state]}`)].join('\n')
 }
 
+/** A new worktree starts from the last commit: what to do so its agents have the skills too, if anything. */
+async function commitHint(root: string): Promise<string[]> {
+  const paths = SKILL_DIRS.flatMap((d) => SETS.flatMap((set) => set.skills.map((s) => `${d}/${s.name}`)))
+  const r = await run('git', ['status', '--porcelain', '--ignored', '--', ...paths], root)
+  const lines = r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  const dirs = SKILL_DIRS.join(' and ')
+  if (lines.some((l) => !l.startsWith('!!'))) return [`Commit the sldev skills in ${dirs} so agents in new worktrees have them.`]
+  if (lines.length) return [`Git ignores sldev skills in ${dirs}, so agents in new worktrees won't have them.`]
+  return []
+}
+
 export async function skillsInstall(root: string, overwrite: string[]): Promise<string> {
   const wrote: string[] = []
   for (const set of SETS) wrote.push(...(await installSkills(root, overwrite, set)))
@@ -105,7 +116,8 @@ export async function skillsInstall(root: string, overwrite: string[]): Promise<
     ...wrote.map((p) => `  ${p}`),
     ...(kept.length ? [`Kept (edited by hand): ${kept.join(', ')}. Use --overwrite ${kept.join(',')} to replace them.`] : []),
     'Agents now draft missions and stories into .sldev/drafts; sldev-io takes them in when it is open.',
-    '/sldev-conductor splits a task between other agents; it runs in a pane started with sldev new --allow-spawn <n>.'
+    '/sldev-conductor splits a task between other agents; it runs in a pane started with sldev new --allow-spawn <n>.',
+    ...(await commitHint(root))
   ].join('\n')
 }
 

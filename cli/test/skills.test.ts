@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -114,5 +114,30 @@ describe('sldev skills install', () => {
     expect(await skillsStatus(repo)).toMatch(/\/sldev-conductor\s+Run other agents\s+older version/)
     expect(await skillsInstall(repo, [])).toContain(copy)
     expect(readFileSync(copy, 'utf8')).toBe(skillText(conductor, CLI_SKILLS_VERSION))
+  })
+
+  it('says to commit the skills while git has not got them, since a new worktree would not either', async () => {
+    const repo = mkdtempSync(join(tmp, 'hint-'))
+    const git = (...args: string[]): Buffer => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
+    // outside a repository there is nothing to commit to
+    expect(await skillsInstall(repo, [])).not.toMatch(/Commit the|Git ignores/)
+    git('init', '-q')
+    expect(await skillsInstall(repo, [])).toContain('Commit the sldev skills in .claude/skills and .agents/skills')
+    git('add', '.')
+    expect(await skillsInstall(repo, [])).toContain('Commit the sldev skills')
+    git('commit', '-qm', 'skills')
+    // someone else's uncommitted skill is not sldev's business
+    mkdirSync(join(repo, '.claude/skills/mine'))
+    writeFileSync(join(repo, '.claude/skills/mine/SKILL.md'), 'mine')
+    expect(await skillsInstall(repo, [])).not.toMatch(/Commit the|Git ignores/)
+  })
+
+  it('says so when git ignores the skills', async () => {
+    const repo = mkdtempSync(join(tmp, 'ignored-'))
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n.agents/\n')
+    const out = await skillsInstall(repo, [])
+    expect(out).toContain('Git ignores sldev skills')
+    expect(out).not.toContain('Commit the')
   })
 })
