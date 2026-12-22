@@ -6,6 +6,10 @@ ready, and which needs you. Plain shell tabs sit next to them, so one `sldev` wi
 terminal multiplexer while agents work. Free and open source (Apache-2.0), like the [sldev-io](https://github.com/ben42-01/sldev-io)
 desktop app, which adds mission cards, the Software Factory and more on the same project files.
 
+![The sldev TUI: three agents in tabs, one working, one asking to run npm test, one ready](https://raw.githubusercontent.com/ben42-01/sldev-io/master/docs/media/cli-needs-you.png)
+
+*A demo project with scripted agents: Codex is waiting for an answer, so its tab says so.*
+
 What it does that a plain multiplexer doesn't:
 
 - **Status you can trust.** Claude reports through its hooks. Every other agent is watched from its
@@ -248,9 +252,14 @@ resolve. Started without `--allow-spawn`, it says so and gives you the command t
 
 ```bash
 sldev skills install
+git add .claude/skills .agents/skills && git commit -m "Add sldev skills"   # a new worktree only has what's committed
 sldev new --allow-spawn 3 --kind build --worktree conduct/users \
   "/sldev-conductor Add pagination to the users list: the API, the UI table and the docs"
 ```
+
+![A conductor has started three agents, listed under it in the sidebar, and merged the first finished branch](https://raw.githubusercontent.com/ben42-01/sldev-io/master/docs/media/cli-conductor.png)
+
+*Scripted agents again; the `sldev` commands, worktrees and merge are real.*
 
 (`/sldev-conductor` is how Claude Code calls a skill; other agents find it by its description, or say "use the
 sldev-conductor skill".) Its agent then does what the skill tells it to, in its own pane:
