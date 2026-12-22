@@ -41,6 +41,7 @@ you can actually read before anything is committed, merged or pushed. Agents do 
 |---|---|
 | **macOS / Linux** | `curl -fsSL https://sldev-io.vercel.app/install.sh \| sh` |
 | **Windows** | [Download the installer](https://sldev-io.vercel.app/download/windows) |
+| **CLI only** | `npm i -g sldev-cli` (Node.js 22.16+), [more below](#prefer-the-terminal-the-sldev-cli) |
 | **All downloads** | [sldev-io.vercel.app/download](https://sldev-io.vercel.app/download) (AppImage, .deb, .dmg for Apple Silicon and Intel, .exe) |
 
 On first start a **Setup** panel checks git, the GitHub CLI, Node, Docker, SSH and every agent CLI, and installs what's
@@ -87,6 +88,26 @@ break. Every changed line is still shown, so no agent can hide a change. Send a 
 Commit, merge or open a PR from the review, with the branch's CI runs beside it. Then get your standup written from the
 day's missions.
 
+## Prefer the terminal? The `sldev` CLI
+
+The same idea without the desktop app: each agent in its own tab, marked as working, ready or needs you. It works over
+SSH, and you can detach and come back.
+
+```bash
+npm i -g sldev-cli     # the command is sldev
+
+sldev new --agent claude --worktree rate-limit "Rate-limit the invite endpoint"
+sldev new --agent codex --worktree invite-email "Invite people by email"
+sldev                  # attach
+```
+
+<img src="docs/media/cli-needs-you.png" alt="The sldev CLI: three agents in tabs, one working, one asking to run npm test, one ready" width="100%" />
+
+<sub>The real CLI in a demo project, with scripted agents.</sub>
+
+An agent can also run the others: with the `sldev-conductor` skill it splits a task, starts an agent per part and merges
+their branches into one for you to review. **[CLI guide →](cli/README.md)**
+
 ## Also in the box
 
 - **Terminals first**: dockable, splittable terminals with runtimes and tasks detected from your project
@@ -97,7 +118,6 @@ day's missions.
 - **Remote and containers**: SSH with an encrypted credential vault, Docker shells and logs, projects in WSL 2 or a container
 - **Phone alerts** (Telegram, ntfy, webhook) when an agent needs you while you're away
 - **Diagrams**: a code map, file tree and database schema drawn from your repo, locally
-- **The `sldev` CLI**: the same missions in a terminal UI, for SSH boxes and tmux people: `npm i -g sldev-cli`
 
 ## Supported agents
 
