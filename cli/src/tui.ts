@@ -602,11 +602,13 @@ export async function runTui(client: Client, cwd: string, io: TuiIo = { input: p
     const cmd = services.updateCommand
     if (!cmd) return copyUpdate()
     const version = update
+    // this daemon holds node-pty's files open, and Windows can't delete a file in use: npm warns, but installs
+    const warns = process.platform === 'win32' ? ` (npm's cleanup warnings are harmless)` : ''
     client
       .request('new', { shell: true, run: cmd, title: `update sldev`, brief: '', cwd: newTabCwd(), ...paneSize() })
       .then((p) => {
         started(p, 'update')
-        message = `Installing sldev ${version} in tab ${order.indexOf(p.id) + 1}. Open tabs keep ${VERSION}: once they're done, sldev stop, then sldev`
+        message = `Installing sldev ${version} in tab ${order.indexOf(p.id) + 1}${warns}. Open tabs keep ${VERSION}: once they're done, sldev stop, then sldev`
         schedule()
       })
       .catch(fail)

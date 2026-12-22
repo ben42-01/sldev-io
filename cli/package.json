@@ -1,6 +1,6 @@
 {
   "name": "sldev-cli",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "description": "Run coding agents (Claude Code, Codex, Cursor, Copilot, OpenCode, Gemini) side by side in your terminal, with rules sync, project memory, usage and failover.",
   "license": "Apache-2.0",
   "keywords": [
@@ -13,6 +13,7 @@
   "type": "module",
   "bin": { "sldev": "dist/sldev.mjs" },
   "files": ["dist", "SKILL.md", "README.md", "LICENSE"],
+  "scripts": { "prepublishOnly": "npm --prefix .. run cli:build" },
   "engines": { "node": ">=22.16" },
   "os": ["linux", "darwin", "win32"],
   "homepage": "https://sldev-io.vercel.app/cli",
