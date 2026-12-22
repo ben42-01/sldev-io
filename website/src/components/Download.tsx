@@ -123,8 +123,8 @@ export function DownloadOptions() {
           .deb instead, add <code>-s -- --deb</code> after <code>sh</code>.
         </p>
         <p className="download-note">
-          Builds aren't code-signed yet. Windows: <b>More info → Run anyway</b>. macOS: right-click the app and choose{' '}
-          <b>Open</b> the first time (the terminal install skips this).
+          Builds aren't code-signed yet. Windows: <b>More info → Run anyway</b>. macOS: try to open the app once, then
+          choose <b>Open Anyway</b> in <b>System Settings → Privacy &amp; Security</b> (the terminal install skips this).
         </p>
         <p className="download-note">
           To check a download came from this project's own build, compare it with <code>SHA256SUMS</code> on its{' '}
