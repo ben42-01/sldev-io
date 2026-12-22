@@ -2587,8 +2587,8 @@ const gettingStarted: DocPage = {
           </p>
           <Code>{installCommand}</Code>
           <p>
-            On Linux this puts the AppImage in <code>~/Applications</code> with an app-menu entry, and it updates itself without a password.  Windows and macOS builds aren't code-signed yet: on Windows choose <b>More info → Run anyway</b>, on macOS right-click the app and
-            choose <b>Open</b> the first time.
+            On Linux this puts the AppImage in <code>~/Applications</code> with an app-menu entry, and it updates itself without a password.  Windows and macOS builds aren't code-signed yet: on Windows choose <b>More info → Run anyway</b>, on macOS try to open the app
+            once, then choose <b>Open Anyway</b> in <b>System Settings → Privacy &amp; Security</b> (the terminal install skips this).
           </p>
           <p>
             sldev-io is free and open source. There's no account, no licence key and nothing locked: every feature in these guides is in the
