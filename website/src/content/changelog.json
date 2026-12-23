@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.2.1",
+    "date": "2026-12-23",
+    "changes": [
+      "Mission Control: Delete all removes every mission at once after one confirmation. Missions whose agent is still running, or whose worktree has uncommitted files you didn't tick to discard, stay on the board.",
+      "CLI 0.6.9: after `sldev skills install` it says to commit the skills, so worktrees have them, and `sldev --version` changes after an update again (0.6.8 was published with the previous bundle)."
+    ]
+  },
+  {
     "version": "1.2.0",
     "date": "2026-12-21",
     "changes": [
