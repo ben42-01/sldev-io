@@ -183,7 +183,7 @@ function MissionsBoard({ root, mine, needs, all: everywhere, others }: { root: s
         <button className="btn sm" disabled={!mine.length} onClick={showRecapMenu} title="A standup or status update from what your agents did, ready to paste" aria-haspopup="menu">
           <ClipboardList size={13} /> Recap <ChevronDown size={12} />
         </button>
-        <button className="btn sm danger" disabled={!mine.length || deleting} aria-busy={deleting} onClick={deleteAll} title={`Delete all ${mine.length} missions shown here, with their worktrees (asks first)`}>
+        <button className="btn sm danger" disabled={!mine.length || deleting} aria-busy={deleting} onClick={deleteAll} title="Delete every mission shown here that isn't running, with its worktree (asks first)">
           {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />} Delete all
         </button>
         <button className="btn sm" disabled={!needs} onClick={() => nextNeedsYou()} title="Go to the next mission that needs you (Ctrl+Shift+J)">

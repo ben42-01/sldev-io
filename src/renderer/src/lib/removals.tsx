@@ -252,9 +252,9 @@ export async function clearColumnFlow(root: string, column: BoardColumn): Promis
   if (failed.length) await showNotice(`${plural(failed.length, 'card')} stayed on the board`, failed.join('\n'))
 }
 
-/** Why a mission can't be deleted with the others right now, or null. Idle at its prompt doesn't count: its session is ended. */
+/** Why a mission can't be deleted with the others right now, or null. An agent idle at its prompt still runs: only a stopped one goes. */
 function missionBusy(m: Mission): string | null {
-  if ((m.status === 'working' || m.status === 'starting') && missions.get().panels[m.id]) return 'is still working'
+  if (isLive(m.status) && missions.get().panels[m.id]) return m.status === 'working' || m.status === 'starting' ? 'is still working' : 'is still running, waiting for you'
   const run = m.factory && factory.get().runs.find((r) => r.id === m.factory!.run)
   if (run && (run.status === 'running' || run.status === 'paused')) return `belongs to a factory run that is ${run.status}`
   const loop = m.repeat && automations.get().list.find((a) => a.id === m.repeat!.loop)
@@ -272,7 +272,7 @@ function worktreeHeld(w: WorktreeInfo): string | null {
 }
 
 /**
- * Delete every mission on the board at once, with their worktrees. Whatever is still at work stays, and so does a
+ * Delete every mission on the board whose agent isn't running, with their worktrees. A running one stays, and so does a
  * mission with uncommitted files unless "discard" is ticked: one of those must not stand in the way of the rest.
  */
 export async function clearMissionsFlow(shown: Mission[], where: string): Promise<void> {
@@ -291,7 +291,6 @@ export async function clearMissionsFlow(shown: Mission[], where: string): Promis
   const isDirty = (g: { worktrees: WorktreeInfo[] }): boolean => g.worktrees.some((t) => loss.has(t.path))
   const dirtyCount = count(plan.remove.filter(isDirty).flatMap((g) => g.missions))
   const unmerged = there.reduce((n, t) => n + (status[t.path]?.unmerged ? 1 : 0), 0)
-  const idle = going.filter((m) => isLive(m.status) && missions.get().panels[m.id]).length
   const cards = board.get().items.filter((i) => i.column !== 'done' && i.started?.type === 'mission' && going.some((m) => m.id === i.started!.id))
   const n = count(going)
   const some = <T,>(list: T[], show: (x: T) => React.ReactNode, max = 4): React.ReactNode => (
@@ -303,8 +302,7 @@ export async function clearMissionsFlow(shown: Mission[], where: string): Promis
     removes: n
       ? [
           `${plural(n, 'mission')} from the list, with ${n === 1 ? 'its' : 'their'} history and reports`,
-          ...(there.length ? [<>{plural(there.length, 'worktree folder')}: {some(there, (t) => code(t.path))}</>] : []),
-          ...(idle ? [`${plural(idle, 'agent session')} waiting for you: ${idle === 1 ? 'it is' : 'they are'} ended`] : [])
+          ...(there.length ? [<>{plural(there.length, 'worktree folder')}: {some(there, (t) => code(t.path))}</>] : [])
         ]
       : [],
     keeps: [

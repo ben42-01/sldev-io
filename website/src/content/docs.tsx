@@ -755,7 +755,8 @@ const missions: DocPage = {
           </p>
           <p>
             <b>Delete all</b> clears the board in one go: every mission shown (this project's, or every project's with <b>All projects</b>) and
-            its worktree. It asks first and names what goes. Missions still working stay, uncommitted work is only discarded if you tick it,
+            its worktree. It asks first and names what goes. Missions whose agent is still running stay, also when it only waits for you (stop
+            them first), uncommitted work is only discarded if you tick it,
             and branches are kept unless you tick them too.
           </p>
           <p>

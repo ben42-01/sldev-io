@@ -1,5 +1,5 @@
-// Mission Control → Delete all: asks once, deletes every idle mission with its worktree, and keeps the one still
-// working and (unless "discard" is ticked) the ones with uncommitted files.
+// Mission Control → Delete all: asks once, deletes every stopped mission with its worktree, and keeps the one still
+// running (working, or waiting for you) and (unless "discard" is ticked) the ones with uncommitted files.
 const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
@@ -47,7 +47,7 @@ module.exports = async (h) => {
 
   h.expect(await openDelete(), 'Delete all asks first')
   let text = await dialog()
-  h.expect(text.includes('24 missions in '), `counts this project's idle missions (${text.slice(0, 120)})`)
+  h.expect(text.includes('24 missions in '), `counts this project's stopped missions (${text.slice(0, 120)})`)
   h.expect(text.includes('“Busy one” is still working'), 'says the working one stays')
   h.expect(text.includes(clean.path) && /Discard uncommitted work: 1 untracked file in sldev\/dirty/.test(text), 'names the worktrees and what would be lost')
   await h.shot('2-confirm')
@@ -62,18 +62,25 @@ module.exports = async (h) => {
   h.expect(!fs.existsSync(clean.path) && fs.existsSync(path.join(dirty.path, 'unsaved.txt')), 'the clean worktree is gone, the uncommitted file is untouched')
   h.expect(!!git('branch', '--list', clean.branch).trim(), 'branches are kept by default')
 
-  // codex goes idle: now both go, with discard and the branches ticked
-  h.expect(await h.until(() => h.js(`document.querySelector('[data-column="needs"]')?.textContent.includes('Busy one')`), 20000), 'the working mission is idle now')
+  // codex waits for an answer: its agent still runs, so it stays until it is stopped
+  h.expect(await h.until(() => h.js(`document.querySelector('[data-column="needs"]')?.textContent.includes('Busy one')`), 20000), 'the working mission waits for an answer now')
   await openDelete()
   text = await dialog()
-  h.expect(text.includes('waiting for you'), 'says the idle session is ended')
+  h.expect(text.includes('1 mission in ') && text.includes('“Busy one” is still running, waiting for you'), 'an agent waiting for you is kept too')
+  await h.shot('3-waiting-kept')
+  await h.click('dialog[open] .btn', 'Keep them')
+  await h.wait(300)
+  await h.click('.mc .mission-card .icon-btn[title=Stop]')
+  h.expect(await h.until(() => h.js(`!document.querySelector('.mc .mission-card .icon-btn[title=Stop]')`), 8000), 'stopped')
+  await openDelete()
+  h.expect((await dialog()).includes('2 missions in '), 'once stopped it can go')
   await h.js(`[...document.querySelectorAll('dialog[open] label.check input')].forEach(i => i.click())`)
   await h.wait(200)
-  await h.shot('3-discard')
+  await h.shot('4-discard')
   await h.click('dialog[open] .btn.danger-solid', 'Delete missions')
   h.expect(await h.until(async () => (await titles()).join() === 'Other project', 15000), `the board is empty, the other project untouched (${await titles()})`)
   h.expect(!fs.existsSync(dirty.path) && !git('branch', '--list', dirty.branch).trim(), 'the dirty worktree and its branch are gone')
   h.expect(await h.until(() => h.js(`document.querySelector('.mc')?.textContent.includes('No missions yet')`), 3000), 'the empty state shows')
   h.expect(await h.js(`[...document.querySelectorAll('.mc .btn')].find(b => b.textContent.includes('Delete all')).disabled`), 'and Delete all is disabled')
-  await h.shot('4-empty')
+  await h.shot('5-empty')
 }

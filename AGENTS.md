@@ -374,7 +374,7 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   runs in them.
 - **Delete all missions** (Mission Control; `src/shared/missionCleanup.ts` plans, `clearMissionsFlow` in `lib/removals.tsx` asks and removes):
   missions sharing a worktree go or stay together (a follow-up only records its `cwd` inside its parent's worktree), as do a Lead and its
-  workers. What is still working, or in an unfinished run or repeat, stays with the reason; uncommitted work stays unless "discard" is ticked.
+  workers. What still runs (also an agent idle at its prompt), or is in an unfinished run or repeat, stays with the reason; uncommitted work stays unless "discard" is ticked.
 - **Styling** (UI guide look): OKLCH surface ladder (`--background` < `--surface` < `--surface-raised` <
   `--muted`, borders above), radius scale (`--radius-xs/sm` chips, `--radius` 6px buttons/inputs,
   `--radius-lg` cards, `--radius-xl` modals, `--radius-full` pills/dots), and an inner radius smaller
