@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SkillsHint } from '../components/SkillsHint'
 import type { IDockviewPanelProps } from 'dockview-react'
-import { ArrowRight, ChartGantt, ChevronDown, ClipboardList, Columns3, Factory, FlaskConical, LayoutGrid, List, Rocket, Satellite } from 'lucide-react'
+import { ArrowRight, ChartGantt, ChevronDown, ClipboardList, Columns3, Factory, FlaskConical, LayoutGrid, List, LoaderCircle, Rocket, Satellite, Trash2 } from 'lucide-react'
 import { projectWork } from '@shared/projects'
 import type { Mission } from '@shared/types'
 import type { FactoryRun } from '@shared/factory'
@@ -22,6 +22,7 @@ import { isLive, missions } from '../state/missions'
 import { useStore } from '../state/store'
 import { setRootFolder, updateSettings, workspace } from '../state/workspace'
 import { basename } from '../lib/paths'
+import { clearMissionsFlow } from '../lib/removals'
 import { WorkDot } from '../components/ProjectWork'
 import { DashboardPanel } from './DashboardPanel'
 import { openPanel } from './dockApi'
@@ -119,6 +120,12 @@ function MissionsBoard({ root, mine, needs, all: everywhere, others }: { root: s
   const layout = useStore(workspace, (w) => w.missionLayout)
   const sorted = useMemo(() => [...mine].sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.updatedAt - a.updatedAt), [mine])
   const later = useSaved(root)
+  const [deleting, setDeleting] = useState(false)
+  // reading and removing many worktrees takes a while: the button says so and can't be pressed twice
+  const deleteAll = (): void => {
+    setDeleting(true)
+    void clearMissionsFlow(mine, everywhere ? 'all projects' : root ? basename(root) : 'this project').finally(() => setDeleting(false))
+  }
   // what waits in the projects that aren't shown, so the activity bar's count is never a mystery here
   const waiting = useMemo(() => [...projectWork(others).values()].filter((w) => w.needs), [others])
   const waitingCount = waiting.reduce((n, w) => n + w.needs, 0)
@@ -175,6 +182,9 @@ function MissionsBoard({ root, mine, needs, all: everywhere, others }: { root: s
         <span className="grow" />
         <button className="btn sm" disabled={!mine.length} onClick={showRecapMenu} title="A standup or status update from what your agents did, ready to paste" aria-haspopup="menu">
           <ClipboardList size={13} /> Recap <ChevronDown size={12} />
+        </button>
+        <button className="btn sm danger" disabled={!mine.length || deleting} aria-busy={deleting} onClick={deleteAll} title={`Delete all ${mine.length} missions shown here, with their worktrees (asks first)`}>
+          {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />} Delete all
         </button>
         <button className="btn sm" disabled={!needs} onClick={() => nextNeedsYou()} title="Go to the next mission that needs you (Ctrl+Shift+J)">
           Next <ArrowRight size={13} />
