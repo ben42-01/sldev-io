@@ -754,6 +754,12 @@ const missions: DocPage = {
             <b>Saved for later</b>, in the Agents tab and at the top of Mission Control. Click one to edit it, or <b>Launch</b> it as saved.
           </p>
           <p>
+            <b>Delete all</b> clears the board in one go: every mission shown (this project's, or every project's with <b>All projects</b>) and
+            its worktree. It asks first and names what goes. Missions whose agent is still running stay, also when it only waits for you (stop
+            them first), uncommitted work is only discarded if you tick it,
+            and branches are kept unless you tick them too.
+          </p>
+          <p>
             <b>Review changes</b> opens a mission's change in a tab of its own, on the walkthrough (below), and hides both sidebars while it is
             on screen (turn that off with the button in its toolbar or in Settings → Editor). <b>All files</b> shows every file in path order,
             side by side or unified; tick <b>Viewed</b> to fold a file away. With

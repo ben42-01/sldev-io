@@ -1,10 +1,14 @@
-import type { GitWorktree, WorktreeInfo, WorktreeStatus } from '@shared/types'
+import type { GitWorktree, Mission, WorktreeInfo, WorktreeStatus } from '@shared/types'
+import { planCleanup } from '@shared/missionCleanup'
 import type { FactoryRun } from '@shared/factory'
 import { confirmAction, showNotice } from '../components/Modal'
 import { getMission, isLive, missions, removeMission } from '../state/missions'
-import { removeRun, runWorktrees } from '../state/factory'
+import { factory, removeRun, runWorktrees } from '../state/factory'
+import { automations } from '../state/automations'
+import { evals } from '../state/evals'
+import { toast } from '../components/Toast'
 import { runningTerminalsIn } from './terminals'
-import { samePath, type WorktreeUser } from './git'
+import { samePath, worktreeUsers, type WorktreeUser } from './git'
 import { BOARD_COLUMNS, type BoardColumn } from '@shared/board'
 import { board, missionsOf, removeItem, workOf } from '../state/board'
 import { markRemoval, removeWorktree } from '../state/worktreeRemovals'
@@ -246,6 +250,108 @@ export async function clearColumnFlow(root: string, column: BoardColumn): Promis
     }
   }
   if (failed.length) await showNotice(`${plural(failed.length, 'card')} stayed on the board`, failed.join('\n'))
+}
+
+/** Why a mission can't be deleted with the others right now, or null. An agent idle at its prompt still runs: only a stopped one goes. */
+function missionBusy(m: Mission): string | null {
+  if (isLive(m.status) && missions.get().panels[m.id]) return m.status === 'working' || m.status === 'starting' ? 'is still working' : 'is still running, waiting for you'
+  const run = m.factory && factory.get().runs.find((r) => r.id === m.factory!.run)
+  if (run && (run.status === 'running' || run.status === 'paused')) return `belongs to a factory run that is ${run.status}`
+  const loop = m.repeat && automations.get().list.find((a) => a.id === m.repeat!.loop)
+  if (loop?.repeat && loop.repeat.state !== 'finished') return 'belongs to a repeat that has not finished'
+  return null
+}
+
+/** Why a worktree can't go although no mission is busy in it: a run, an eval or someone's terminal. */
+function worktreeHeld(w: WorktreeInfo): string | null {
+  const runs = factory.get().runs.map((r) => ({ id: r.id, intent: r.intent, status: r.status, worktrees: runWorktrees(r) }))
+  const user = worktreeUsers(w.path, false, { missions: [], runs, evals: evals.get().runs }).find((u) => u.live)
+  if (user) return `has a worktree in use by a ${user.kind === 'run' ? 'factory run' : user.kind}`
+  const own = Object.values(missions.get().panels)
+  return runningTerminalsIn(w.path).some((t) => !own.includes(t)) ? 'has a terminal still running in its worktree' : null
+}
+
+/**
+ * Delete every mission on the board whose agent isn't running, with their worktrees. A running one stays, and so does a
+ * mission with uncommitted files unless "discard" is ticked: one of those must not stand in the way of the rest.
+ */
+export async function clearMissionsFlow(shown: Mission[], where: string): Promise<void> {
+  const plan = planCleanup(shown, missions.get().list, missionBusy, worktreeHeld)
+  const onBoard = new Set(shown.map((m) => m.id))
+  const count = (ms: Mission[]): number => ms.filter((m) => onBoard.has(m.id)).length
+  const going = plan.remove.flatMap((g) => g.missions)
+  const trees = plan.remove.flatMap((g) => g.worktrees)
+  // one call for all of them; a worktree whose status can't be read is left to git, which refuses when it isn't clean
+  const status = trees.length ? await window.api.git.worktreeStatuses(trees).catch((): Record<string, WorktreeStatus> => ({})) : {}
+  const there = trees.filter((t) => status[t.path]?.exists !== false)
+  const loss = new Map(trees.flatMap((t) => {
+    const l = status[t.path] && lossText(status[t.path])
+    return l ? [[t.path, l] as const] : []
+  }))
+  const isDirty = (g: { worktrees: WorktreeInfo[] }): boolean => g.worktrees.some((t) => loss.has(t.path))
+  const dirtyCount = count(plan.remove.filter(isDirty).flatMap((g) => g.missions))
+  const unmerged = there.reduce((n, t) => n + (status[t.path]?.unmerged ? 1 : 0), 0)
+  const cards = board.get().items.filter((i) => i.column !== 'done' && i.started?.type === 'mission' && going.some((m) => m.id === i.started!.id))
+  const n = count(going)
+  const some = <T,>(list: T[], show: (x: T) => React.ReactNode, max = 4): React.ReactNode => (
+    <>{list.slice(0, max).map((x, k) => <span key={k}>{k ? ', ' : ''}{show(x)}</span>)}{list.length > max ? ` and ${list.length - max} more` : ''}</>
+  )
+  const ok = await confirmAction({
+    title: 'Delete all missions?',
+    message: `${plural(n, 'mission')} in ${where} ${n === 1 ? 'is' : 'are'} deleted. This can't be undone.`,
+    removes: n
+      ? [
+          `${plural(n, 'mission')} from the list, with ${n === 1 ? 'its' : 'their'} history and reports`,
+          ...(there.length ? [<>{plural(there.length, 'worktree folder')}: {some(there, (t) => code(t.path))}</>] : [])
+        ]
+      : [],
+    keeps: [
+      ...(plan.keep.length ? [<>{plural(plan.keep.length, 'mission')}: {some(plan.keep, (k) => `“${k.mission.title}” ${k.why}`)}</>] : []),
+      ...(there.length ? ['The branches with their commits, unless you tick below'] : []),
+      ...(cards.length ? [`${plural(cards.length, 'board card')} (${cards.map((i) => `#${i.key}`).join(', ')}), no longer following ${cards.length === 1 ? 'its' : 'their'} mission`] : []),
+      'Your main checkout, pull requests, factory runs and missions saved for later'
+    ],
+    blockers: n ? [] : ['None of these missions can be deleted right now. Stop what is still running first.'],
+    checks: [
+      ...(loss.size
+        ? [{
+            id: 'discard',
+            // with nothing else to delete, confirming without it would do nothing
+            required: dirtyCount === n,
+            label: <>Discard uncommitted work: {some(there.filter((t) => loss.has(t.path)), (t) => `${loss.get(t.path)} in ${t.branch}`)}{dirtyCount === n ? '' : `. Unticked, ${dirtyCount === 1 ? 'that mission stays' : `those ${dirtyCount} missions stay`}`}</>
+          }]
+        : []),
+      ...(there.length ? [{ id: 'branch', label: <>Also delete the local {there.length === 1 ? 'branch' : 'branches'} {some(there, (t) => code(t.branch), 3)}{unmerged ? ` (${unmerged} with commits not in ${unmerged === 1 ? 'its' : 'their'} base)` : ''}</> }] : [])
+    ],
+    confirmLabel: 'Delete missions',
+    cancelLabel: 'Keep them',
+    danger: true
+  })
+  if (!ok) return
+  const failed: string[] = []
+  let deleted = 0
+  for (const g of plan.remove) {
+    if (isDirty(g) && !ok.discard) continue
+    // the dialog may have been open a while, and the removals before this one take time: look again
+    const now = planCleanup(g.missions, missions.get().list, missionBusy, worktreeHeld)
+    if (now.keep.length) {
+      failed.push(...now.keep.filter((k) => onBoard.has(k.mission.id)).map((k) => `“${k.mission.title}” ${k.why}`))
+      continue
+    }
+    try {
+      for (const t of g.worktrees) {
+        const exists = status[t.path]?.exists !== false
+        // --force only where the dialog named what is lost
+        await removeWorktree(t, { deleteBranch: exists && !!ok.branch, discard: !!ok.discard && loss.has(t.path) })
+      }
+      for (const m of g.missions) await removeMission(m.id, { removeWorktree: false, deleteBranch: false })
+      deleted += count(g.missions)
+    } catch (e) {
+      failed.push(`“${g.missions.find((m) => onBoard.has(m.id))!.title}”: ${errText(e)}`)
+    }
+  }
+  if (deleted) toast(`Deleted ${plural(deleted, 'mission')}`)
+  if (failed.length) await showNotice('Some missions were not deleted', <ul>{failed.map((f, k) => <li key={k}>{f}</li>)}</ul>)
 }
 
 export { errText, showNotice }
