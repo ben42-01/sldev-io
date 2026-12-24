@@ -1,6 +1,6 @@
 import { startDrafts } from './drafts'
 import { loadSaved } from './savedMissions'
-import type { AppSettings, EditorInfo, RightTab } from '@shared/types'
+import type { AppSettings, EditorInfo, LeftView, RightTab } from '@shared/types'
 import { DEFAULT_SETTINGS } from '@shared/types'
 import { createStore } from './store'
 import { loadRuntimes } from './runtimes'
@@ -17,13 +17,14 @@ import './lead'
 // answers sldev_suggest_issue and reads the closing step's files of missions with Lessons and suggestions
 import './suggest'
 
-export type ViewId = 'explorer' | 'runtimes' | 'factory' | 'tasks' | 'notes' | 'remote' | 'git' | RightTab
+export type ViewId = LeftView | RightTab
 
+const LEFT_VIEWS: LeftView[] = ['sessions', 'explorer', 'runtimes', 'factory', 'tasks', 'notes', 'remote', 'git']
 const RIGHT_TABS: RightTab[] = ['overview', 'agents', 'skills', 'context', 'workflows']
 /** Views that live in the right sidebar; the rest are in the left one. */
 export const isRightView = (v: ViewId): v is RightTab => (RIGHT_TABS as string[]).includes(v)
 
-export interface WorkspaceState extends AppSettings {
+export interface WorkspaceState extends Omit<AppSettings, 'activeView'> {
   ready: boolean
   activeView: ViewId
   editors: EditorInfo[]
@@ -35,7 +36,7 @@ export interface WorkspaceState extends AppSettings {
 export const workspace = createStore<WorkspaceState>({
   ...DEFAULT_SETTINGS,
   ready: false,
-  activeView: 'explorer',
+  activeView: 'sessions',
   editors: [],
   terminalCount: 0,
   broadcastCount: 0,
@@ -50,7 +51,8 @@ export function updateSettings(patch: Partial<AppSettings>): void {
 
 export async function initWorkspace(): Promise<void> {
   const [settings, editors] = await Promise.all([window.api.settings.get(), window.api.editors.list()])
-  workspace.set({ ...settings, editors, ready: true })
+  const activeView = LEFT_VIEWS.find((v) => v === settings.activeView) ?? 'sessions'
+  workspace.set({ ...settings, activeView, editors, ready: true })
   watchDistros()
   if (settings.rootFolder) void refreshBranch()
   void loadTasks()

@@ -19,12 +19,14 @@ import { RightPanel } from './components/RightPanel'
 import { StatusBar } from './components/StatusBar'
 import { TitleBar } from './components/TitleBar'
 import { Dock } from './dock/Dock'
+import { takePrefixKey } from './lib/prefix'
 import { matchShortcut, staticCommands } from './lib/commands'
 import { initWorkspace, workspace } from './state/workspace'
 import { refreshInstalledAgents } from './state/agents'
 import { useStore } from './state/store'
 import { reviewFocus } from './state/focus'
 import { initUpdates, watchWindowErrors } from './state/updates'
+import { initSessions } from './state/sessions'
 import { initBadge } from './state/badge'
 
 export function App(): React.JSX.Element {
@@ -37,6 +39,7 @@ export function App(): React.JSX.Element {
     watchWindowErrors()
     void initUpdates()
     initBadge()
+    initSessions()
     void window.api.fs.home().then(setHome)
   }, [])
 
@@ -47,6 +50,11 @@ export function App(): React.JSX.Element {
       // typing in a dialog or a form field isn't a shortcut (the terminal's hidden textarea still is)
       const t = e.target instanceof HTMLElement ? e.target : null
       if (t?.closest('dialog[open]') || (t?.closest('form') && t.matches('input, textarea, select'))) return
+      if (takePrefixKey(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       const c = matchShortcut(e, commands)
       if (!c) return
       e.preventDefault()

@@ -11,12 +11,12 @@ module.exports = async (h) => {
     return { canceled: true, filePaths: [] }
   }
   try {
-    // no project: the Explorer's Open folder
+    // no project: the sidebar's Open a project
     await h.js(`window.api.settings.set({ rootFolder: null, sidebarVisible: true })`)
     await h.reload()
     await h.wait(1500)
-    await h.click('.btn', 'Open folder')
-    h.expect(await h.until(() => asked.length === 1, 3000), 'Open folder shows the picker')
+    await h.click('.session-new', 'Open a project')
+    h.expect(await h.until(() => asked.length === 1, 3000), 'Open a project shows the picker')
     h.expect(asked[0] === os.homedir(), `with no project it starts in the home folder (${asked[0]})`)
 
     // a project open: the start screen's Browse… starts in it

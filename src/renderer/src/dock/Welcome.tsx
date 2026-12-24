@@ -37,7 +37,7 @@ import { Logo } from '../components/Logo'
 import { MissionStatusPill } from '../components/MissionCard'
 import { TimeAgo } from '../components/TimeAgo'
 
-const SHOWN = ['terminal.new', 'palette.show', 'quickopen', 'missions.new', 'missions.next', 'settings.open']
+const SHOWN = ['sessions.new', 'palette.show', 'terminal.new', 'missions.new', 'missions.next', 'quickopen']
 
 /**
  * One-click starts for the jobs people give agents most. `fill` puts a sentence opener in the brief box for the
@@ -203,7 +203,7 @@ export function Welcome(): React.JSX.Element {
 
         <div className="launch-cards">
           {root && (
-            <section className="launch-card aurora">
+            <section className="launch-card">
               <div className="launch-head"><Factory size={15} /> Software Factory</div>
               <p className="launch-desc">Plan, build and review in a branch of their own; your checks run in between and you approve the pull request.</p>
               <div className="launch-actions">
@@ -212,7 +212,7 @@ export function Welcome(): React.JSX.Element {
               </div>
             </section>
           )}
-          <section className="launch-card aurora">
+          <section className="launch-card">
             <div className="launch-head"><SquareTerminal size={15} /> Local shell</div>
             <p className="launch-desc">A terminal in your project, or anywhere on this machine.</p>
             <div className="launch-actions">
@@ -232,7 +232,7 @@ export function Welcome(): React.JSX.Element {
               </div>
             )}
           </section>
-          <section className="launch-card aurora">
+          <section className="launch-card">
             <div className="launch-head"><Server size={15} /> Remote SSH</div>
             <p className="launch-desc">{connections.length ? 'A shell on one of your saved hosts.' : 'Save a host to open remote terminals here.'}</p>
             <div className="launch-actions">

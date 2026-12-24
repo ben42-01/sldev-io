@@ -412,6 +412,17 @@ export function statusSource(a: AgentDef, noHooks?: string): string {
   return `${a.name} doesn't report its status, so sldev-io watches its terminal: output means working, 5 seconds of quiet means ready for you, and an approval prompt on screen or a bell means it needs you.${tools}`
 }
 
+/** The argv without what sldev-io adds for itself (its hooks file, its MCP server): for showing, never for running. */
+export function withoutInternals(argv: string[]): string[] {
+  return argv.filter((a, i) => {
+    const pair = (flag: string, value: string | undefined): boolean =>
+      (flag === '--settings' && !!value && /claude-hooks[^\\/]*\.json$/.test(value)) ||
+      (flag === '--mcp-config' && !!value?.startsWith('{"mcpServers":{"sldev":')) ||
+      (flag === '-c' && !!value?.startsWith('mcp_servers.sldev='))
+    return !pair(a, argv[i + 1]) && !(i > 0 && pair(argv[i - 1], a))
+  })
+}
+
 /** A command as one readable line: shell commands as typed, argv quoted for that platform's shell. Display only. */
 export function commandLine(command: string | string[] | undefined, platform: string): string {
   return Array.isArray(command) ? formatArgv(command, platform) : (command ?? '')

@@ -8,7 +8,7 @@
   --border-strong: oklch(0.33 0 0);
   --fg: oklch(0.93 0 0);
   --fg-muted: oklch(0.66 0 0);
-  --fg-subtle: oklch(0.5 0 0);
+  --fg-subtle: oklch(0.57 0 0);
   /* the primary button is light grey, not a brand colour */
   --accent: oklch(0.86 0 0);
   --accent-fg: oklch(0.16 0 0);
@@ -79,7 +79,7 @@
   --border-strong: oklch(0.8 0 0);
   --fg: oklch(0.22 0 0);
   --fg-muted: oklch(0.45 0 0);
-  --fg-subtle: oklch(0.58 0 0);
+  --fg-subtle: oklch(0.53 0 0);
   --accent: oklch(0.25 0 0);
   --accent-fg: oklch(0.98 0 0);
   --ring: oklch(0.3 0 0 / 0.35);
@@ -1255,7 +1255,7 @@ svg.lucide {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 6px 0 0 10px;
+  padding: 10px 0 0 14px;
 }
 .xterm-host {
   width: 100%;
@@ -1514,7 +1514,8 @@ svg.lucide {
   text-align: left;
 }
 .launch-card {
-  --card-fill: var(--surface);
+  border: 1px solid var(--border);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -6055,7 +6056,7 @@ body.resizing-y * {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 2px;
-  max-width: 640px;
+  max-width: 760px;
   margin: -6px 0 18px;
   padding: 8px 0;
   background: var(--bg);
@@ -10441,4 +10442,171 @@ button.cg-pr:focus-visible {
 .container-mapping code {
   font-size: 10.5px;
   color: var(--fg-muted);
+}
+
+/* ── sessions (left sidebar) ───────────────── */
+.project-hint:has(+ .sessions) {
+  padding-left: 12px;
+}
+.sessions {
+  padding: 0 6px 12px;
+}
+.session-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  text-align: left;
+}
+.session-new:hover {
+  border-color: var(--border-strong);
+  background: var(--muted);
+}
+.session-new > span {
+  flex: 1;
+}
+.session-group {
+  margin-top: 14px;
+}
+.session-head {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 2px 0 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.session-head > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-row {
+  position: relative;
+  border-radius: var(--radius);
+}
+.session-row.child {
+  margin-left: 16px;
+}
+.session-row:hover {
+  background: var(--tint);
+}
+.session-row.active {
+  background: var(--muted);
+}
+.session-pick {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  text-align: left;
+}
+.session-pick:focus-visible,
+.session-new:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.session-mark {
+  display: grid;
+  place-items: center;
+  color: var(--fg-subtle);
+}
+.session-title,
+.session-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-row.active .session-title {
+  font-weight: 600;
+}
+.session-n {
+  justify-self: end;
+  font: 11px var(--font-mono);
+  color: var(--fg-subtle);
+}
+.session-sub {
+  grid-column: 2;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+/* the agent's question, in full enough to answer without opening it */
+.session-sub.asks {
+  grid-column: 2 / -1;
+  color: var(--status-attention);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.session-stat {
+  justify-self: end;
+  display: flex;
+  gap: 4px;
+  font: 10.5px var(--font-mono);
+}
+.session-stat .add {
+  color: var(--status-working);
+}
+.session-stat .del {
+  color: var(--status-error);
+}
+/* on the number's place, only while the row is pointed at */
+.session-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+.session-row:hover .session-close,
+.session-close:focus-visible {
+  opacity: 1;
+}
+.session-row:hover .session-n {
+  visibility: hidden;
+}
+.session-empty {
+  margin: 14px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+/* the CLI keys, in the status bar's place after Ctrl-b */
+.prefix-bar {
+  overflow: hidden;
+}
+.prefix-on {
+  font: 600 11px var(--font-mono);
+  color: var(--fg);
+}
+.prefix-key {
+  white-space: nowrap;
+}
+.prefix-key kbd {
+  margin-right: 2px;
+  color: var(--fg);
+}
+
+/* New mission: the project's own checks, one click from the acceptance criteria */
+.check-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
 }

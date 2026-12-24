@@ -45,6 +45,9 @@ export type RightTab = 'overview' | 'agents' | 'skills' | 'context' | 'workflows
 /** Settings → Appearance: a fixed theme, or whatever the OS uses */
 export type ThemePref = 'dark' | 'light' | 'system'
 
+/** the left sidebar's views; the right one's are RightTab */
+export type LeftView = 'sessions' | 'explorer' | 'runtimes' | 'factory' | 'tasks' | 'notes' | 'remote' | 'git'
+
 export interface AppSettings {
   /** colour theme (default dark) */
   theme?: ThemePref
@@ -57,6 +60,8 @@ export interface AppSettings {
   preferredEditor: string | null
   sidebarWidth: number
   sidebarVisible: boolean
+  /** the left sidebar's view, kept for the next start (default sessions) */
+  activeView?: LeftView
   /** the right sidebar: overview, agents, skills, context, workflows */
   rightPanelWidth: number
   rightPanelVisible: boolean
@@ -87,6 +92,8 @@ export interface AppSettings {
   terminalFontFamily: string
   /** where open tabs sit in each dock group: a strip on top, or a list down the left side */
   tabLayout: 'top' | 'side'
+  /** CLI keys: Ctrl-b, then one key, as in the sldev CLI (default off) */
+  prefixKeys?: boolean
   notifications: boolean
   /** a short chime when a mission needs you and you aren't looking at it */
   notificationSound: boolean

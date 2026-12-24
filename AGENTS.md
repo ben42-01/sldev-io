@@ -109,6 +109,7 @@ src/shared/     types.ts shared by all processes (settings, Task, Mission, Agent
                   sldevSkills.ts (sldev's own skills: their SKILL.md texts and versions, and the mission/story drafts agents leave in .sldev/drafts),
                   evals.ts (eval files, checks, judge verdicts, the scoreboard), lead.ts (Lead missions: limits, routing by eval results, what workers and sldev_wait say), repeat.ts (repeat loops: when a pass is over, what stops the loop, what the next pass is told; app and CLI),
                   theme.ts (Settings → Appearance: theme resolution, window colours, interface zoom),
+                  sessions.ts (the Sessions list: grouping by project, order and numbers), briefTips.ts (the mission form's one tip on a brief, and the project's checks as criteria; local rules),
                   phone.ts (the phone channel: settings, events, masking, the screen guard for Approve, commands and levels)
 src/renderer/src/
   lib/            framework-free logic: terminals.ts (xterm sessions), agents.ts (re-exports the agent
@@ -117,12 +118,12 @@ src/renderer/src/
   state/          tiny stores (createStore/useStore in store.ts): workspace (settings), missions, savedMissions (briefs kept
                   to launch later), focus (review focus / focus mode),
                   tasks, runs, runtimes, agents, profiles, factory (the run executor), notes, remote,
-                  missionKinds, evals (eval runs: a worktree, a print-mode mission and the checks per attempt), lead (answers a Lead's sldev_delegate/wait/followup/integrate: workers, merges), review (the review cockpit's walkthrough and Ask why helpers, verdicts per part, Send back), specs (a spec's Draft/Refine/Split helpers, edits through its open editor, Split → proposed issues or cards), drafts (takes the drafts agents leave in .sldev/drafts into saved missions and Proposed), suggest (answers sldev_suggest_issue, reads the closing step's files), automations (the trigger loop and repeat passes, while the app is open), board (work board cards
+                  missionKinds, sessions (the open terminals joined with missions and runs, for the Sessions view and its shortcuts; `initSessions` from App), evals (eval runs: a worktree, a print-mode mission and the checks per attempt), lead (answers a Lead's sldev_delegate/wait/followup/integrate: workers, merges), review (the review cockpit's walkthrough and Ask why helpers, verdicts per part, Send back), specs (a spec's Draft/Refine/Split helpers, edits through its open editor, Split → proposed issues or cards), drafts (takes the drafts agents leave in .sldev/drafts into saved missions and Proposed), suggest (answers sldev_suggest_issue, reads the closing step's files), automations (the trigger loop and repeat passes, while the app is open), board (work board cards
                   and the pick-up loop that starts Agent ready cards as runs or missions)
   dock/           dockview panels: Terminal, Diff, Note, MissionControl (missions board, factory runs, usage; opened from
                   the top of the left ActivityBar), Pipeline, Recipes (recipe library, step-by-step builder, import/export),
                   Dashboard, Agents, Board (the work board in its own tab), Diagram (code map, Files and schema, local parsing, opened from the Explorer header), Preview, Settings
-  components/     sidebar views and shared UI: the left ActivityBar → Sidebar (explorer, runtimes, factory, tasks,
+  components/     sidebar views and shared UI: the left ActivityBar → Sidebar (sessions, explorer, runtimes, factory, tasks,
                   notes, remote, git: status, fetch, pull, branches (GitBranches.tsx) and the worktrees list (GitWorktrees.tsx) in state/git.ts), the right RightPanel tabs (overview, agents, skills, context, workflows); showView() routes by ViewId
   styles/app.css  all styling; design tokens on :root
 website/        the sldev site (Vercel): / is the family's home (src/App.tsx: app, CLI, skills), /app the desktop app
@@ -330,6 +331,10 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   line only into an agent that's waiting (never into a menu). Every remote action is kept on the mission (`remote`) and shown on its
   card. "Pause phone control" refuses all commands and keeps alerts. Tests use a fake Bot API (`SLDEV_TELEGRAM_API`,
   scripts/e2e/scenarios/phone.cjs), never the real one.
+- **Sessions** (`components/SessionsView.tsx`, the left sidebar's default view): a row's number is the one Alt+number (Ctrl on macOS) goes to,
+  so both come from `groupSessions`. New session (`lib/newSession.ts`) starts an agent without a brief: a Freeform mission with an empty prompt.
+  CLI keys (`lib/prefix.ts`, Ctrl-b then a key) are off by default, since tmux and the CLI in a terminal need Ctrl-b. Terminals show commands
+  through `withoutInternals` (`src/shared/agents.ts`), never the hooks file or MCP JSON.
 - **Layout restore** must not re-run commands: restored runtime/task panels wait for Enter, and
   restored missions resume their session instead of re-sending the prompt.
 - **Agent spawning**: agents start from an **argv array** (`agentCommand` in `src/shared/agents.ts` returns one

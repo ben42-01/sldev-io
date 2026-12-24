@@ -15,6 +15,7 @@ import { NotesView } from './NotesView'
 import { RemoteView } from './RemoteView'
 import { FactoryView } from './FactoryView'
 import { GitView } from './GitView'
+import { SessionsView } from './SessionsView'
 
 export function Sidebar({ home }: { home: string }): React.JSX.Element | null {
   const visible = useStore(workspace, (w) => w.sidebarVisible)
@@ -23,6 +24,7 @@ export function Sidebar({ home }: { home: string }): React.JSX.Element | null {
   if (!visible) return null
   return (
     <aside className="sidebar" style={{ width }}>
+      {view === 'sessions' && <SessionsView home={home} />}
       {view === 'explorer' && <Explorer home={home} />}
       {view === 'runtimes' && <RuntimesView />}
       {view === 'factory' && <FactoryView />}
@@ -115,7 +117,7 @@ function Explorer({ home }: { home: string }): React.JSX.Element {
 }
 
 /** One muted line under the project's name when it doesn't run on this computer as is (a WSL distro). */
-function ProjectHint({ root }: { root: string }): React.JSX.Element | null {
+export function ProjectHint({ root }: { root: string }): React.JSX.Element | null {
   const state = useProjectTarget(root)
   // the answer is usually there at once: say it's checking only when it takes a moment (a distro's first start)
   const [slow, setSlow] = useState(false)
