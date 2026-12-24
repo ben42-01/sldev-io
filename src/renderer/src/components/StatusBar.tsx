@@ -2,6 +2,7 @@ import { Bell, GitBranch, Radio, Settings, SquareTerminal, TriangleAlert } from 
 import { openSettings, showBranchPicker, showView } from '../lib/commands'
 import { nextNeedsYou, useMissionCounts } from '../state/attention'
 import { openAgentsDashboard } from '../dock/AgentsPanel'
+import { prefix, PREFIX_KEYS } from '../lib/prefix'
 import { workspace } from '../state/workspace'
 import { useStore } from '../state/store'
 import { tildify } from '../lib/paths'
@@ -16,6 +17,17 @@ export function StatusBar({ home }: { home: string }): React.JSX.Element {
   const broadcast = useStore(workspace, (w) => w.broadcastCount)
   const { needsYou, working } = useMissionCounts()
   const missing = useStore(setup, (s) => blockers(s.report).length)
+  const keys = useStore(prefix, (p) => p.on)
+  if (keys)
+    return (
+      <footer className="statusbar prefix-bar" role="status" aria-label="CLI keys">
+        <span className="prefix-on">Ctrl-b</span>
+        <span className="prefix-key"><kbd>1-9</kbd> go to</span>
+        {PREFIX_KEYS.map((k) => (
+          <span key={k.key} className="prefix-key"><kbd>{k.key}</kbd> {k.label}</span>
+        ))}
+      </footer>
+    )
   return (
     <footer className="statusbar">
       {branch && (

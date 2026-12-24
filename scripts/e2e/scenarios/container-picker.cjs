@@ -33,7 +33,7 @@ module.exports = async (h) => {
     docker('run', '-d', '--name', names.other, '-v', `${elsewhere}:/workspace`, 'alpine:latest', 'sleep', '600')
     docker('run', '-d', '--name', names.vol, '--mount', `type=volume,dst=/workspace`, 'alpine:latest', 'sleep', '600')
 
-    await h.openFixture()
+    await h.openFixture({ activeView: 'explorer' })
     await h.js(`window.api.store.set('projectTargets', { targets: {} })`)
     const target = () => h.js(`window.api.project.target(${JSON.stringify(h.fixture)})`)
     h.expect((await target()).kind === 'local', 'the fixture starts as a local project')

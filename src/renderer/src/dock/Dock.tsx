@@ -46,6 +46,11 @@ function Tab(props: IDockviewPanelHeaderProps): React.JSX.Element {
   // a mission whose start waits on a stopped container says so on its tab too
   const stoppedOn = useStore(missions, (s) => (missionId ? s.list.find((m) => m.id === missionId)?.containerStopped : undefined))
   const [renaming, setRenaming] = useState(false)
+  useEffect(() => {
+    const on = (e: Event): void => void ((e as CustomEvent<string>).detail === props.api.id && setRenaming(true))
+    window.addEventListener('sldev:rename-tab', on)
+    return () => window.removeEventListener('sldev:rename-tab', on)
+  }, [props.api.id])
   const rename = (name: string | null): void => {
     setRenaming(false)
     // empty or unchanged keeps the old name; a chosen name sticks (shells stop retitling the tab)

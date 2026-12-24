@@ -23,6 +23,6 @@ module.exports = async (h) => {
   await h.wait(2000)
   const m = (await h.js(`window.api.store.get('missions')`)).missions[0]
   h.expect(m?.cwd === other && m.root === other && !m.worktree, `mission runs in the picked folder (${m?.cwd})`)
-  h.expect(await h.js(`document.querySelector('.view-scroll')?.textContent.includes('Other folders')`), 'listed under Other folders')
+  h.expect(await h.js(`document.querySelector('.rightpanel .view-scroll')?.textContent.includes('Other folders')`), 'listed under Other folders')
   await h.shot('2-listed')
 }

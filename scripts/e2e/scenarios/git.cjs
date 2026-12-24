@@ -167,8 +167,8 @@ module.exports = async (h) => {
   const plain = path.join(tmp, 'plain')
   fs.mkdirSync(plain)
   await h.js(`window.api.settings.set({ rootFolder: ${JSON.stringify(plain)} })`)
+  // the sidebar comes back on the view it was on: Git
   await h.reload()
-  await h.click('.activity-btn[aria-label="Git"]')
   h.expect(await h.until(() => h.js(`document.querySelector('.sidebar .empty-title')?.textContent === 'Not a git repository'`), 5000), 'non-repo folder shows the empty state')
   h.expect(await h.js(`!document.querySelector('.sidebar .error-banner')`), 'and no error')
   await h.shot('5-not-a-repo')

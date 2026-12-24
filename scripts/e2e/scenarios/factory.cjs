@@ -94,7 +94,7 @@ module.exports = async (h) => {
   run = (await runs())[0]
   h.expect(run.status === 'paused' && run.nodes.pr.status === 'approval', 'after a restart the run is paused, the PR still waits')
   h.expect((await h.js(`window.api.store.get('missions')`)).missions.length === missions.length, 'no mission was started by the restart')
-  await h.click('.activitybar button[title^="Factory"]')
+  // the sidebar comes back on the view it was on: Factory
   await h.wait(500)
   h.expect(await h.js(`document.querySelector('.run-row .spill')?.textContent === 'Paused'`), 'the sidebar lists the paused run')
   await h.click('.run-row')

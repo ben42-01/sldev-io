@@ -14,7 +14,7 @@ module.exports = async (h) => {
 
   const mission = () => h.js(`window.api.store.get('missions').then(s => s.missions[0])`)
   h.expect(await h.until(async () => (await mission())?.report?.includes('Findings: the parser'), 15000), 'the reply written after the Stop hook becomes the report')
-  const build = `document.querySelector('.mission-card [aria-label="Build from this"]')`
+  const build = `[...document.querySelectorAll('.mission-card button')].find((b) => b.textContent.includes('Build from this'))`
   h.expect(await h.until(() => h.js(`${build} && !${build}.disabled`), 3000), 'Build from this is enabled')
   await h.js(`${build}.click()`)
   await h.wait(600)

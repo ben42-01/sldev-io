@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SkillsHint } from './SkillsHint'
 import type { AgentOptions, SavedMission } from '@shared/types'
-import { Bookmark, ChartGantt, FilePlus2, LayoutGrid, Plus, Rocket, Rows3, StretchHorizontal } from 'lucide-react'
+import { Bookmark, ChartGantt, Check, FilePlus2, LayoutGrid, Plus, Rocket, Rows3, StretchHorizontal } from 'lucide-react'
 import { openMissionControl } from '../dock/MissionControlPanel'
 import { isLive, missionMemory, missions, type MissionDraft } from '../state/missions'
 import { withMemory } from '@shared/memory'
@@ -17,6 +17,8 @@ import { getKind, createKind, loadKinds, useKinds } from '../state/missionKinds'
 import { openInEditor } from '../lib/actions'
 import { launchSaved, newSavedId, putSaved, removeSaved, useSaved } from '../state/savedMissions'
 import { SavedMissionRow } from './SavedMissionRow'
+import { briefTip, suggestedChecks, toggleLine } from '@shared/briefTips'
+import { runtimes } from '../state/runtimes'
 import { IssuePicker } from './IssuePicker'
 import { FolderField } from './FolderField'
 import { basename } from '../lib/paths'
@@ -220,6 +222,10 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
     .filter(Boolean)
     .join(' · ')
   const briefRef = useRef<HTMLTextAreaElement>(null)
+  const tip = briefTip({ brief: prompt, criteria, kind: kind.id, readOnly: kind.readOnly })
+  // the open project's scripts; another folder's aren't known here
+  const scripts = useStore(runtimes, (r) => r.detected)
+  const checks = useMemo(() => suggestedChecks(scripts, root), [scripts, root])
   const asSaved = (): SavedMission => ({
     id: was?.id ?? newSavedId(),
     project: was?.project ?? projectRoot,
@@ -268,21 +274,33 @@ function NewMissionForm({ root: projectRoot, draft, onDone }: { root: string; dr
         }
       }}
     >
-      <KindPicker kinds={kinds} value={kind} onChange={pickKind} root={projectRoot} />
-      {/* a new agent clears the mode, so a read-only kind picks that agent's read-only mode again */}
-      <AgentOptionsFields part="who" value={options} onChange={setAgentOptions} folder={root} />
-      {kind.readOnly && !getAgent(options.agent).readOnlyMode && <div className="hint">{getAgent(options.agent).name} has no read-only mode: the prompt asks it not to change anything, and its normal approvals still apply.</div>}
-      {isRepo && <IssuePicker key={root} root={root} onPick={(i) => (setPrompt(issueText(i)), setTitle(i.title), setIssue(i.number))} />}
       <label className="field">
         <span>{kind.readOnly ? `What should ${getAgent(options.agent).name} find out?` : `What should ${getAgent(options.agent).name} do?`}</span>
-        <textarea ref={briefRef} rows={6} value={prompt} placeholder={kind.placeholder ?? 'What the agent should do'} onChange={(e) => setPrompt(e.target.value)} />
-        <span className="field-hint">Required. Sent as one argument, line breaks and quotes intact.</span>
+        <textarea ref={briefRef} rows={5} value={prompt} placeholder={kind.placeholder ?? 'What the agent should do'} onChange={(e) => setPrompt(e.target.value)} />
+        <span className="field-hint" data-tip={tip?.id}>{tip ? tip.text : 'Required. Sent as one argument, line breaks and quotes intact.'}</span>
       </label>
+      {isRepo && <IssuePicker key={root} root={root} onPick={(i) => (setPrompt(issueText(i)), setTitle(i.title), setIssue(i.number))} />}
       <label className="field">
         <span>Acceptance criteria</span>
         <textarea rows={2} value={criteria} placeholder={'e.g. GET /users?page=2 returns 20 items\nnpm test passes'} onChange={(e) => setCriteria(e.target.value)} />
         <span className="field-hint">Optional. Included in the agent's prompt and shown again when you review the work.{kind.template.includes('{criteria}') ? '' : ` The ${kind.name} kind doesn't use them.`}</span>
       </label>
+      {checks.length > 0 && kind.template.includes('{criteria}') && (
+        <div className="check-chips" role="group" aria-label="Checks from this project's scripts">
+          {checks.map((c) => {
+            const on = criteria.split('\n').some((l) => l.trim() === c)
+            return (
+              <button key={c} type="button" className={`starter${on ? ' on' : ''}`} aria-pressed={on} title={on ? 'Take it out of the acceptance criteria' : 'Add it to the acceptance criteria'} onClick={() => setCriteria((t) => toggleLine(t, c))}>
+                {on ? <Check size={11} /> : <Plus size={11} />} {c}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <KindPicker kinds={kinds} value={kind} onChange={pickKind} root={projectRoot} />
+      {/* a new agent clears the mode, so a read-only kind picks that agent's read-only mode again */}
+      <AgentOptionsFields part="who" value={options} onChange={setAgentOptions} folder={root} />
+      {kind.readOnly && !getAgent(options.agent).readOnlyMode && <div className="hint">{getAgent(options.agent).name} has no read-only mode: the prompt asks it not to change anything, and its normal approvals still apply.</div>}
       {isRepo && !kind.readOnly && (
         <div className="field compare-agents">
           <span>Also run it on</span>

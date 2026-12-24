@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Factory, Files, GitBranch, ListChecks, Network, NotebookPen, Play, Satellite, Server, SquareKanban } from 'lucide-react'
+import { Factory, Files, GitBranch, ListChecks, Network, NotebookPen, Play, Satellite, Server, SquareKanban, SquareTerminal } from 'lucide-react'
 import { whenDockReady } from '../dock/dockApi'
 import { openMissionControl } from '../dock/MissionControlPanel'
 import { openDiagrams } from '../dock/DiagramPanel'
@@ -13,6 +13,7 @@ import { useViewBadges, type ViewBadge } from '../state/attention'
 
 /** Left sidebar views; agents, skills and workflows are tabs of the right sidebar (RightPanel.tsx). */
 export const VIEW_META: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ size?: number }> }> = [
+  { id: 'sessions', label: 'Sessions', icon: SquareTerminal },
   { id: 'explorer', label: 'Explorer', icon: Files },
   { id: 'runtimes', label: 'Runtimes', icon: Play },
   { id: 'factory', label: 'Factory', icon: Factory },

@@ -1241,6 +1241,9 @@ const workspace: DocPage = {
             <tbody>
               <tr><td>All commands</td><td><code>Cmd+Shift+P</code></td><td><code>Ctrl+Shift+P</code></td></tr>
               <tr><td>Quick open a file</td><td><code>Cmd+P</code></td><td><code>Ctrl+Alt+P</code></td></tr>
+              <tr><td>New session (an agent or a shell)</td><td><code>Cmd+N</code></td><td><code>Ctrl+Shift+N</code></td></tr>
+              <tr><td>Go to session 1 … 9</td><td><code>Ctrl+1</code> … <code>Ctrl+9</code></td><td><code>Alt+1</code> … <code>Alt+9</code></td></tr>
+              <tr><td>Next / previous session</td><td><code>Ctrl+Tab</code> / <code>Ctrl+Shift+Tab</code></td><td><code>Ctrl+Tab</code> / <code>Ctrl+Shift+Tab</code></td></tr>
               <tr><td>New terminal</td><td><code>Cmd+T</code></td><td><code>Ctrl+Shift+T</code></td></tr>
               <tr><td>Split right / down</td><td><code>Cmd+D</code> / <code>Cmd+Shift+D</code></td><td><code>Ctrl+Shift+D</code> / <code>Ctrl+Alt+Shift+D</code></td></tr>
               <tr><td>Find in terminal</td><td><code>Cmd+F</code></td><td><code>Ctrl+Shift+F</code></td></tr>
@@ -1256,6 +1259,10 @@ const workspace: DocPage = {
               <tr><td>Settings</td><td><code>Cmd+,</code></td><td><code>Ctrl+,</code></td></tr>
             </tbody>
           </table>
+          <p>
+            Used to the sldev CLI? Turn on <b>CLI keys</b> in Settings → Terminal: <code>Ctrl-b</code>, then one key (<code>c</code> new session,{' '}
+            <code>1</code>–<code>9</code> go to, <code>n</code>/<code>p</code> next and previous). The status bar lists them all.
+          </p>
         </>
       )
     },

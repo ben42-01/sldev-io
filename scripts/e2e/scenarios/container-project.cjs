@@ -12,7 +12,7 @@ module.exports = async (h) => {
   const read = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
   const setting = { kind: 'docker', container: 'shop-web-1', mounts: [{ host: h.fixture, inside: '/workspace' }], user: '1000:1000' }
   await h.js(`window.api.store.set('projectTargets', ${JSON.stringify({ targets: { [h.fixture]: setting } })})`)
-  await h.openFixture()
+  await h.openFixture({ activeView: 'explorer' })
 
   const hint = () => h.js(`document.querySelector('.project-hint[data-target="docker"]')?.textContent ?? ''`)
   h.expect((await h.until(async () => (await hint()).includes("isn't running"))) !== false, 'the hint says the container is stopped')

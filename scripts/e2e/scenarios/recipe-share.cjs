@@ -46,8 +46,8 @@ module.exports = async (h) => {
 
   // "another project": the recipe and the agent are gone
   fs.rmSync(sldev, { recursive: true, force: true })
+  // the sidebar comes back on the view it was on: Factory
   await h.reload()
-  await h.click('.activitybar button[title^="Factory"]')
   await h.wait(600)
   const importDialog = async (text) => {
     await h.click('.side-head button[aria-label="Import a recipe"]')

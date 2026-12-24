@@ -75,6 +75,11 @@ export function SettingsPanel(): React.JSX.Element {
           <input className="mono" value={shell} placeholder={window.api.platform === 'win32' ? 'powershell.exe' : '/bin/zsh'} onChange={(e) => setShell(e.target.value)} onBlur={() => updateSettings({ shell: shell.trim() || null })} />
           <span className="field-hint">Empty uses the system default. Applies to new terminals.</span>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={!!s.prefixKeys} onChange={(e) => updateSettings({ prefixKeys: e.target.checked })} />
+          <span>CLI keys: Ctrl-b, then one key, as in the sldev CLI</span>
+        </label>
+        <span className="field-hint">The status bar lists the keys after Ctrl-b. Leave it off if you use tmux in these terminals, or press Ctrl-b twice to send it on.</span>
       </section>
       <section>
         <h3>Editor</h3>

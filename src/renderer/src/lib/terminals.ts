@@ -6,6 +6,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import { workspace } from '../state/workspace'
 import { shellQuote, type ShellKind } from './paths'
+import { withoutInternals } from '@shared/agents'
 import { commandText } from './agents'
 import { containerToStart } from '@shared/containers'
 
@@ -604,7 +605,7 @@ async function startPty(s: Session): Promise<void> {
  * drew as a staircase; long prompts are cut to a few lines (the whole brief is in the mission details).
  */
 function shownCommand(s: Session, oneLine = false): string {
-  const lines = (s.displayCommand ?? commandText(s.command)).split(/\r?\n/)
+  const lines = (s.displayCommand ?? commandText(Array.isArray(s.command) ? withoutInternals(s.command) : s.command)).split(/\r?\n/)
   if (oneLine) return lines.length > 1 ? `${lines[0]} …` : lines[0]
   const keep = 4
   return lines.length > keep ? [...lines.slice(0, keep), `… ${lines.length - keep} more lines`].join('\r\n') : lines.join('\r\n')

@@ -4,6 +4,8 @@ import { DEFAULT_SETTINGS } from '@shared/types'
 import { visibleTerminalIds, activeTerminalId, closeActive, openPanel, openTerminal, splitActive } from '../dock/dockApi'
 import { isRightView, pickRootFolder, preferredEditor, refreshBranch, setRootFolder, updateSettings, workspace, type ViewId } from '../state/workspace'
 import { showPicker, type PickItem } from '../state/picker'
+import { showNewSession } from './newSession'
+import { cycleSession, goToSession, sessionRows } from '../state/sessions'
 import { showPrPicker } from '../state/pullRequests'
 import { openSetup } from '../state/setup'
 import { checkForUpdates, openSponsor, reportBug } from '../state/updates'
@@ -35,6 +37,8 @@ export interface Command {
   id: string
   title: string
   category?: string
+  /** a shortcut only, left out of the palette */
+  hidden?: boolean
   /** e.g. { mac: 'Cmd+T', other: 'Ctrl+Shift+T' } */
   keys?: { mac: string; other: string }
   /** shortcut only fires (and is only swallowed) when this returns true */
@@ -78,7 +82,8 @@ const VIEWS: Array<[ViewId, string]> = [
   ['factory', 'Factory'],
   ['overview', 'Overview'],
   ['context', 'Project Context'],
-  ['git', 'Git']
+  ['git', 'Git'],
+  ['sessions', 'Sessions']
 ]
 
 export function showView(view: ViewId): void {
@@ -89,8 +94,7 @@ export function showView(view: ViewId): void {
     return
   }
   if (w.activeView === view && w.sidebarVisible) return
-  workspace.set({ activeView: view })
-  if (!w.sidebarVisible) updateSettings({ sidebarVisible: true })
+  updateSettings({ activeView: view, sidebarVisible: true })
 }
 
 function changeFontSize(delta: number | null): void {
@@ -101,7 +105,7 @@ function changeFontSize(delta: number | null): void {
 }
 
 export function showCommandPalette(): void {
-  const cmds = [...staticCommands().filter((c) => c.id !== 'palette.show'), ...dynamicCommands()]
+  const cmds = [...staticCommands().filter((c) => c.id !== 'palette.show' && !c.hidden), ...dynamicCommands()]
   showPicker({
     placeholder: 'Type a command…',
     items: cmds.map((c): PickItem => ({ id: c.id, label: c.title, category: c.category, kbd: shortcutLabel(c), run: c.run }))
@@ -155,6 +159,12 @@ export function showBranchPicker(): void {
   })
 }
 
+function togglePrefixKeys(): void {
+  const on = !workspace.get().prefixKeys
+  updateSettings({ prefixKeys: on })
+  toast(on ? 'CLI keys on: press Ctrl-b, then a key. The status bar lists them.' : 'CLI keys off.')
+}
+
 export function openSettings(): void {
   openPanel('settings', 'settings', 'Settings')
 }
@@ -174,6 +184,14 @@ export function staticCommands(): Command[] {
   return [
     { id: 'palette.show', title: 'Show all commands', keys: { mac: 'Cmd+Shift+P', other: 'Ctrl+Shift+P' }, run: showCommandPalette },
     { id: 'quickopen', category: 'Go', title: 'Quick open file…', keys: { mac: 'Cmd+P', other: 'Ctrl+Alt+P' }, run: showQuickOpen },
+    { id: 'sessions.new', category: 'Sessions', title: 'New session (an agent or a shell)', keys: { mac: 'Cmd+N', other: 'Ctrl+Shift+N' }, run: () => showNewSession() },
+    { id: 'sessions.next', category: 'Sessions', title: 'Next session', keys: { mac: 'Ctrl+Tab', other: 'Ctrl+Tab' }, run: () => cycleSession(1) },
+    { id: 'sessions.prev', category: 'Sessions', title: 'Previous session', keys: { mac: 'Ctrl+Shift+Tab', other: 'Ctrl+Shift+Tab' }, run: () => cycleSession(-1) },
+    // macOS types characters with Option+number
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+      (n): Command => ({ id: `sessions.${n}`, title: `Go to session ${n}`, hidden: true, keys: { mac: `Ctrl+${n}`, other: `Alt+${n}` }, when: () => sessionRows().length >= n, run: () => void goToSession(n) })
+    ),
+    { id: 'keys.prefix', category: 'Sessions', title: 'Toggle CLI keys (Ctrl-b, then one key)', run: togglePrefixKeys },
     { id: 'terminal.new', category: 'Terminal', title: 'New terminal', keys: { mac: 'Cmd+T', other: 'Ctrl+Shift+T' }, run: () => openTerminal() },
     { id: 'terminal.splitRight', category: 'Terminal', title: 'Split terminal right', keys: { mac: 'Cmd+D', other: 'Ctrl+Shift+D' }, run: () => splitActive('right') },
     { id: 'terminal.splitDown', category: 'Terminal', title: 'Split terminal down', keys: { mac: 'Cmd+Shift+D', other: 'Ctrl+Alt+Shift+D' }, run: () => splitActive('below') },
