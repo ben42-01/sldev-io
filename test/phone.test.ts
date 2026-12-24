@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { findAgent } from '../src/shared/agents'
+import type { FactoryRun } from '../src/shared/factory'
+import { buildRecap } from '../src/shared/recap'
+import type { Mission } from '../src/shared/types'
 import {
   allows,
   COMMANDS,
@@ -10,12 +13,17 @@ import {
   helpText,
   inQuiet,
   maskSecrets,
+  menuCommands,
+  missionText,
   pairCodeFrom,
   parseCommand,
   phoneSettings,
   plainText,
   quietSummary,
+  recapRange,
+  recapText,
   resolveRef,
+  runsText,
   screenLines,
   telegramText,
   YES_NO
@@ -131,7 +139,7 @@ describe('phone: commands', () => {
   })
 
   it('has no command that pushes, merges, deletes or runs a shell', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['continue', 'launch', 'missions', 'reply', 'saved', 'screen', 'status', 'stop'])
+    expect(Object.keys(COMMANDS).sort()).toEqual(['continue', 'launch', 'missions', 'new', 'recap', 'reply', 'runs', 'saved', 'screen', 'show', 'status', 'stop'])
   })
 
   it('finds a mission by list number or id prefix, never a guess', () => {
@@ -146,5 +154,50 @@ describe('phone: commands', () => {
   it('makes six-digit pairing codes', () => {
     expect(pairCodeFrom(42)).toBe('000042')
     expect(pairCodeFrom(1_234_567)).toBe('234567')
+  })
+})
+
+describe('phone: what /show, /recap and /runs say', () => {
+  const now = new Date(2026, 11, 24, 15).getTime()
+  const mission = (o: Partial<Mission>): Mission => ({ id: 'm-1', title: 'Fix login', prompt: '', root: '/home/me/shop', cwd: '/home/me/shop', options: { agent: 'claude' }, status: 'ended', createdAt: now, updatedAt: now, ...o })
+  const name = (): string => 'Claude Code'
+
+  it('tells one mission with counts, never file names', () => {
+    const m = mission({ stats: { files: 2, insertions: 10, deletions: 3 }, report: '## Summary\nFixed the redirect. More detail.' })
+    expect(missionText(m, 'Claude Code', 'ended')).toBe('Fix login\nended · Claude Code · shop\n2 files changed, +10 −3\n\nFixed the redirect.')
+    // a terminal screen kept as the report isn't what the agent said
+    expect(missionText({ ...m, reportFrom: 'terminal' }, 'Claude Code', 'ended')).not.toContain('redirect')
+  })
+
+  it('puts what is blocked first in a recap, and caps it', () => {
+    const list = [mission({}), mission({ id: 'm-2', title: 'Add cart', status: 'needs-input' })]
+    const text = recapText(buildRecap(list, now - 1000, now), 'today', name)
+    expect(text.indexOf('Add cart')).toBeLessThan(text.indexOf('Fix login'))
+    const many = Array.from({ length: 20 }, (_, i) => mission({ id: `m-${i}`, title: `T${i}` }))
+    expect(recapText(buildRecap(many, now - 1000, now), 'today', name)).toContain('…and 5 more')
+    expect(recapText(buildRecap([], now - 1000, now), 'week', name)).toBe('This week: no missions.')
+  })
+
+  it('knows the recap ranges, and guesses none', () => {
+    expect([recapRange(undefined), recapRange('Week'), recapRange('month')]).toEqual(['today', 'week', null])
+  })
+
+  it('says how far a run is and what waits at the desk', () => {
+    const run = (status: string, ship: string): FactoryRun =>
+      ({ id: 'r', intent: 'Rate limits', root: '/x', status, updatedAt: now, recipe: { name: 'Feature', nodes: [{ id: 'build' }, { id: 'ship' }] }, nodes: { build: { status: 'done' }, ship: { status: ship } } }) as unknown as FactoryRun
+    expect(runsText([run('running', 'approval')])).toBe('• Rate limits\n  Feature · 1 of 2 stages done · waits for you at the desk: ship')
+    expect(runsText([run('paused', 'pending')])).toContain('paused')
+    expect(runsText([run('done', 'done')])).toBe('No factory runs are going.')
+  })
+
+  it("offers in Telegram's menu only what the level allows, in a form Telegram takes", () => {
+    const names = (l: 'notify' | 'operate'): string[] => menuCommands(l).map((c) => c.command)
+    expect(names('notify')).toContain('recap')
+    expect(names('notify')).not.toContain('new')
+    expect(names('operate')).toContain('new')
+    for (const c of menuCommands('operate')) {
+      expect(c.command).toMatch(/^[a-z0-9_]{1,32}$/)
+      expect(c.description.length).toBeLessThanOrEqual(256)
+    }
   })
 })

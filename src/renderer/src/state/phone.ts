@@ -4,16 +4,24 @@ import {
   findAnswer,
   fingerprint,
   maskSecrets,
+  missionText,
   type PhoneAlert,
   type PhoneEventKind,
   type PhoneReply,
   type PhoneRequest,
+  recapText,
+  runsText,
   screenLines
 } from '@shared/phone'
+import { renderKind } from '@shared/missionKinds'
+import { buildRecap, recapStart } from '@shared/recap'
 import type { Mission } from '@shared/types'
+import { basename } from '../lib/paths'
 import { terminalTail, writeToTerminal } from '../lib/terminals'
 import { getAgent } from './agents'
-import { continueOnAgent, getMission, isLive, missions, stopMission, update } from './missions'
+import { factory } from './factory'
+import { getKind } from './missionKinds'
+import { continueOnAgent, getMission, isLive, missions, startMission, stopMission, update } from './missions'
 import { getSaved, launchSavedById, saved, savedTitle } from './savedMissions'
 import { workspace } from './workspace'
 
@@ -86,6 +94,9 @@ function trail(id: string, action: string): void {
   update(id, { remote: [...(m.remote ?? []).slice(-19), { at: Date.now(), action }], activity: `${action} (from your phone)`, activityAt: Date.now() })
 }
 
+/** Starting can take minutes (a big worktree, a cold container) and main waits 30 s: past this, say it's still going. */
+const START_WAIT = 20_000
+
 async function answer(r: PhoneRequest): Promise<PhoneReply> {
   if (r.action === 'status') {
     const live = visible().filter((m) => isLive(m.status))
@@ -108,16 +119,54 @@ async function answer(r: PhoneRequest): Promise<PhoneReply> {
     await launchSavedById(r.id)
     return { text: `Launched: ${savedTitle(s)}` }
   }
+  if (r.action === 'recap') {
+    const now = Date.now()
+    return { text: recapText(buildRecap(visible(), recapStart(r.range, now), now), r.range, (id) => getAgent(id).name) }
+  }
+  if (r.action === 'runs') return { text: runsText(factory.get().runs) }
+  if (r.action === 'new') {
+    const root = workspace.get().rootFolder
+    if (!root) return { text: 'No project is open in sldev-io.', error: true }
+    // always its own worktree: nobody is at the desk to see it change the checkout
+    if (!(await window.api.git.isRepo(root))) return { text: `${basename(root)} isn't a git repository, so a mission can't get its own worktree. Start this one at the desk.`, error: true }
+    const agent = getAgent(workspace.get().defaultAgent)
+    return { text: `${r.brief}\n\nStart this with ${agent.name} in ${basename(root)}, in a new worktree?`, draft: { brief: r.brief, root, agent: agent.id } }
+  }
+  if (r.action === 'start') {
+    const { brief, root, agent } = r.draft
+    const kind = getKind('build')
+    const title = brief.trim().split('\n')[0].slice(0, 60)
+    const started = startMission({
+      prompt: renderKind(kind, { title, brief, criteria: '', worktree: true }),
+      brief,
+      title,
+      root,
+      options: { agent },
+      worktree: true,
+      kind: { id: kind.id, name: kind.name, readOnly: kind.readOnly }
+    }).then((m) => {
+      trail(m.id, 'Started')
+      return m
+    })
+    const m = await Promise.race([started, new Promise<null>((done) => setTimeout(() => done(null), START_WAIT))])
+    if (m) return { text: `Started: ${title}`, mission: { id: m.id, title, live: true, canReply: false } }
+    started.catch((e: Error) => phoneAlert('failed', `Couldn't start: ${title}`, e.message))
+    return { text: `Still starting: ${title}. /status shows it once it runs.` }
+  }
 
   if (!('id' in r)) return { text: 'Unknown request.', error: true }
   const m = getMission(r.id)
   if (!m) return { text: 'That mission is gone.', error: true }
   const panel = missions.get().panels[m.id]
 
+  const about = (): PhoneReply['mission'] => ({ id: m.id, title: m.title, live: !!panel && isLive(m.status), canReply: canReply(m, screenOf(m)) })
+
   switch (r.action) {
+    case 'show':
+      return { text: missionText(m, getAgent(m.options.agent).name, STATUS_WORD[m.status] ?? m.status), mission: about() }
     case 'screen': {
       const lines = screenOf(m).slice(-30)
-      return { text: lines.length ? `${line(m)}\n\n${lines.join('\n')}` : `${line(m)}\n\nIts terminal isn't open.` }
+      return { text: lines.length ? `${line(m)}\n\n${lines.join('\n')}` : `${line(m)}\n\nIts terminal isn't open.`, mission: about() }
     }
     case 'approve':
     case 'deny': {

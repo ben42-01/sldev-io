@@ -1583,7 +1583,9 @@ const phone: DocPage = {
               <tr>
                 <td>Notify only</td>
                 <td>
-                  Alerts, <code>/status</code>, <code>/missions</code>, <code>/screen &lt;n&gt;</code>. Nothing reaches an agent.
+                  Alerts, <code>/status</code>, <code>/missions</code>, <code>/show &lt;n&gt;</code> one mission, <code>/screen &lt;n&gt;</code>,{' '}
+                  <code>/recap</code> (or <code>/recap standup</code>, <code>/recap week</code>) and <code>/runs</code> for factory runs. Nothing
+                  reaches an agent.
                 </td>
               </tr>
               <tr>
@@ -1596,16 +1598,21 @@ const phone: DocPage = {
               <tr>
                 <td>Operate</td>
                 <td>
-                  <code>/saved</code>, <code>/launch &lt;n&gt;</code> a saved mission, and <code>/stop &lt;n&gt;</code> a running one (its folder
+                  <code>/new &lt;what to do&gt;</code>, <code>/saved</code>, <code>/launch &lt;n&gt;</code> a saved mission, and <code>/stop &lt;n&gt;</code> a running one (its folder
                   and work stay).
                 </td>
               </tr>
             </tbody>
           </table>
           <p>
-            <code>&lt;n&gt;</code> is the number from the last <code>/status</code> or <code>/missions</code> list. <code>/help</code> lists what
-            your level allows. <b>Pause phone control</b> (in Settings, the project menu or the command palette) refuses every command and keeps
+            <code>&lt;n&gt;</code> is the number from the last <code>/status</code> or <code>/missions</code> list; the
+            numbered buttons under a list open that mission. Telegram's own command menu and <code>/help</code> list what your level allows. <b>Pause phone control</b> (in Settings, the project menu or the command palette) refuses every command and keeps
             the alerts coming.
+          </p>
+          <p>
+            <code>/new Fix the typo on the login page</code> starts a mission in the project that's open in sldev-io, with your default agent and
+            its normal permission prompts, always in a new worktree. The bot first shows what it will start, and nothing runs until you tap{' '}
+            <b>Start</b>.
           </p>
           <Note>
             Whatever the level, nothing from a phone pushes, merges, deletes, runs a shell command or changes settings. Those commands don't
@@ -1630,7 +1637,7 @@ const phone: DocPage = {
           </p>
           <p>
             <b>Reply…</b> (or <code>/reply</code>) types one line into an agent that is waiting for you, then presses Enter. It never types into a
-            menu. Every action from the phone is shown on the mission's card, such as "Approved from your phone".
+            menu. Telegram's own Reply on an alert does the same. Every action from the phone is shown on the mission's card, such as "Approved from your phone".
           </p>
         </>
       )

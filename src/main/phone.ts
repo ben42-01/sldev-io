@@ -6,16 +6,19 @@ import {
   eventOn,
   helpText,
   inQuiet,
+  menuCommands,
   pairCodeFrom,
   parseCommand,
   type PhoneAlert,
   type PhoneChannel,
+  type PhoneDraft,
   type PhoneLevel,
   type PhoneReply,
   type PhoneRequest,
   type PhoneSettings,
   plainText,
   quietSummary,
+  recapRange,
   resolveRef,
   telegramText
 } from '@shared/phone'
@@ -64,7 +67,19 @@ let pollError = ''
 let botName = ''
 let pairCode: { code: string; until: number; tries: number } | null = null
 /** button tokens → what they act on (callback_data is limited to 64 bytes) */
-const tokens = new Map<string, { missionId: string; fingerprint?: string; title: string; at: number }>()
+interface ButtonToken {
+  missionId: string
+  title: string
+  fingerprint?: string
+  draft?: PhoneDraft
+  until: number
+}
+const tokens = new Map<string, ButtonToken>()
+const DAY = 86_400_000
+/** a Start or Stop that waits for its confirmation */
+const CONFIRM = 10 * 60_000
+/** messages about one mission: replying to one in Telegram answers that mission */
+const aboutMission = new Map<number, { missionId: string; title: string }>()
 /** the last numbered lists, so "/screen 2" means the second line of the last /status or /missions */
 let lastMissions: string[] = []
 let lastSaved: string[] = []
@@ -121,8 +136,12 @@ export function newPairCode(): string {
 }
 
 export async function unpair(): Promise<void> {
+  // not waited for: unpairing works offline too
+  void showMenu(false)
   pairing = null
   pendingReply = null
+  tokens.clear()
+  aboutMission.clear()
   await setSecret(SECRET.pairing, null)
 }
 
@@ -156,6 +175,7 @@ async function restartPolling(): Promise<void> {
   } catch (e) {
     pollError = (e as Error).message
   }
+  void showMenu()
   let offset = 0
   while (!ctl.signal.aborted) {
     try {
@@ -177,14 +197,59 @@ async function restartPolling(): Promise<void> {
 export function phoneSettingsChanged(): void {
   const want = !!deps?.settings().telegram && hasSecret(SECRET.telegram)
   if (want !== !!polling) void restartPolling()
+  else if (want) void showMenu()
+}
+
+/** the level the paired chat's command menu was last set for */
+let menuFor: string | null = null
+
+/** Telegram's own command menu (the / button), for the paired chat only and with only what its level allows. */
+async function showMenu(on = true): Promise<void> {
+  if (!pairing || !deps) return
+  const key = on ? `${pairing.chatId}:${deps.settings().level}` : null
+  if (key === menuFor) return
+  menuFor = key
+  const scope = { type: 'chat', chat_id: pairing.chatId }
+  // only a convenience: typed commands work without it
+  await (on ? tg('setMyCommands', { commands: menuCommands(deps.settings().level), scope }) : tg('deleteMyCommands', { scope })).catch(() => {
+    menuFor = null
+  })
 }
 
 const fromPaired = (chatId: number | undefined, userId: number | undefined): boolean => !!pairing && chatId === pairing.chatId && userId === pairing.userId
 
-async function send(text: string, extra: Record<string, unknown> = {}): Promise<void> {
+async function send(text: string, extra: Record<string, unknown> = {}, about?: { missionId: string; title: string }): Promise<void> {
   if (!pairing) return
-  await tg('sendMessage', { chat_id: pairing.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
+  const sent = await tg<{ message_id?: number }>('sendMessage', { chat_id: pairing.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
+  if (!about || !sent?.message_id) return
+  aboutMission.set(sent.message_id, about)
+  if (aboutMission.size > 300) aboutMission.delete(aboutMission.keys().next().value!)
 }
+
+interface Button {
+  text: string
+  callback_data: string
+}
+
+function newToken(t: Omit<ButtonToken, 'until'>, life = DAY): string {
+  const token = randomBytes(6).toString('base64url')
+  tokens.set(token, { ...t, until: Date.now() + life })
+  for (const [k, v] of tokens) if (tokens.size > 300 || Date.now() > v.until) tokens.delete(k)
+  return token
+}
+
+/** The buttons a mission gets under a message about it, as far as the level goes. */
+function missionButtons(m: NonNullable<PhoneReply['mission']>, s: PhoneSettings): Button[] {
+  const token = newToken({ missionId: m.id, title: m.title })
+  const may = (l: PhoneLevel): boolean => allows(s.level, l) && !s.paused
+  return [
+    ...(may('respond') && m.canReply ? [{ text: 'Reply…', callback_data: `rp:${token}` }] : []),
+    { text: 'Screen', callback_data: `sc:${token}` },
+    ...(may('operate') && m.live ? [{ text: 'Stop…', callback_data: `st:${token}` }] : [])
+  ]
+}
+
+const BUTTON_LEVEL: Record<string, PhoneLevel> = { sh: 'notify', sc: 'notify', no: 'notify', ap: 'respond', dn: 'respond', rp: 'respond', st: 'operate', sy: 'operate', go: 'operate' }
 
 async function onUpdate(u: Update): Promise<void> {
   if (!deps) return
@@ -211,20 +276,37 @@ async function onUpdate(u: Update): Promise<void> {
     pairing = { userId: msg.from.id, chatId: msg.chat.id, name: msg.from.username ? `@${msg.from.username}` : (msg.from.first_name ?? 'Telegram') }
     await setSecret(SECRET.pairing, JSON.stringify(pairing))
     await send(`Paired with sldev-io. ${escapeHtml(helpText(s.level, s.paused))}`)
+    void showMenu()
     return
   }
   if (!fromPaired(msg.chat.id, msg.from?.id)) return
-  await onCommand(text, s)
+  await onCommand(text, s, msg.reply_to_message?.message_id)
 }
 
 async function onButton(data: string, message: { message_id: number; chat: { id: number } } | undefined, s: PhoneSettings): Promise<void> {
   const [kind, token] = data.split(':')
   const t = tokens.get(token)
-  if (!t) return void send('That button has expired. Send /status for what is live now.')
-  const needed: PhoneLevel = kind === 'sc' ? 'notify' : 'respond'
+  const needed = BUTTON_LEVEL[kind]
+  if (!needed) return
+  if (!t || Date.now() > t.until) return void send('That button has expired. Send /status for what is live now.')
   if (s.paused && needed !== 'notify') return void send('Phone control is paused in sldev-io. Alerts still arrive.')
   if (!allows(s.level, needed)) return void send(levelText(needed))
-  if (kind === 'sc') return void reply(await deps!.ask({ action: 'screen', id: t.missionId }))
+  const noButtons = async (): Promise<void> => {
+    if (message) await tg('editMessageReplyMarkup', { chat_id: message.chat.id, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => undefined)
+  }
+  if (kind === 'sh' || kind === 'sc') return void reply(await deps!.ask({ action: kind === 'sh' ? 'show' : 'screen', id: t.missionId }))
+  if (kind === 'st') {
+    const yes = newToken({ missionId: t.missionId, title: t.title }, CONFIRM)
+    return void send(`Stop <b>${escapeHtml(t.title)}</b>? Its folder and work stay.`, { reply_markup: { inline_keyboard: [[{ text: 'Stop it', callback_data: `sy:${yes}` }, { text: 'Keep it running', callback_data: `no:${yes}` }]] } })
+  }
+  if (kind === 'sy' || kind === 'go' || kind === 'no') {
+    // used up before anything happens, so a second tap can't do it twice
+    tokens.delete(token)
+    await noButtons()
+    if (kind === 'no') return void send(t.draft ? 'Not started.' : 'Left running.')
+    if (kind === 'sy') return void reply(await deps!.ask({ action: 'stop', id: t.missionId }))
+    return t.draft ? void reply(await deps!.ask({ action: 'start', draft: t.draft })) : undefined
+  }
   if (kind === 'rp') {
     pendingReply = { missionId: t.missionId, title: t.title, until: Date.now() + 10 * 60_000 }
     return void send(`Send your reply to <b>${escapeHtml(t.title)}</b> as your next message.`, { reply_markup: { force_reply: true } })
@@ -234,7 +316,7 @@ async function onButton(data: string, message: { message_id: number; chat: { id:
   // the buttons go once the prompt is answered, so a second tap can't land on a later question
   if (!r.error && message) {
     tokens.delete(token)
-    await tg('editMessageReplyMarkup', { chat_id: message.chat.id, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => undefined)
+    await noButtons()
   }
   await reply(r, message?.message_id)
 }
@@ -246,7 +328,29 @@ const levelText = (needed: PhoneLevel): string =>
 const fit = (text: string): string => (text.length > 3900 ? `…${text.slice(-3899)}` : text)
 
 async function reply(r: PhoneReply, replyTo?: number): Promise<void> {
-  await send(escapeHtml(fit(r.text)), replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {})
+  const s = deps!.settings()
+  const rows: Button[][] = []
+  if (r.mission) rows.push(missionButtons(r.mission, s))
+  if (r.draft) {
+    const token = newToken({ missionId: '', title: '', draft: r.draft }, CONFIRM)
+    rows.push([{ text: 'Start', callback_data: `go:${token}` }, { text: 'Cancel', callback_data: `no:${token}` }])
+  }
+  await send(
+    escapeHtml(fit(r.text)),
+    {
+      ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
+      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
+    },
+    r.mission && { missionId: r.mission.id, title: r.mission.title }
+  )
+}
+
+/** A numbered list of missions, with a button per number: tapping beats typing /show 3. */
+async function replyList(r: PhoneReply): Promise<void> {
+  const buttons = (r.items ?? []).map((it, i) => ({ text: String(i + 1), callback_data: `sh:${newToken({ missionId: it.id, title: it.line })}` }))
+  const rows: Button[][] = []
+  while (buttons.length) rows.push(buttons.splice(0, 5))
+  await send(escapeHtml(fit(numbered(r).text)), rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
 }
 
 function numbered(r: PhoneReply): PhoneReply {
@@ -254,13 +358,14 @@ function numbered(r: PhoneReply): PhoneReply {
   return { ...r, text: [r.text, ...r.items.map((it, i) => `${i + 1}. ${it.line}`)].join('\n') }
 }
 
-async function onCommand(text: string, s: PhoneSettings): Promise<void> {
+async function onCommand(text: string, s: PhoneSettings, repliedTo?: number): Promise<void> {
   const d = deps!
   const c = parseCommand(text)
   if (!c) {
-    if (pendingReply && Date.now() < pendingReply.until) {
-      const to = pendingReply
-      pendingReply = null
+    // a reply to a message about a mission is for that mission, whatever Reply button was tapped before
+    const to = (repliedTo !== undefined && aboutMission.get(repliedTo)) || (pendingReply && Date.now() < pendingReply.until ? pendingReply : null)
+    pendingReply = null
+    if (to) {
       if (s.paused) return void send('Phone control is paused in sldev-io. Alerts still arrive.')
       if (!allows(s.level, 'respond')) return void send(levelText('respond'))
       return void reply(await d.ask({ action: 'reply', id: to.missionId, text }))
@@ -282,13 +387,24 @@ async function onCommand(text: string, s: PhoneSettings): Promise<void> {
     case 'missions': {
       const r = await d.ask({ action: c.cmd })
       lastMissions = r.items?.map((i) => i.id) ?? []
-      return void reply(numbered(r))
+      return void replyList(r)
+    }
+    case 'runs':
+      return void reply(await d.ask({ action: 'runs' }))
+    case 'recap': {
+      const range = recapRange(c.args[0])
+      return range ? void reply(await d.ask({ action: 'recap', range })) : void send(`Usage: ${escapeHtml(def.usage)}`)
+    }
+    case 'new': {
+      const brief = [c.args[0], c.rest].filter(Boolean).join(' ')
+      return brief ? void reply(await d.ask({ action: 'new', brief })) : void send(`Usage: ${escapeHtml(def.usage)}. For example: /new Fix the typo on the login page`)
     }
     case 'saved': {
       const r = await d.ask({ action: 'saved' })
       lastSaved = r.items?.map((i) => i.id) ?? []
       return void reply(numbered(r))
     }
+    case 'show':
     case 'screen':
     case 'stop': {
       const id = mission()
@@ -347,11 +463,8 @@ function flushQuiet(): void {
 
 function buttonsFor(a: PhoneAlert, s: PhoneSettings): unknown[][] {
   if (!a.missionId) return []
-  const token = randomBytes(6).toString('base64url')
-  tokens.set(token, { missionId: a.missionId, fingerprint: a.ask?.fingerprint, title: a.title, at: Date.now() })
-  // keep a day's worth, at most 300
-  for (const [k, v] of tokens) if (tokens.size > 300 || Date.now() - v.at > 86_400_000) tokens.delete(k)
-  const row: { text: string; callback_data: string }[] = []
+  const token = newToken({ missionId: a.missionId, fingerprint: a.ask?.fingerprint, title: a.title })
+  const row: Button[] = []
   const respond = allows(s.level, 'respond') && !s.paused
   if (respond && a.ask) row.push({ text: 'Approve', callback_data: `ap:${token}` }, { text: 'Deny', callback_data: `dn:${token}` })
   if (respond && a.canReply) row.push({ text: 'Reply…', callback_data: `rp:${token}` })
@@ -363,7 +476,7 @@ async function sendEverywhere(a: PhoneAlert, s: PhoneSettings): Promise<string[]
   const failed: string[] = []
   const tries: Promise<void>[] = []
   if (s.telegram && pairing && hasSecret(SECRET.telegram)) {
-    tries.push(send(telegramText(a), { reply_markup: { inline_keyboard: buttonsFor(a, s) } }).catch((e: Error) => void failed.push(`Telegram: ${e.message}`)))
+    tries.push(send(telegramText(a), { reply_markup: { inline_keyboard: buttonsFor(a, s) } }, a.missionId ? { missionId: a.missionId, title: a.title } : undefined).catch((e: Error) => void failed.push(`Telegram: ${e.message}`)))
   }
   if (s.ntfy && hasSecret(SECRET.ntfy)) tries.push(postNtfy(a).catch((e: Error) => void failed.push(`ntfy: ${e.message}`)))
   if (s.webhook && hasSecret(SECRET.webhook)) tries.push(postWebhook(a).catch((e: Error) => void failed.push(`webhook: ${e.message}`)))

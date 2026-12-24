@@ -1,3 +1,7 @@
+import type { FactoryRun } from './factory'
+import { firstLine, RECAP_GROUPS, type Recap, type RecapRange, RECAP_RANGES } from './recap'
+import type { Mission } from './types'
+
 /**
  * The phone channel (Settings → Phone): mission alerts to Telegram, ntfy or a webhook, and commands back from a
  * paired Telegram chat. This file is the pure part: settings, what an alert says, what's masked, which commands
@@ -22,9 +26,9 @@ export const PHONE_EVENTS: { kind: PhoneEventKind; label: string; on: boolean }[
 /** what the paired chat may do: read, answer agents, or also start and stop missions */
 export type PhoneLevel = 'notify' | 'respond' | 'operate'
 export const PHONE_LEVELS: { value: PhoneLevel; label: string; hint: string }[] = [
-  { value: 'notify', label: 'Notify only', hint: 'Alerts, /status, /missions and /screen. Nothing reaches an agent.' },
+  { value: 'notify', label: 'Notify only', hint: 'Alerts, and commands that only read: /status, /show, /screen, /recap, /runs. Nothing reaches an agent.' },
   { value: 'respond', label: 'Respond', hint: 'Also Approve, Deny and Reply to an agent that is waiting, and hand a mission that hit its limit to another agent.' },
-  { value: 'operate', label: 'Operate', hint: 'Also launch a saved mission and stop a running one.' }
+  { value: 'operate', label: 'Operate', hint: 'Also start a new mission, launch a saved one, and stop a running one.' }
 ]
 const RANK: Record<PhoneLevel, number> = { notify: 0, respond: 1, operate: 2 }
 export const allows = (level: PhoneLevel, needed: PhoneLevel): boolean => RANK[level] >= RANK[needed]
@@ -169,15 +173,27 @@ export interface PhoneCommand {
 export const COMMANDS: Record<string, PhoneCommand> = {
   status: { level: 'notify', usage: '/status', text: 'Missions that are live now, numbered' },
   missions: { level: 'notify', usage: '/missions', text: 'The last 10 missions, numbered' },
+  show: { level: 'notify', usage: '/show <n>', text: 'One mission: status, changes, what the agent said, with buttons' },
   screen: { level: 'notify', usage: '/screen <n>', text: "The last lines of a mission's terminal" },
+  recap: { level: 'notify', usage: '/recap [today|standup|week]', text: 'What the agents got done; today if you leave it out' },
+  runs: { level: 'notify', usage: '/runs', text: 'Factory runs that are going, and what waits for you at the desk' },
   reply: { level: 'respond', usage: '/reply <n> <text>', text: 'Type the text into a waiting agent and press Enter' },
   continue: { level: 'respond', usage: '/continue <n> <agent>', text: 'Hand a mission that hit its limit to another agent' },
+  new: { level: 'operate', usage: '/new <what to do>', text: 'Start a mission in the open project, after you confirm it' },
   saved: { level: 'operate', usage: '/saved', text: 'Saved missions you can launch, numbered' },
   launch: { level: 'operate', usage: '/launch <n>', text: 'Launch a saved mission' },
   stop: { level: 'operate', usage: '/stop <n>', text: "Stop a mission's agent; its folder and work stay" }
 }
 // /followup was the name in the design doc; it does the same as /reply
 const ALIASES: Record<string, string> = { followup: 'reply', start: 'help' }
+
+/** The commands a level allows, as Telegram's menu wants them. */
+export const menuCommands = (level: PhoneLevel): { command: string; description: string }[] => [
+  ...Object.entries(COMMANDS)
+    .filter(([, c]) => allows(level, c.level))
+    .map(([command, c]) => ({ command, description: c.text })),
+  { command: 'help', description: 'What I can do' }
+]
 
 export interface ParsedCommand {
   cmd: string
@@ -208,6 +224,7 @@ export function helpText(level: PhoneLevel, paused: boolean): string {
     ...lines,
     '',
     '<n> is the number from the last /status or /missions list.',
+    ...(allows(level, 'respond') ? ["To answer an agent, reply to its alert (Telegram's own Reply)."] : []),
     ...(higher ? ['More commands come with a higher level, set in sldev-io → Settings → Phone.'] : []),
     'Nothing is ever pushed, merged or deleted from here.'
   ].join('\n')
@@ -248,15 +265,87 @@ export interface PhoneListItem {
   line: string
 }
 
+const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
+const folder = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+/** /recap's argument; nothing means today, anything unknown null. */
+export const recapRange = (arg: string | undefined): RecapRange | null => (arg ? (RECAP_RANGES.find((r) => r.id === arg.toLowerCase())?.id ?? null) : 'today')
+
+const RECAP_MAX = 15
+
+/** A recap short enough for one message. */
+export function recapText(r: Recap, range: RecapRange, agentName: (id: string | undefined) => string): string {
+  const title = RECAP_RANGES.find((x) => x.id === range)!.label
+  if (!r.items.length) return `${title}: no missions.`
+  const many = new Set(r.items.map((i) => i.mission.root)).size > 1
+  const out = [`${title}: ${r.items.length} mission${r.items.length === 1 ? '' : 's'}${r.files ? `, +${r.insertions} −${r.deletions}` : ''}`]
+  // what needs a person first: on a phone the top is what gets read
+  const groups = [...RECAP_GROUPS].sort((a, b) => Number(b.id === 'blocked') - Number(a.id === 'blocked'))
+  let left = RECAP_MAX
+  for (const g of groups) {
+    const items = r.items.filter((i) => i.group === g.id).slice(0, left)
+    if (!items.length) continue
+    left -= items.length
+    out.push('', g.title)
+    for (const { mission: m, summary } of items) {
+      out.push(`• ${cut(m.title, 80)} (${[agentName(m.options.agent), many && folder(m.root)].filter(Boolean).join(', ')})`)
+      if (summary) out.push(`  ${cut(summary, 120)}`)
+    }
+  }
+  if (r.items.length > RECAP_MAX) out.push('', `…and ${r.items.length - RECAP_MAX} more`)
+  return out.join('\n')
+}
+
+/** One mission as /show tells it. Counts of changed files, never their names or contents. */
+export function missionText(m: Mission, agentName: string, status: string): string {
+  const said = m.reportFrom === 'terminal' ? undefined : firstLine(m.report, 400)
+  return [
+    m.title,
+    `${status} · ${agentName} · ${folder(m.root)}`,
+    m.stats?.files ? `${m.stats.files} file${m.stats.files === 1 ? '' : 's'} changed, +${m.stats.insertions} −${m.stats.deletions}` : '',
+    said ? `\n${said}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** Factory runs that aren't over: how far each is, and whether it waits for a click (which only the desk can give). */
+export function runsText(runs: FactoryRun[]): string {
+  const going = runs.filter((r) => r.status === 'running' || r.status === 'paused').sort((a, b) => b.updatedAt - a.updatedAt)
+  if (!going.length) return 'No factory runs are going.'
+  const lines = going.slice(0, 10).map((r) => {
+    const stages = r.recipe.nodes.map((n) => ({ id: n.id, status: r.nodes[n.id]?.status }))
+    const names = (s: string): string => stages.filter((n) => n.status === s).map((n) => n.id).join(', ')
+    const now = names('approval') ? `waits for you at the desk: ${names('approval')}` : r.status === 'paused' ? 'paused' : names('running') ? `working on ${names('running')}` : 'between stages'
+    return `• ${cut(r.intent.trim().split('\n')[0] || r.recipe.name, 80)}\n  ${r.recipe.name} · ${stages.filter((n) => n.status === 'done').length} of ${stages.length} stages done · ${now}`
+  })
+  return [...lines, ...(going.length > 10 ? [`…and ${going.length - 10} more`] : [])].join('\n')
+}
+
 /** What the window answers a phone request with. */
 export interface PhoneReply {
   text: string
   items?: PhoneListItem[]
   error?: boolean
+  /** the mission it is about, for the buttons under it and for a reply to it */
+  mission?: { id: string; title: string; live: boolean; canReply: boolean }
+  /** a mission /new described: nothing starts until its Start button is tapped */
+  draft?: PhoneDraft
+}
+
+/** What Start will start. Fixed when it was shown, so switching projects at the desk can't change it. */
+export interface PhoneDraft {
+  brief: string
+  root: string
+  agent: string
 }
 
 export type PhoneRequest =
-  | { action: 'status' | 'missions' | 'saved' }
+  | { action: 'status' | 'missions' | 'saved' | 'runs' }
+  | { action: 'recap'; range: RecapRange }
+  | { action: 'show'; id: string }
+  | { action: 'new'; brief: string }
+  | { action: 'start'; draft: PhoneDraft }
   | { action: 'screen'; id: string }
   | { action: 'approve' | 'deny'; id: string; fingerprint: string }
   | { action: 'reply'; id: string; text: string }
