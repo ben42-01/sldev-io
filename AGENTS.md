@@ -327,7 +327,8 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   strangers get no reply. Levels (notify < respond < operate) are set only in the app. Whatever the level, nothing from a phone
   pushes, merges, deletes, runs a shell command or changes settings: those requests don't exist in `PhoneRequest`. Approve sends
   the agent's keys (`answers` in `src/shared/agents.ts`, plus any [y/N]) only while the screen's `fingerprint` still matches the
-  alert's, so a tap can't land on a later question; add an agent's `answers` only after checking its real prompt. Reply types one
+  alert's, so a tap can't land on a later question. `/new` only shows a draft: its Start button (one use, 10 minutes) starts it, always in a
+  new worktree and with the agent's normal permission prompts, never the unattended mode. Stop's button asks first; add an agent's `answers` only after checking its real prompt. Reply types one
   line only into an agent that's waiting (never into a menu). Every remote action is kept on the mission (`remote`) and shown on its
   card. "Pause phone control" refuses all commands and keeps alerts. Tests use a fake Bot API (`SLDEV_TELEGRAM_API`,
   scripts/e2e/scenarios/phone.cjs), never the real one.

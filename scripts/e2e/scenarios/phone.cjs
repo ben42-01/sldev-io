@@ -1,6 +1,7 @@
 // Settings → Phone with a fake Telegram Bot API on localhost: pair a chat, get "needs you" from the fake Codex's [y/N]
 // question, tap Approve and see the agent carry on; /status lists it; a used button has expired; a higher-level command
-// is refused; a stranger's messages are ignored. No real Telegram call is ever made.
+// is refused; a stranger's messages are ignored. Then /show by button, a reply to a message, /recap, /runs, and at Operate
+// /new with its Start button and Stop with its confirmation. No real Telegram call is ever made.
 const http = require('http')
 
 const PORT = 47811
@@ -17,7 +18,8 @@ function push(update) {
   queue.push({ update_id: nextUpdate++, ...update })
   if (waiter) waiter()
 }
-const say = (text, from = ME) => push({ message: { message_id: nextMessage++, text, chat: { id: from.id }, from } })
+const say = (text, from = ME, replyTo) => push({ message: { message_id: nextMessage++, text, chat: { id: from.id }, from, ...(replyTo ? { reply_to_message: { message_id: replyTo } } : {}) } })
+const menus = [] // setMyCommands bodies
 const tap = (data, messageId) => push({ callback_query: { id: `cb${nextUpdate}`, data, from: ME, message: { message_id: messageId, chat: { id: ME.id } } } })
 
 const server = http.createServer((req, res) => {
@@ -43,6 +45,9 @@ const server = http.createServer((req, res) => {
         sent.push({ ...json, message_id })
         return ok({ message_id })
       }
+      case 'setMyCommands':
+        menus.push(json)
+        return ok(true)
       default:
         return ok(true)
     }
@@ -149,6 +154,61 @@ module.exports = async (h) => {
   tap(approve.callback_data, alert.message_id)
   const expired = await h.until(() => sentSince(n).find((s) => s.text.includes('expired')), 6000)
   h.expect(!!expired, 'a used Approve button has expired')
+
+  // the numbers under a list open a mission
+  const button = (msg, text) => (msg?.reply_markup?.inline_keyboard ?? []).flat().find((b) => b.text === text)
+  const answerTo = async (act, find, ms = 8000) => {
+    const from = sent.length
+    act()
+    return h.until(() => sentSince(from).find(find), ms)
+  }
+  const list = await answerTo(() => say('/missions'), (s) => s.text.includes('Last missions'))
+  const one = button(list, '1')
+  h.expect(!!one, '/missions has a button per mission')
+  const shown = await answerTo(() => tap(one.callback_data, list.message_id), (s) => s.text.startsWith('Clean the build folder\n'))
+  h.expect(!!shown && !!button(shown, 'Screen'), 'it shows the mission, with buttons')
+  h.expect(!button(shown, 'Stop…'), 'no Stop button at the Respond level')
+
+  const recap = await answerTo(() => say('/recap'), (s) => s.text.startsWith('Today: 1 mission'))
+  h.expect(!!recap?.text.includes('Clean the build folder'), '/recap tells what was done today')
+  h.expect(!!(await answerTo(() => say('/runs'), (s) => s.text === 'No factory runs are going.')), '/runs answers')
+  h.expect(!!(await answerTo(() => say('/new Add a readme'), (s) => s.text.includes('needs the Operate level'))), '/new is refused at Respond')
+
+  // Operate: the menu follows the level
+  await h.click('.titlebar-version')
+  await h.wait(600)
+  await h.js(`[...document.querySelectorAll('.settings-nav button')].find(b => b.textContent === 'Phone')?.click()`)
+  await h.wait(300)
+  await h.js(`[...document.querySelectorAll('.phone-levels .check')].find(l => l.textContent.includes('Operate')).querySelector('input').click()`)
+  const menu = await h.until(() => menus.find((m) => m.commands.some((c) => c.command === 'new')), 6000)
+  h.expect(!!menu && menu.scope.chat_id === ME.id && !menus[0].commands.some((c) => c.command === 'new'), "Telegram's menu follows the level, for the paired chat only")
+
+  // Cancel starts nothing; Start starts once, even tapped twice
+  const count = () => h.js(`window.api.store.get('missions').then((s) => s.missions.length)`)
+  const had = await count()
+  const no = await answerTo(() => say('/new Add a readme'), (s) => s.text.includes('Start this with'))
+  h.expect(!!(await answerTo(() => tap(button(no, 'Cancel').callback_data, no.message_id), (s) => s.text === 'Not started.')), 'Cancel says so')
+  h.expect((await count()) === had, 'and nothing started')
+  const yes = await answerTo(() => say('/new Add a readme'), (s) => s.text.includes('Start this with'))
+  const started = await answerTo(() => (tap(button(yes, 'Start').callback_data, yes.message_id), tap(button(yes, 'Start').callback_data, yes.message_id)), (s) => s.text.startsWith('Started: Add a readme'), 25000)
+  h.expect(!!started, 'Start starts it')
+  await h.wait(1500)
+  h.expect((await count()) === had + 1, 'once, though Start was tapped twice')
+  const fresh = await h.js(`window.api.store.get('missions').then((s) => s.missions.find((m) => m.title === 'Add a readme'))`)
+  h.expect(!!fresh?.worktree, 'in its own worktree')
+  await h.shot('3-started')
+
+  // Telegram's own Reply on a message about a mission answers that mission, once its agent waits
+  const ready = await h.until(() => h.js(`window.api.store.get('missions').then((s) => s.missions.find((m) => m.title === 'Add a readme')?.status === 'waiting')`), 25000, 500)
+  h.expect(!!ready, 'its agent finishes its turn and waits')
+  const replied = await answerTo(() => say('now run the tests', ME, started.message_id), (s) => /^(Sent to|Not sent)/.test(s.text))
+  h.expect(!!replied?.text.startsWith('Sent to Add a readme'), `a reply to its message reaches that agent (${replied?.text})`)
+
+  // Stop asks first
+  const stop = await answerTo(() => tap(button(started, 'Stop…').callback_data, started.message_id), (s) => s.text.startsWith('Stop <b>Add a readme'))
+  h.expect(!!stop, 'Stop asks first')
+  const stopped = await answerTo(() => tap(button(stop, 'Stop it').callback_data, stop.message_id), (s) => s.text.startsWith('Stopped Add a readme'))
+  h.expect(!!stopped, 'and stops it once confirmed')
 
   server.close()
 }

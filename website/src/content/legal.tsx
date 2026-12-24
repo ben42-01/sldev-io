@@ -140,7 +140,9 @@ const privacy: LegalPage = {
         open it keeps asking Telegram for new messages to that bot, so commands from your paired chat reach it without any port being
         opened on your computer. With ntfy, the alert is posted to the ntfy server and topic you entered (ntfy.sh unless you gave your
         own); with a webhook, to the URL you entered. An alert carries the mission's title, its agent and a few lines of its terminal,
-        with anything that looks like a key or token masked; never your code, diffs or files. Telegram, ntfy and the webhook's owner can
+        with anything that looks like a key or token masked; never your code, diffs or files. When your paired chat asks, the bot also
+        answers with the titles, status and project folder names of your missions and factory runs, counts of changed lines, the first
+        lines of an agent's report, and what an agent's terminal shows (masked the same way). Telegram, ntfy and the webhook's owner can
         read what they receive (Telegram bot messages are not end-to-end encrypted). Your bot token and URLs stay encrypted on your
         computer. Nothing goes to us.
       </p>
