@@ -10,12 +10,16 @@ export interface DocSection {
   id: string
   title: string
   body: ReactNode
+  /** left out of the app's Docs tab: only for people who don't have the app yet */
+  webOnly?: boolean
 }
 
 export interface DocPage {
   id: string
   title: string
   summary: string
+  /** the summary in the app's Docs tab, when the website's doesn't fit there */
+  appSummary?: string
   /** the day the guide was added (YYYY-MM-DD): /docs marks it New for a while */
   added?: string
   /** tutorial videos on the same subject, from `tutorials` */
@@ -51,6 +55,8 @@ export interface DocGroup {
   id: string
   title: string
   blurb: string
+  /** the blurb in the app's Docs tab, when the website's doesn't fit there */
+  appBlurb?: string
   pages: DocPage[]
 }
 
@@ -1257,6 +1263,7 @@ const workspace: DocPage = {
               <tr><td>Open folder</td><td><code>Cmd+O</code></td><td><code>Ctrl+Shift+O</code></td></tr>
               <tr><td>Open the project in your editor</td><td><code>Cmd+Shift+O</code></td><td><code>Ctrl+Alt+O</code></td></tr>
               <tr><td>Settings</td><td><code>Cmd+,</code></td><td><code>Ctrl+,</code></td></tr>
+              <tr><td>Docs: these guides, inside the app (not while a terminal has the focus)</td><td><code>F1</code></td><td><code>F1</code></td></tr>
             </tbody>
           </table>
           <p>
@@ -1626,6 +1633,59 @@ const phone: DocPage = {
             exist.
           </Note>
         </>
+      )
+    },
+    {
+      id: 'try',
+      title: 'Try it in five minutes',
+      body: (
+        <>
+          <p>
+            Set <b>Only when I've been away for</b> to <b>Right away</b> and the level to <b>Operate</b>, open a project, and send these to your
+            bot. Set both back afterwards if you like.
+          </p>
+          <table className="docs-table">
+            <thead>
+              <tr><th>Send</th><th>What you should see</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>/help</code></td><td>The commands your level allows</td></tr>
+              <tr><td><code>/status</code></td><td>Your missions, numbered, with a button for each</td></tr>
+              <tr><td><code>/new Read the README and suggest one improvement. Don't change any files.</code></td><td>What it will start, and a <b>Start</b> button. Tapping it starts a real agent, which uses some of your quota</td></tr>
+              <tr><td><code>/show 1</code></td><td>One mission in detail (send <code>/status</code> first for the numbers)</td></tr>
+              <tr><td>A reply to a "needs you" alert</td><td>Your text typed into that agent</td></tr>
+              <tr><td><code>/stop 1</code></td><td>A question first, then the agent stops</td></tr>
+            </tbody>
+          </table>
+          <p>For an alert to arrive, put another window in front of sldev-io.</p>
+        </>
+      )
+    },
+    {
+      id: 'trouble',
+      title: 'If nothing arrives',
+      body: (
+        <ul>
+          <li>
+            <b>Send a test</b> works but alerts don't: sldev-io is in front, the away time hasn't passed, it's quiet hours, or that event isn't
+            ticked under <b>Send</b>.
+          </li>
+          <li>
+            The bot doesn't answer: sldev-io has to be open on your computer, and only the paired chat gets a reply. Check that <b>Settings →
+            Phone</b> says <b>Paired with</b> your name.
+          </li>
+          <li>
+            Settings shows <b>Telegram: Unauthorized</b>: the token is wrong or was revoked. Copy it again from @BotFather and save it.
+          </li>
+          <li>
+            Settings shows <b>Telegram: Conflict</b>: something else is using the same bot, such as sldev-io on another computer. Give each
+            its own bot.
+          </li>
+          <li>
+            A command is refused: it needs a higher level, or phone control is paused. A button has expired: send <code>/status</code> for
+            new ones.
+          </li>
+        </ul>
       )
     },
     {
@@ -2596,10 +2656,12 @@ const gettingStarted: DocPage = {
   title: 'Getting started',
   summary:
     'Install sldev-io, open a project, run your first mission and ship its change: the short path through the app, and which guide to read next.',
+  appSummary: 'Open a project, run your first mission and ship its change: the short path through the app, and which guide to read next.',
   sections: [
     {
       id: 'install',
       title: 'Install',
+      webOnly: true,
       body: (
         <>
           <p>
@@ -3483,7 +3545,7 @@ const docker: DocPage = {
   ]
 }
 export const docGroups: DocGroup[] = [
-  { id: 'start', title: 'Start here', blurb: 'Install it, open a project, run your first mission and ship the change.', pages: [gettingStarted, newProject] },
+  { id: 'start', title: 'Start here', blurb: 'Install it, open a project, run your first mission and ship the change.', appBlurb: 'Open a project, run your first mission and ship the change.', pages: [gettingStarted, newProject] },
   { id: 'everyday', title: 'Everyday work', blurb: 'Missions, terminals, the agents you already use and the context they share.', pages: [missions, workspace, agents, context] },
   {
     id: 'plan',

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Factory, Files, GitBranch, ListChecks, Network, NotebookPen, Play, Satellite, Server, SquareKanban, SquareTerminal } from 'lucide-react'
-import { whenDockReady } from '../dock/dockApi'
+import { BookOpen, Factory, Files, GitBranch, ListChecks, Network, NotebookPen, Play, Satellite, Server, SquareKanban, SquareTerminal } from 'lucide-react'
+import { focusPanel, whenDockReady } from '../dock/dockApi'
 import { openMissionControl } from '../dock/MissionControlPanel'
 import { openDiagrams } from '../dock/DiagramPanel'
 import { openBoard } from '../dock/BoardPanel'
+import { openDocs } from '../state/docs'
 import { useBoardItems, useStoryJobs } from '../state/board'
 import { showView, shortcutLabel, staticCommands } from '../lib/commands'
 import { updateSettings, workspace, type ViewId } from '../state/workspace'
@@ -61,6 +62,8 @@ export function ActivityBar(): React.JSX.Element {
       })}
       <div className="activity-sep" role="separator" />
       <PanelButton panelId="diagrams" label="Diagrams" title="Diagrams (code map and database schema)" icon={Network} onClick={() => openDiagrams()} />
+      {/* reopening an open tab keeps the guide it's on */}
+      <PanelButton panelId="docs" label="Docs" title={`Docs (${shortcutLabel(cmds.find((c) => c.id === 'docs.open')!)})`} icon={BookOpen} onClick={() => focusPanel('docs') || openDocs()} />
     </nav>
   )
 }

@@ -21,8 +21,12 @@ export default defineConfig({
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
-        '@shared': resolve('src/shared')
-      }
+        '@shared': resolve('src/shared'),
+        // the Docs tab renders the website's guides
+        '@website': resolve('website/src')
+      },
+      // website/ may have its own node_modules; two Reacts in one window break hooks
+      dedupe: ['react', 'react-dom']
     },
     plugins: [react()],
     define: { __SITE_URL__: JSON.stringify(siteUrl), __SOURCE_URL__: JSON.stringify(site.sourceUrl), __SPONSOR_URL__: JSON.stringify(site.sponsorUrl), __CHANGELOG__: changelog }

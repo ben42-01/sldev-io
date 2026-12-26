@@ -1,11 +1,10 @@
-import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, PlayCircle, Search } from 'lucide-react'
 import { site } from '../lib/site'
 import { docGroups, docs, tutorials, tutorialsPlaylist, type DocPage, type Tutorial } from '../content/docs'
+import { minutes, searchDocs, shortTitle, watchUrl } from '../content/docsSearch'
 
 const NEW_DAYS = 45
-
-const watchUrl = (t: Tutorial): string => `https://www.youtube.com/watch?v=${t.id}`
 
 /** A link to a tutorial on YouTube: opened there, nothing embedded here. */
 function VideoLink({ t }: { t: Tutorial }) {
@@ -20,66 +19,15 @@ function VideoLink({ t }: { t: Tutorial }) {
   )
 }
 
-/** The plain text of a guide's JSX, for search and reading time. */
-function textOf(node: ReactNode): string {
-  if (node == null || typeof node === 'boolean') return ''
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map(textOf).join(' ')
-  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children)
-  return ''
-}
-
-function minutes(page: DocPage): number {
-  const words = page.sections.map((s) => textOf(s.body)).join(' ').split(/\s+/).length
-  return Math.max(1, Math.round(words / 220))
-}
-
 function isNew(page: DocPage): boolean {
   return !!page.added && Date.now() - Date.parse(page.added) < NEW_DAYS * 86_400_000
-}
-
-interface Hit {
-  page: DocPage
-  /** sections whose title or text matched, in order */
-  sections: { id: string; title: string; snippet: string }[]
-}
-
-function snippet(text: string, at: number): string {
-  const start = Math.max(0, text.lastIndexOf(' ', Math.max(0, at - 50)) + 1)
-  const end = text.indexOf(' ', Math.min(text.length, at + 90))
-  return `${start > 0 ? '…' : ''}${text.slice(start, end < 0 ? undefined : end).trim()}${end < 0 ? '' : '…'}`
-}
-
-/** Every word of the query must appear in the guide; sections are listed where the first word does. */
-function search(query: string, index: { page: DocPage; sections: { id: string; title: string; text: string }[] }[]): Hit[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return []
-  return index
-    .filter(({ page, sections }) => {
-      const all = `${page.title} ${page.summary} ${sections.map((s) => `${s.title} ${s.text}`).join(' ')}`.toLowerCase()
-      return words.every((w) => all.includes(w))
-    })
-    .map(({ page, sections }) => ({
-      page,
-      sections: sections
-        .map((s) => {
-          const text = s.text.replace(/\s+/g, ' ')
-          const lower = `${s.title} ${text}`.toLowerCase()
-          if (!words.every((w) => lower.includes(w))) return null
-          const at = text.toLowerCase().indexOf(words[0])
-          return { id: s.id, title: s.title, snippet: at < 0 ? '' : snippet(text, at) }
-        })
-        .filter((s): s is Hit['sections'][number] => s !== null)
-        .slice(0, 4)
-    }))
 }
 
 /** /docs: a search over every guide, then the guides by group. */
 export function DocsIndex() {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const index = useMemo(() => docs.map((page) => ({ page, sections: page.sections.map((s) => ({ id: s.id, title: s.title, text: textOf(s.body) })) })), [])
-  const hits = useMemo(() => search(query, index), [query, index])
+  const hits = useMemo(() => searchDocs(query), [query])
 
   // "/" jumps to the search box, as on most docs sites
   useEffect(() => {
@@ -303,11 +251,6 @@ export function DocArticle({ page }: { page: DocPage }) {
       </div>
     </section>
   )
-}
-
-/** The sidebar names a guide by the part before its colon: "Phone", not the whole subtitle. */
-function shortTitle(page: DocPage): string {
-  return page.title.split(':')[0]
 }
 
 function Toc({ page, active }: { page: DocPage; active: string }) {

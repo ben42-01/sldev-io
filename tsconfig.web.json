@@ -10,6 +10,7 @@
     ],
     "jsx": "react-jsx",
     "strict": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "composite": true,
     "paths": {
@@ -18,6 +19,9 @@
       ],
       "@shared/*": [
         "./src/shared/*"
+      ],
+      "@website/*": [
+        "./website/src/*"
       ]
     },
     "types": [
@@ -27,6 +31,13 @@
   "include": [
     "src/renderer/src/**/*",
     "src/shared/**/*",
-    "src/preload/*.d.ts"
+    "src/preload/*.d.ts",
+    "website/src/content/docs.tsx",
+    "website/src/content/docsSearch.ts",
+    "website/src/content/site.json",
+    "website/src/components/ContextGraph.tsx",
+    "website/src/lib/download.ts",
+    "website/src/lib/site.ts",
+    "website/api/download.ts"
   ]
 }
