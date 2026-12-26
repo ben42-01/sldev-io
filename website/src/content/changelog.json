@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.3.0",
+    "date": "2026-12-26",
+    "changes": [
+      "Work from Telegram: /new starts a mission, /run starts a factory run from one of your recipes, /board approves and starts cards, and /spec has an agent draft a spec to read at your desk. /show, /recap and /runs tell you how things stand, and a message arrives when a run waits for you, finishes or fails, with an Approve button for the stage. Everything asks before it starts. Work that runs without permission prompts needs its own switch in Settings → Phone, off by default, and pull requests and merging stay at your desk.",
+      "Docs in the app: every guide in its own tab, with search, matching your version and available offline. Open it from the activity bar, F1 or the palette, or from the Guide links in Settings → Phone, the Board and Recipes.",
+      "Sessions: the sidebar opens on every running agent, shell and script by project, with live status. New session starts an agent without filling in the mission form, Alt+1 to 9 (Ctrl on macOS) and Ctrl+Tab switch between them, and the CLI's Ctrl-b keys can be turned on in Settings.",
+      "The mission form asks for the brief first and offers the project's own checks as acceptance criteria.",
+      "Usage: cost estimates know the current Claude and GPT models. Opus 5.6 and Fable 5.2 were priced as their predecessors, and GPT-5.4 to GPT-6.3 had no price."
+    ]
+  },
+  {
     "version": "1.2.1",
     "date": "2026-12-23",
     "changes": [

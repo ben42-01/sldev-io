@@ -43,6 +43,7 @@ import { inWorktree } from '@shared/workspaceTarget'
 import { groupOf, openPanel, openTerminal, type OpenTerminalOptions } from '../dock/dockApi'
 import { allAgents, findAgent, skillPrompt, slugify, stageMode } from '../lib/agents'
 import { onTerminalEvent, terminalTail } from '../lib/terminals'
+import { deskOnly } from '@shared/phone'
 import { failoverAgent, getMission, markContinued, missions, startMission } from './missions'
 import { getAgent } from './agents'
 import { agentPaths } from './project'
@@ -442,7 +443,10 @@ async function startNode(runId: string, nodeId: string, together: string[]): Pro
   const outs = Object.fromEntries(run.recipe.nodes.map((n) => [n.id, outFile(inWorktree(run.worktree), run.id, n.id)]))
 
   if (node.kind === 'pr') {
-    put({ ...run, nodes: { ...run.nodes, [nodeId]: { ...nr, status: 'approval', note: `Push ${run.worktree.branch} and open a pull request into ${run.worktree.base}?` } } })
+    const note = `Push ${run.worktree.branch} and open a pull request into ${run.worktree.base}?`
+    const next = put({ ...run, nodes: { ...run.nodes, [nodeId]: { ...nr, status: 'approval', note } } })
+    ping(next, `${nodeId} is waiting for you`, note)
+    phoneStageAlert(next, nodeId)
     return
   }
 
@@ -569,13 +573,35 @@ function finish(runId: string, nodeId: string, f: Finish, note?: string): void {
   if (note && next.nodes[nodeId].status === 'done') next = { ...next, nodes: { ...next.nodes, [nodeId]: { ...next.nodes[nodeId], note } } }
   put(next)
   const status = next.nodes[nodeId].status
-  if (status === 'approval') ping(next, `${nodeId} is waiting for you`, next.nodes[nodeId].note ?? '')
-  if (next.status === 'failed') ping(next, `${next.recipe.name} failed`, next.note ?? '')
+  if (status === 'approval') {
+    ping(next, `${nodeId} is waiting for you`, next.nodes[nodeId].note ?? '')
+    phoneStageAlert(next, nodeId)
+  }
+  if (next.status === 'failed') {
+    ping(next, `${next.recipe.name} failed`, next.note ?? '')
+    phoneRunAlert(next, 'failed')
+  }
   if (next.status === 'done') {
     ping(next, `${next.recipe.name} finished`, next.intent)
+    phoneRunAlert(next, 'finished')
     void mergeFinished(runId, null)
   }
   void tick(runId)
+}
+
+// straight to main, which decides whether it goes out; state/phone.ts imports this file
+function phoneStageAlert(run: FactoryRun, node: string): void {
+  const desk = deskOnly(run, node)
+  window.api.phone.alert({
+    kind: 'run',
+    title: `${run.recipe.name}: ${node} waits for you${desk ? ' at the desk' : ''}`,
+    body: run.intent.split('\n')[0],
+    ...(desk ? {} : { stage: { run: run.id, node, attempt: run.nodes[node].attempts } })
+  })
+}
+
+function phoneRunAlert(run: FactoryRun, what: 'finished' | 'failed'): void {
+  window.api.phone.alert({ kind: 'run', title: `${run.recipe.name} ${what}`, body: run.intent.split('\n')[0] })
 }
 
 function ping(run: FactoryRun, title: string, body: string): void {
@@ -589,12 +615,14 @@ function ping(run: FactoryRun, title: string, body: string): void {
 
 // ── user actions ─────────────────────────────────────────────────
 
-export async function approve(runId: string, nodeId: string): Promise<void> {
+/** `note` says who approved it, when that wasn't a click here. */
+export async function approve(runId: string, nodeId: string, note?: string): Promise<void> {
   const run = getRun(runId)
   if (!run) return
   const node = run.recipe.nodes.find((n) => n.id === nodeId)
   if (node?.kind === 'pr') return openPr(run, nodeId)
-  put(approveNode(run, nodeId, Date.now()))
+  const next = approveNode(run, nodeId, Date.now())
+  put(note && next !== run ? { ...next, nodes: { ...next.nodes, [nodeId]: { ...next.nodes[nodeId], note } } } : next)
   void tick(runId)
 }
 

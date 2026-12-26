@@ -4,6 +4,12 @@ import { costOf, priceFor } from '@shared/prices'
 describe('price table', () => {
   it('matches model ids, the specific ones first', () => {
     expect(priceFor('claude-opus-5-5')?.input).toBe(4)
+    expect(priceFor('claude-opus-5-6')?.input).toBe(4)
+    expect(priceFor('claude-fable-5-2')?.output).toBe(40)
+    expect(priceFor('claude-sonnet-5-6')?.cacheRead).toBe(0.1)
+    expect(priceFor('claude-sonnet-5')?.cacheRead).toBe(0.2)
+    expect(priceFor('gpt-6-luna')?.output).toBe(0.5)
+    expect(priceFor('gpt-6.2-sol')?.cacheRead).toBe(0.1)
     expect(priceFor('claude-opus-5')?.input).toBe(5)
     expect(priceFor('claude-fable-5-1')?.cacheRead).toBe(0.25)
     expect(priceFor('claude-sonnet-4-5-20250929')?.output).toBe(15)

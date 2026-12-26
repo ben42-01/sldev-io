@@ -1569,13 +1569,14 @@ const phone: DocPage = {
             <li>A mission finished or went quiet</li>
             <li>A mission failed</li>
             <li>An agent hit its usage limit</li>
+            <li>A factory run waits for your approval, finished or failed</li>
             <li>An automation started something, or a repeat loop finished (off by default)</li>
           </ul>
           <p>
             Nothing goes to the phone while the sldev-io window is in front. <b>Only when I've been away for</b> holds an alert until the window
             has been in the background that long (2 minutes by default); if the mission has moved on by then, because you answered at the desk,
-            the alert is dropped. <b>Quiet hours</b> hold alerts and send one summary when they end. Factory stages, eval attempts, review
-            helpers and a Lead's workers never send alerts.
+            the alert is dropped. <b>Quiet hours</b> hold alerts and send one summary when they end. The agents inside a factory run,
+            eval attempts, review helpers and a Lead's workers don't send alerts of their own.
           </p>
         </>
       )
@@ -1598,8 +1599,8 @@ const phone: DocPage = {
                 <td>Notify only</td>
                 <td>
                   Alerts, <code>/status</code>, <code>/missions</code>, <code>/show &lt;n&gt;</code> one mission, <code>/screen &lt;n&gt;</code>,{' '}
-                  <code>/recap</code> (or <code>/recap standup</code>, <code>/recap week</code>) and <code>/runs</code> for factory runs. Nothing
-                  reaches an agent.
+                  <code>/recap</code> (or <code>/recap standup</code>, <code>/recap week</code>) and <code>/runs</code> for factory runs and <code>/board</code>
+                  for the cards to approve or start. Nothing reaches an agent.
                 </td>
               </tr>
               <tr>
@@ -1613,7 +1614,8 @@ const phone: DocPage = {
                 <td>Operate</td>
                 <td>
                   <code>/new &lt;what to do&gt;</code>, <code>/saved</code>, <code>/launch &lt;n&gt;</code> a saved mission, and <code>/stop &lt;n&gt;</code> a running one (its folder
-                  and work stay).
+                  and work stay). Approve and start cards from <code>/board</code>. With <b>Work without permission prompts</b> on, also{' '}
+                  <code>/run</code>, <code>/spec</code> and approving a run's stage: see <a href="#work">below</a>.
                 </td>
               </tr>
             </tbody>
@@ -1631,6 +1633,47 @@ const phone: DocPage = {
           <Note>
             Whatever the level, nothing from a phone pushes, merges, deletes, runs a shell command or changes settings. Those commands don't
             exist.
+          </Note>
+        </>
+      )
+    },
+    {
+      id: 'work',
+      title: 'Factory runs, the Board and specs',
+      body: (
+        <>
+          <p>
+            All of these work on the project that's open in sldev-io, need the <b>Operate</b> level, and ask before anything starts.
+          </p>
+          <ul>
+            <li>
+              <b>Factory runs.</b> <code>/run</code> lists your recipes. Tap one, send what it should do, read the stages and tap <b>Start</b>;
+              or in one go: <code>/run 2 Add rate limits to the API</code>. You get a message when a stage waits for you, and when the run
+              finishes or fails. <code>/runs</code> shows how far each one is.
+            </li>
+            <li>
+              <b>Approving a stage.</b> Tap <b>Approve…</b> under that message or under <code>/runs</code>. What the stage wrote stays on your
+              computer, so you approve it unread: for a plan you'd want to read first, wait until you're back.
+            </li>
+            <li>
+              <b>The Board.</b> <code>/board</code> lists the cards in Proposed and Agent ready. Tap a number to read one, then <b>Approve</b> or{' '}
+              <b>Start now</b>. The message says what that starts. A card that was rewritten since you read it isn't approved; you get the new
+              text instead.
+            </li>
+            <li>
+              <b>Specs.</b> <code>/spec Let customers export their orders</code> has an agent draft a spec. You get a message when it's ready;
+              read it in <b>Notes → Specs</b> and take in the parts you agree with. Keep sldev-io open until then. <code>/spec</code> alone lists
+              your specs.
+            </li>
+          </ul>
+          <p>
+            Factory stages, spec drafts and a Lead's workers run <b>without permission prompts</b>: nothing asks you before an agent runs a
+            command. The phone may start them only once you tick <b>Work without permission prompts</b> in <b>Settings → Phone</b>. It's off by
+            default. Cards that start an ordinary mission don't need it.
+          </p>
+          <Note>
+            Opening the pull request, picking a bake-off's winner, reading a spec and merging stay at your desk. What you type is only ever part
+            of an agent's instructions, never a command the app runs.
           </Note>
         </>
       )
@@ -1716,7 +1759,8 @@ const phone: DocPage = {
         <>
           <p>
             An alert carries the mission's title, its agent, what happened and a few lines of its terminal screen. Anything that looks like a key,
-            token or password is masked first. Diffs, files and reports are never sent. Command replies follow the same rule.
+            token or password is masked first. Diffs and files are never sent. Commands answer with what you ask for: a card's text for{' '}
+            <code>/board</code>, your recipes' and specs' titles, the first lines of an agent's report. They are masked the same way.
           </p>
           <p>
             The bot token, the ntfy and webhook URLs, and the pairing are kept encrypted in the vault and never reach the app's window. Requests go
