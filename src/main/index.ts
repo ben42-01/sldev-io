@@ -29,7 +29,7 @@ import { createProjectFolder, readNewProjectResult } from './newProject'
 import { missionTokens, type UsageRequest } from './usage'
 import * as vault from './vault'
 import * as phone from './phone'
-import { phoneSettings, type PhoneAlert, type PhoneChannel, type PhoneReply, type PhoneRequest } from '@shared/phone'
+import { phoneSettings, stillWaits, type PhoneAlert, type PhoneChannel, type PhoneReply, type PhoneRequest } from '@shared/phone'
 import { createSkill, listClaudeAssets, listMcpServers } from './claudeAssets'
 import { installSkills, listDrafts, settleDraft, skillsState } from './sldevSkills'
 import { knownTranscripts, startHookServer } from './hooks'
@@ -608,6 +608,7 @@ app.whenReady().then(async () => {
     // the e2e harness focuses the window for every screenshot; it sets SLDEV_E2E_AWAY to test alerts as if you were away
     focused: () => !process.env.SLDEV_E2E_AWAY && !!win && !win.isDestroyed() && win.isFocused(),
     blurredAt: () => (process.env.SLDEV_E2E_AWAY ? 1 : blurredAt),
+    stageWaits: (s) => stillWaits(stores.factoryRuns.get().runs, s),
     missionStatus: (id) => stores.missions.get().missions.find((m) => m.id === id)?.status,
     ids: () => ({ missions: stores.missions.get().missions.map((m) => m.id), saved: stores.savedMissions.get().saved.map((m) => m.id) })
   })

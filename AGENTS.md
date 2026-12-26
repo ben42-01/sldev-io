@@ -331,10 +331,14 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   pushes, merges, deletes, runs a shell command or changes settings: those requests don't exist in `PhoneRequest`. Approve sends
   the agent's keys (`answers` in `src/shared/agents.ts`, plus any [y/N]) only while the screen's `fingerprint` still matches the
   alert's, so a tap can't land on a later question. `/new` only shows a draft: its Start button (one use, 10 minutes) starts it, always in a
-  new worktree and with the agent's normal permission prompts, never the unattended mode. Stop's button asks first; add an agent's `answers` only after checking its real prompt. Reply types one
+  new worktree and with the agent's normal permission prompts, never the unattended mode. Stop's button asks first;
+  `/run`, `/spec`, a stage's approval and cards whose work is a recipe or a Lead (`runsUnattended`) also need `unattended` (off by default), since
+  those agents get no permission prompts; the window checks it (`mayRunUnattended` in state/phone.ts). A pull request and a bake-off stay at the
+  desk (`deskOnly`). A button carries its whole request and main checks `REQUEST_LEVEL` on every tap; a card or stage that changed since it was
+  shown (`seen`, `attempt`) is refused. A run's text only reaches prompts, never a recipe's `run:` commands: keep it so. add an agent's `answers` only after checking its real prompt. Reply types one
   line only into an agent that's waiting (never into a menu). Every remote action is kept on the mission (`remote`) and shown on its
   card. "Pause phone control" refuses all commands and keeps alerts. Tests use a fake Bot API (`SLDEV_TELEGRAM_API`,
-  scripts/e2e/scenarios/phone.cjs), never the real one.
+  scripts/e2e/telegram.cjs; phone.cjs, phone-work.cjs), never the real one.
 - **Sessions** (`components/SessionsView.tsx`, the left sidebar's default view): a row's number is the one Alt+number (Ctrl on macOS) goes to,
   so both come from `groupSessions`. New session (`lib/newSession.ts`) starts an agent without a brief: a Freeform mission with an empty prompt.
   CLI keys (`lib/prefix.ts`, Ctrl-b then a key) are off by default, since tmux and the CLI in a terminal need Ctrl-b. Terminals show commands

@@ -10,16 +10,21 @@ import {
   pairCodeFrom,
   parseCommand,
   type PhoneAlert,
+  type PhoneButton,
   type PhoneChannel,
   type PhoneDraft,
   type PhoneLevel,
+  type PhoneListItem,
+  type PhoneNext,
   type PhoneReply,
   type PhoneRequest,
   type PhoneSettings,
   plainText,
   quietSummary,
   recapRange,
+  REQUEST_LEVEL,
   resolveRef,
+  type StageRef,
   telegramText
 } from '@shared/phone'
 import type { PhoneStatus } from '@shared/types'
@@ -40,6 +45,8 @@ export interface PhoneDeps {
   blurredAt: () => number
   /** a mission's status as last saved, to drop a held alert that's no longer true */
   missionStatus: (id: string) => string | undefined
+  /** does that factory stage still wait for approval? the same, for a run's alert */
+  stageWaits: (s: StageRef) => boolean
   /** every mission and saved mission id, for refs by id prefix */
   ids: () => { missions: string[]; saved: string[] }
 }
@@ -72,6 +79,8 @@ interface ButtonToken {
   title: string
   fingerprint?: string
   draft?: PhoneDraft
+  /** a button that asks the window for something; its level comes from REQUEST_LEVEL */
+  request?: PhoneRequest
   until: number
 }
 const tokens = new Map<string, ButtonToken>()
@@ -83,8 +92,12 @@ const aboutMission = new Map<number, { missionId: string; title: string }>()
 /** the last numbered lists, so "/screen 2" means the second line of the last /status or /missions */
 let lastMissions: string[] = []
 let lastSaved: string[] = []
+let lastCards: PhoneListItem[] = []
+let lastRecipes: PhoneListItem[] = []
 /** after Reply was tapped: the next plain message goes to this mission */
 let pendingReply: { missionId: string; title: string; until: number } | null = null
+/** after a recipe was picked: the next plain message is what the run should do */
+let pendingNext: { request: PhoneNext; until: number } | null = null
 const held: PhoneAlert[] = []
 const waiting = new Set<ReturnType<typeof setTimeout>>()
 let quietTimer: ReturnType<typeof setInterval> | null = null
@@ -238,6 +251,18 @@ function newToken(t: Omit<ButtonToken, 'until'>, life = DAY): string {
   return token
 }
 
+/** Buttons that ask the window for something, as far as the level goes. Those that change something work for 10 minutes. */
+function requestButtons(list: PhoneButton[], s: PhoneSettings): Button[] {
+  return list
+    .filter((b) => mayAsk(b.request, s))
+    .map((b) => ({ text: b.text, callback_data: `do:${newToken({ missionId: '', title: b.text, request: b.request }, once(b.request) ? CONFIRM : DAY)}` }))
+}
+
+const mayAsk = (r: PhoneRequest, s: PhoneSettings): boolean => REQUEST_LEVEL[r.action] === 'notify' || (allows(s.level, REQUEST_LEVEL[r.action]) && !s.paused)
+
+/** Requests that change something: their button works once. */
+const once = (r: PhoneRequest): boolean => r.action === 'approve-card' || r.action === 'start-card' || r.action === 'approve-stage'
+
 /** The buttons a mission gets under a message about it, as far as the level goes. */
 function missionButtons(m: NonNullable<PhoneReply['mission']>, s: PhoneSettings): Button[] {
   const token = newToken({ missionId: m.id, title: m.title })
@@ -286,13 +311,20 @@ async function onUpdate(u: Update): Promise<void> {
 async function onButton(data: string, message: { message_id: number; chat: { id: number } } | undefined, s: PhoneSettings): Promise<void> {
   const [kind, token] = data.split(':')
   const t = tokens.get(token)
-  const needed = BUTTON_LEVEL[kind]
-  if (!needed) return
-  if (!t || Date.now() > t.until) return void send('That button has expired. Send /status for what is live now.')
+  const needed = kind === 'do' ? t?.request && REQUEST_LEVEL[t.request.action] : BUTTON_LEVEL[kind]
+  if (!needed && kind !== 'do') return
+  if (!t || !needed || Date.now() > t.until) return void send('That button has expired. Send /status for what is live now.')
   if (s.paused && needed !== 'notify') return void send('Phone control is paused in sldev-io. Alerts still arrive.')
   if (!allows(s.level, needed)) return void send(levelText(needed))
   const noButtons = async (): Promise<void> => {
     if (message) await tg('editMessageReplyMarkup', { chat_id: message.chat.id, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => undefined)
+  }
+  if (kind === 'do') {
+    if (once(t.request!)) {
+      tokens.delete(token)
+      await noButtons()
+    }
+    return void reply(await deps!.ask(t.request!))
   }
   if (kind === 'sh' || kind === 'sc') return void reply(await deps!.ask({ action: kind === 'sh' ? 'show' : 'screen', id: t.missionId }))
   if (kind === 'st') {
@@ -308,6 +340,7 @@ async function onButton(data: string, message: { message_id: number; chat: { id:
     return t.draft ? void reply(await deps!.ask({ action: 'start', draft: t.draft })) : undefined
   }
   if (kind === 'rp') {
+    pendingNext = null
     pendingReply = { missionId: t.missionId, title: t.title, until: Date.now() + 10 * 60_000 }
     return void send(`Send your reply to <b>${escapeHtml(t.title)}</b> as your next message.`, { reply_markup: { force_reply: true } })
   }
@@ -331,23 +364,28 @@ async function reply(r: PhoneReply, replyTo?: number): Promise<void> {
   const s = deps!.settings()
   const rows: Button[][] = []
   if (r.mission) rows.push(missionButtons(r.mission, s))
+  for (const b of requestButtons(r.buttons ?? [], s)) rows.push([b])
   if (r.draft) {
     const token = newToken({ missionId: '', title: '', draft: r.draft }, CONFIRM)
     rows.push([{ text: 'Start', callback_data: `go:${token}` }, { text: 'Cancel', callback_data: `no:${token}` }])
+  }
+  if (r.next) {
+    pendingReply = null
+    pendingNext = { request: r.next, until: Date.now() + CONFIRM }
   }
   await send(
     escapeHtml(fit(r.text)),
     {
       ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
-      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
+      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : r.next ? { reply_markup: { force_reply: true } } : {})
     },
     r.mission && { missionId: r.mission.id, title: r.mission.title }
   )
 }
 
-/** A numbered list of missions, with a button per number: tapping beats typing /show 3. */
+/** A numbered list of missions, cards or recipes, with a button per number: tapping beats typing /show 3. */
 async function replyList(r: PhoneReply): Promise<void> {
-  const buttons = (r.items ?? []).map((it, i) => ({ text: String(i + 1), callback_data: `sh:${newToken({ missionId: it.id, title: it.line })}` }))
+  const buttons = (r.items ?? []).map((it, i) => ({ text: String(i + 1), callback_data: it.request ? `do:${newToken({ missionId: '', title: it.line, request: it.request })}` : `sh:${newToken({ missionId: it.id, title: it.line })}` }))
   const rows: Button[][] = []
   while (buttons.length) rows.push(buttons.splice(0, 5))
   await send(escapeHtml(fit(numbered(r).text)), rows.length ? { reply_markup: { inline_keyboard: rows } } : {})
@@ -364,14 +402,23 @@ async function onCommand(text: string, s: PhoneSettings, repliedTo?: number): Pr
   if (!c) {
     // a reply to a message about a mission is for that mission, whatever Reply button was tapped before
     const to = (repliedTo !== undefined && aboutMission.get(repliedTo)) || (pendingReply && Date.now() < pendingReply.until ? pendingReply : null)
+    const next = pendingNext && Date.now() < pendingNext.until ? pendingNext.request : null
     pendingReply = null
+    pendingNext = null
     if (to) {
       if (s.paused) return void send('Phone control is paused in sldev-io. Alerts still arrive.')
       if (!allows(s.level, 'respond')) return void send(levelText('respond'))
       return void reply(await d.ask({ action: 'reply', id: to.missionId, text }))
     }
+    if (next) {
+      if (s.paused) return void send('Phone control is paused in sldev-io. Alerts still arrive.')
+      if (!allows(s.level, REQUEST_LEVEL[next.action])) return void send(levelText(REQUEST_LEVEL[next.action]))
+      return void reply(await d.ask({ ...next, brief: text }))
+    }
     return void send('Send /help for what I can do.')
   }
+  // another command: the message after it isn't the answer to an earlier question
+  pendingNext = null
   if (c.cmd === 'help') return void send(escapeHtml(helpText(s.level, s.paused)))
   const def = COMMANDS[c.cmd]
   if (!def) return void send(`Unknown command. ${escapeHtml(helpText(s.level, s.paused))}`)
@@ -398,6 +445,30 @@ async function onCommand(text: string, s: PhoneSettings, repliedTo?: number): Pr
     case 'new': {
       const brief = [c.args[0], c.rest].filter(Boolean).join(' ')
       return brief ? void reply(await d.ask({ action: 'new', brief })) : void send(`Usage: ${escapeHtml(def.usage)}. For example: /new Fix the typo on the login page`)
+    }
+    case 'board': {
+      if (c.args[0]) {
+        const it = /^\d+$/.test(c.args[0]) ? lastCards[Number(c.args[0]) - 1] : undefined
+        return it?.request ? void reply(await d.ask(it.request)) : void send('Send /board first: the numbers come from its list.')
+      }
+      const r = await d.ask({ action: 'board' })
+      lastCards = r.items ?? []
+      return void replyList(r)
+    }
+    case 'run': {
+      if (c.args[0]) {
+        const it = /^\d+$/.test(c.args[0]) ? lastRecipes[Number(c.args[0]) - 1] : undefined
+        if (it?.request?.action !== 'recipe') return void send('Send /run first: the numbers come from its list. Then /run &lt;n&gt; &lt;what to do&gt;.')
+        const { recipe, root } = it.request
+        return void reply(await d.ask(c.rest ? { action: 'draft-run', recipe, root, brief: c.rest } : it.request))
+      }
+      const r = await d.ask({ action: 'recipes' })
+      lastRecipes = r.items ?? []
+      return void replyList(r)
+    }
+    case 'spec': {
+      const brief = [c.args[0], c.rest].filter(Boolean).join(' ')
+      return void reply(await d.ask(brief ? { action: 'draft-spec', brief } : { action: 'specs' }))
     }
     case 'saved': {
       const r = await d.ask({ action: 'saved' })
@@ -440,9 +511,11 @@ export function phoneAlert(a: PhoneAlert): void {
   const t = setTimeout(() => {
     waiting.delete(t)
     if (!deps || deps.focused()) return
+    if (a.stage && !deps.stageWaits(a.stage)) return
     if (a.missionId && a.status && deps.missionStatus(a.missionId) !== a.status) return
     void deliver(a)
-  }, wait)
+    // never sooner than a second: what it is checked against is saved a moment after it happens
+  }, Math.max(wait, 1000))
   waiting.add(t)
 }
 
@@ -462,6 +535,10 @@ function flushQuiet(): void {
 }
 
 function buttonsFor(a: PhoneAlert, s: PhoneSettings): unknown[][] {
+  if (a.stage) {
+    const row = requestButtons(s.unattended ? [{ text: 'Approve…', request: { action: 'stage', stage: a.stage } }] : [], s)
+    return row.length ? [row] : []
+  }
   if (!a.missionId) return []
   const token = newToken({ missionId: a.missionId, fingerprint: a.ask?.fingerprint, title: a.title })
   const row: Button[] = []

@@ -1,4 +1,5 @@
-import type { FactoryRun } from './factory'
+import { BOARD_COLUMNS, type BoardItem, type BoardWork } from './board'
+import { type FactoryRun, isBakeoff, type Recipe } from './factory'
 import { firstLine, RECAP_GROUPS, type Recap, type RecapRange, RECAP_RANGES } from './recap'
 import type { Mission } from './types'
 
@@ -8,27 +9,28 @@ import type { Mission } from './types'
  * each level allows, and how an answer is matched to the prompt it was meant for. src/main/phone.ts does the
  * network; src/renderer/src/state/phone.ts answers commands from the missions it owns.
  *
- * What can never happen from a phone, whatever the level: push, merge or anything that changes a remote; delete
+ * What can never happen from a phone, whatever the level: push, merge, open a pull request; delete
  * anything; run a shell command (text only goes to an agent that is waiting for an answer); change settings or
  * read secrets. Those calls simply don't exist here.
  */
 
-export type PhoneEventKind = 'needs-you' | 'finished' | 'limit' | 'failed' | 'automation'
+export type PhoneEventKind = 'needs-you' | 'finished' | 'limit' | 'failed' | 'run' | 'automation'
 
 export const PHONE_EVENTS: { kind: PhoneEventKind; label: string; on: boolean }[] = [
   { kind: 'needs-you', label: 'A mission needs you', on: true },
   { kind: 'finished', label: 'A mission finished or went quiet', on: true },
   { kind: 'failed', label: 'A mission failed', on: true },
   { kind: 'limit', label: 'An agent hit its usage limit', on: true },
+  { kind: 'run', label: 'A factory run waits for your approval, finished or failed', on: true },
   { kind: 'automation', label: 'An automation started something, or a repeat loop finished', on: false }
 ]
 
 /** what the paired chat may do: read, answer agents, or also start and stop missions */
 export type PhoneLevel = 'notify' | 'respond' | 'operate'
 export const PHONE_LEVELS: { value: PhoneLevel; label: string; hint: string }[] = [
-  { value: 'notify', label: 'Notify only', hint: 'Alerts, and commands that only read: /status, /show, /screen, /recap, /runs. Nothing reaches an agent.' },
+  { value: 'notify', label: 'Notify only', hint: 'Alerts, and commands that only read: /status, /show, /screen, /recap, /runs, /board. Nothing reaches an agent.' },
   { value: 'respond', label: 'Respond', hint: 'Also Approve, Deny and Reply to an agent that is waiting, and hand a mission that hit its limit to another agent.' },
-  { value: 'operate', label: 'Operate', hint: 'Also start a new mission, launch a saved one, and stop a running one.' }
+  { value: 'operate', label: 'Operate', hint: 'Also start a new mission, launch a saved one, stop a running one, and approve or start cards on the board.' }
 ]
 const RANK: Record<PhoneLevel, number> = { notify: 0, respond: 1, operate: 2 }
 export const allows = (level: PhoneLevel, needed: PhoneLevel): boolean => RANK[level] >= RANK[needed]
@@ -46,11 +48,13 @@ export interface PhoneSettings {
   /** HH:MM, local time: alerts are held and sent as one summary when it ends */
   quiet: { from: string; to: string } | null
   level: PhoneLevel
+  /** at Operate: may the phone also start work that runs without permission prompts (factory runs, spec drafts)? */
+  unattended: boolean
   /** "Pause phone control": every command is refused; alerts still go out */
   paused: boolean
 }
 
-export const DEFAULT_PHONE: PhoneSettings = { telegram: false, ntfy: false, webhook: false, events: {}, awayMinutes: 2, quiet: null, level: 'notify', paused: false }
+export const DEFAULT_PHONE: PhoneSettings = { telegram: false, ntfy: false, webhook: false, events: {}, awayMinutes: 2, quiet: null, level: 'notify', unattended: false, paused: false }
 
 /** Settings files from before a field existed merge over the defaults. */
 export const phoneSettings = (s: Partial<PhoneSettings> | undefined): PhoneSettings => ({ ...DEFAULT_PHONE, ...(s ?? {}) })
@@ -71,6 +75,8 @@ export interface PhoneAlert {
   ask?: { fingerprint: string }
   /** the agent is waiting for its next message, so a reply can be typed in */
   canReply?: boolean
+  /** a factory run's stage waits for approval: dropped if it no longer does when a held alert would go out */
+  stage?: StageRef
 }
 
 // ── what leaves the machine ─────────────────────────────────────
@@ -176,10 +182,13 @@ export const COMMANDS: Record<string, PhoneCommand> = {
   show: { level: 'notify', usage: '/show <n>', text: 'One mission: status, changes, what the agent said, with buttons' },
   screen: { level: 'notify', usage: '/screen <n>', text: "The last lines of a mission's terminal" },
   recap: { level: 'notify', usage: '/recap [today|standup|week]', text: 'What the agents got done; today if you leave it out' },
-  runs: { level: 'notify', usage: '/runs', text: 'Factory runs that are going, and what waits for you at the desk' },
+  runs: { level: 'notify', usage: '/runs', text: 'Factory runs that are going, and the stages that wait for you' },
+  board: { level: 'notify', usage: '/board [n]', text: 'Cards to approve or start, numbered; with a number, that card' },
   reply: { level: 'respond', usage: '/reply <n> <text>', text: 'Type the text into a waiting agent and press Enter' },
   continue: { level: 'respond', usage: '/continue <n> <agent>', text: 'Hand a mission that hit its limit to another agent' },
   new: { level: 'operate', usage: '/new <what to do>', text: 'Start a mission in the open project, after you confirm it' },
+  run: { level: 'operate', usage: '/run [n] [what to do]', text: 'Start a factory run: pick a recipe, describe the work, confirm' },
+  spec: { level: 'operate', usage: '/spec [idea]', text: 'Have an agent draft a spec to read at your desk; without an idea, list the specs' },
   saved: { level: 'operate', usage: '/saved', text: 'Saved missions you can launch, numbered' },
   launch: { level: 'operate', usage: '/launch <n>', text: 'Launch a saved mission' },
   stop: { level: 'operate', usage: '/stop <n>', text: "Stop a mission's agent; its folder and work stay" }
@@ -223,7 +232,7 @@ export function helpText(level: PhoneLevel, paused: boolean): string {
     '',
     ...lines,
     '',
-    '<n> is the number from the last /status or /missions list.',
+    '<n> is the number from the last list: /status or /missions, and for /board, /run and /launch their own.',
     ...(allows(level, 'respond') ? ["To answer an agent, reply to its alert (Telegram's own Reply)."] : []),
     ...(higher ? ['More commands come with a higher level, set in sldev-io → Settings → Phone.'] : []),
     'Nothing is ever pushed, merged or deleted from here.'
@@ -234,7 +243,7 @@ export function helpText(level: PhoneLevel, paused: boolean): string {
 
 export const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-const ICON: Record<PhoneEventKind, string> = { 'needs-you': '🟠', finished: '✅', failed: '🔴', limit: '⏸', automation: '🔁' }
+const ICON: Record<PhoneEventKind, string> = { 'needs-you': '🟠', finished: '✅', failed: '🔴', limit: '⏸', run: '🏭', automation: '🔁' }
 
 /** An alert as Telegram HTML: title in bold, the body, and the screen lines in a code block. */
 export function telegramText(a: PhoneAlert): string {
@@ -263,6 +272,8 @@ export function quietSummary(held: PhoneAlert[]): PhoneAlert {
 export interface PhoneListItem {
   id: string
   line: string
+  /** what its number does when tapped; a mission's opens the mission */
+  request?: PhoneRequest
 }
 
 const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
@@ -309,14 +320,14 @@ export function missionText(m: Mission, agentName: string, status: string): stri
     .join('\n')
 }
 
-/** Factory runs that aren't over: how far each is, and whether it waits for a click (which only the desk can give). */
+/** Factory runs that aren't over: how far each is, and whether it waits for you. */
 export function runsText(runs: FactoryRun[]): string {
   const going = runs.filter((r) => r.status === 'running' || r.status === 'paused').sort((a, b) => b.updatedAt - a.updatedAt)
   if (!going.length) return 'No factory runs are going.'
   const lines = going.slice(0, 10).map((r) => {
     const stages = r.recipe.nodes.map((n) => ({ id: n.id, status: r.nodes[n.id]?.status }))
     const names = (s: string): string => stages.filter((n) => n.status === s).map((n) => n.id).join(', ')
-    const now = names('approval') ? `waits for you at the desk: ${names('approval')}` : r.status === 'paused' ? 'paused' : names('running') ? `working on ${names('running')}` : 'between stages'
+    const now = names('approval') ? `waits for you${stages.some((n) => n.status === 'approval' && deskOnly(r, n.id)) ? ' at the desk' : ''}: ${names('approval')}` : r.status === 'paused' ? 'paused' : names('running') ? `working on ${names('running')}` : 'between stages'
     return `• ${cut(r.intent.trim().split('\n')[0] || r.recipe.name, 80)}\n  ${r.recipe.name} · ${stages.filter((n) => n.status === 'done').length} of ${stages.length} stages done · ${now}`
   })
   return [...lines, ...(going.length > 10 ? [`…and ${going.length - 10} more`] : [])].join('\n')
@@ -329,29 +340,121 @@ export interface PhoneReply {
   error?: boolean
   /** the mission it is about, for the buttons under it and for a reply to it */
   mission?: { id: string; title: string; live: boolean; canReply: boolean }
+  /** more buttons: what each asks when tapped. Main checks the level that request needs, whatever the window sent */
+  buttons?: PhoneButton[]
+  /** the next plain message completes this request (its brief) */
+  next?: PhoneNext
   /** a mission /new described: nothing starts until its Start button is tapped */
   draft?: PhoneDraft
 }
 
 /** What Start will start. Fixed when it was shown, so switching projects at the desk can't change it. */
-export interface PhoneDraft {
-  brief: string
-  root: string
-  agent: string
+export type PhoneDraft =
+  | { type: 'mission' | 'spec'; brief: string; root: string; agent: string }
+  /** `text` is the recipe as it was shown: one edited since isn't started */
+  | { type: 'run'; brief: string; root: string; recipe: string; text: string; base: string }
+
+export interface PhoneButton {
+  text: string
+  request: PhoneRequest
+}
+
+export type PhoneNext = { action: 'draft-run'; recipe: string; root: string }
+
+/** A stage waiting for approval, and which try of it: a later try is a different thing to approve. */
+export interface StageRef {
+  run: string
+  node: string
+  attempt: number
 }
 
 export type PhoneRequest =
-  | { action: 'status' | 'missions' | 'saved' | 'runs' }
+  | { action: 'status' | 'missions' | 'saved' | 'runs' | 'recipes' | 'board' | 'specs' }
   | { action: 'recap'; range: RecapRange }
   | { action: 'show'; id: string }
   | { action: 'new'; brief: string }
   | { action: 'start'; draft: PhoneDraft }
+  | { action: 'recipe'; recipe: string; root: string }
+  | { action: 'draft-run'; recipe: string; root: string; brief: string }
+  | { action: 'draft-spec'; brief: string }
+  | { action: 'card'; card: string }
+  /** `seen` is the card's text when it was shown: one rewritten since isn't approved or started */
+  | { action: 'approve-card' | 'start-card'; card: string; seen: string }
+  | { action: 'stage' | 'approve-stage'; stage: StageRef }
   | { action: 'screen'; id: string }
   | { action: 'approve' | 'deny'; id: string; fingerprint: string }
   | { action: 'reply'; id: string; text: string }
   | { action: 'continue'; id: string; agent: string }
   | { action: 'launch'; id: string }
   | { action: 'stop'; id: string }
+
+/** What each request needs. Main checks it for every tap and command, so a button can never do more than the level allows. */
+export const REQUEST_LEVEL: Record<PhoneRequest['action'], PhoneLevel> = {
+  status: 'notify',
+  missions: 'notify',
+  show: 'notify',
+  screen: 'notify',
+  recap: 'notify',
+  runs: 'notify',
+  board: 'notify',
+  card: 'notify',
+  approve: 'respond',
+  deny: 'respond',
+  reply: 'respond',
+  continue: 'respond',
+  new: 'operate',
+  start: 'operate',
+  saved: 'operate',
+  launch: 'operate',
+  stop: 'operate',
+  recipes: 'operate',
+  recipe: 'operate',
+  'draft-run': 'operate',
+  specs: 'operate',
+  'draft-spec': 'operate',
+  'approve-card': 'operate',
+  'start-card': 'operate',
+  stage: 'operate',
+  'approve-stage': 'operate'
+}
+
+// ── factory runs, the board and specs ───────────────────────────
+
+export const UNATTENDED_OFF = 'That starts agents that work without permission prompts, which the phone may not do yet. Turn on "Work without permission prompts" in sldev-io → Settings → Phone.'
+
+/** Does a card's work run without permission prompts? A recipe's stages do, and so do a Lead's workers. */
+export const runsUnattended = (w: BoardWork): boolean => w.type === 'recipe' || w.kind === 'lead'
+
+/** A pull request opens and a bake-off's winner is picked only at the desk. */
+export function deskOnly(run: FactoryRun, node: string): boolean {
+  const n = run.recipe.nodes.find((x) => x.id === node)
+  return !n || n.kind === 'pr' || isBakeoff(n)
+}
+
+/** The stages of runs that wait for an approval a phone can give. */
+export const waitingStages = (runs: FactoryRun[]): StageRef[] =>
+  runs
+    .filter((r) => r.status === 'running')
+    .flatMap((r) => r.recipe.nodes.filter((n) => r.nodes[n.id]?.status === 'approval' && !deskOnly(r, n.id)).map((n) => ({ run: r.id, node: n.id, attempt: r.nodes[n.id].attempts })))
+
+/** Does that very stage, on that try, still wait? */
+export const stillWaits = (runs: FactoryRun[], s: StageRef): boolean => waitingStages(runs).some((x) => x.run === s.run && x.node === s.node && x.attempt === s.attempt)
+
+/** A recipe's stages in one line, with where it stops for you. */
+export const stagesLine = (r: Recipe): string => r.nodes.map((n) => (n.kind === 'pr' ? `${n.id} (at the desk)` : n.approve || isBakeoff(n) || n.interactive ? `${n.id} (waits for you)` : n.id)).join(' → ')
+
+export const cardSeen = (i: BoardItem): string => `${i.title}\n${i.body}`
+
+/** The cards /board lists: what waits for your approval, then what's ready for an agent. */
+export const phoneCards = (items: BoardItem[], root: string): BoardItem[] =>
+  (['proposed', 'ready'] as const).flatMap((c) => items.filter((i) => i.root === root && i.column === c).sort((a, b) => a.order - b.order)).slice(0, 15)
+
+const columnTitle = (i: BoardItem): string => BOARD_COLUMNS.find((c) => c.id === i.column)?.title ?? i.column
+
+export const cardLine = (i: BoardItem): string => `#${i.key} ${cut(i.title, 80)} · ${columnTitle(i)}`
+
+export const cardText = (i: BoardItem): string =>
+  [`#${i.key} ${i.title}`, `${columnTitle(i)}${i.priority === 'normal' ? '' : ` · ${i.priority} priority`}${i.by ? ` · written by ${i.by}` : ''}`, i.body.trim() ? `\n${cut(i.body.trim(), 1500)}` : ''].filter(Boolean).join('\n')
 
 /** "2" (from the last list) or the start of an id (4+ characters) → the id; null when it matches nothing or several. */
 export function resolveRef(ref: string | undefined, list: string[], all: string[]): string | null {

@@ -108,6 +108,13 @@ export function PhoneSettingsSection(): React.JSX.Element {
         </span>
       </div>
       <label className="check">
+        <input type="checkbox" checked={s.unattended} disabled={s.level !== 'operate'} onChange={(e) => set({ unattended: e.target.checked })} />
+        <span>
+          <b>Work without permission prompts</b> (needs Operate): start factory runs, approve their stages, draft specs, and start cards that run a
+          recipe or a Lead. These agents don't ask before running a command, so leave it off unless you trust your phone with that.
+        </span>
+      </label>
+      <label className="check">
         <input type="checkbox" checked={s.paused} onChange={(e) => set({ paused: e.target.checked })} />
         <span>Pause phone control: refuse every command (alerts still arrive). Also in the command palette.</span>
       </label>

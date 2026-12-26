@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { findAgent } from '../src/shared/agents'
-import type { FactoryRun } from '../src/shared/factory'
+import { defaultBoardSettings, type BoardItem } from '../src/shared/board'
+import { type FactoryRun, parseRecipe } from '../src/shared/factory'
 import { buildRecap } from '../src/shared/recap'
 import type { Mission } from '../src/shared/types'
 import {
   allows,
+  cardLine,
+  cardText,
   COMMANDS,
   DEFAULT_PHONE,
   eventOn,
@@ -17,15 +20,21 @@ import {
   missionText,
   pairCodeFrom,
   parseCommand,
+  phoneCards,
   phoneSettings,
   plainText,
   quietSummary,
   recapRange,
   recapText,
+  REQUEST_LEVEL,
   resolveRef,
   runsText,
+  runsUnattended,
   screenLines,
+  stagesLine,
+  stillWaits,
   telegramText,
+  waitingStages,
   YES_NO
 } from '../src/shared/phone'
 
@@ -139,7 +148,7 @@ describe('phone: commands', () => {
   })
 
   it('has no command that pushes, merges, deletes or runs a shell', () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(['continue', 'launch', 'missions', 'new', 'recap', 'reply', 'runs', 'saved', 'screen', 'show', 'status', 'stop'])
+    expect(Object.keys(COMMANDS).sort()).toEqual(['board', 'continue', 'launch', 'missions', 'new', 'recap', 'reply', 'run', 'runs', 'saved', 'screen', 'show', 'spec', 'status', 'stop'])
   })
 
   it('finds a mission by list number or id prefix, never a guess', () => {
@@ -184,8 +193,8 @@ describe('phone: what /show, /recap and /runs say', () => {
 
   it('says how far a run is and what waits at the desk', () => {
     const run = (status: string, ship: string): FactoryRun =>
-      ({ id: 'r', intent: 'Rate limits', root: '/x', status, updatedAt: now, recipe: { name: 'Feature', nodes: [{ id: 'build' }, { id: 'ship' }] }, nodes: { build: { status: 'done' }, ship: { status: ship } } }) as unknown as FactoryRun
-    expect(runsText([run('running', 'approval')])).toBe('• Rate limits\n  Feature · 1 of 2 stages done · waits for you at the desk: ship')
+      ({ id: 'r', intent: 'Rate limits', root: '/x', status, updatedAt: now, recipe: { name: 'Feature', nodes: [{ id: 'build', agents: [] }, { id: 'ship', agents: [] }] }, nodes: { build: { status: 'done' }, ship: { status: ship } } }) as unknown as FactoryRun
+    expect(runsText([run('running', 'approval')])).toBe('• Rate limits\n  Feature · 1 of 2 stages done · waits for you: ship')
     expect(runsText([run('paused', 'pending')])).toContain('paused')
     expect(runsText([run('done', 'done')])).toBe('No factory runs are going.')
   })
@@ -199,5 +208,62 @@ describe('phone: what /show, /recap and /runs say', () => {
       expect(c.command).toMatch(/^[a-z0-9_]{1,32}$/)
       expect(c.description.length).toBeLessThanOrEqual(256)
     }
+  })
+})
+
+describe('phone: factory runs, the board and unattended work', () => {
+  const recipe = parseRecipe(`name: Ship it
+stages:
+  - id: spec
+    agent: claude
+    prompt: Spec {intent}
+    gate: approve
+  - id: race
+    agent: [claude, codex]
+    prompt: Build {intent}
+  - id: pr
+    pr: { title: "{intent}" }
+`).recipe!
+  const run = (waits: string, o: Partial<FactoryRun> = {}): FactoryRun =>
+    ({ id: 'r1', intent: 'Rate limits', root: '/x', status: 'running', updatedAt: 1, recipe, nodes: Object.fromEntries(recipe.nodes.map((n) => [n.id, { status: n.id === waits ? 'approval' : 'pending', attempts: 1, missionIds: [] }])), ...o }) as unknown as FactoryRun
+  const card = (o: Partial<BoardItem>): BoardItem => ({ id: 'c1', root: '/x', key: 1, title: 'Add a page', body: 'With a form', column: 'proposed', labels: [], priority: 'normal', createdAt: 1, updatedAt: 1, order: 1, ...o })
+
+  it('never lets a phone open a pull request or pick a bake-off winner', () => {
+    expect(waitingStages([run('spec')])).toEqual([{ run: 'r1', node: 'spec', attempt: 1 }])
+    expect(waitingStages([run('pr')])).toEqual([])
+    expect(waitingStages([run('race')])).toEqual([])
+    expect(runsText([run('pr')])).toContain('waits for you at the desk: pr')
+    expect(stagesLine(recipe)).toBe('spec (waits for you) → race (waits for you) → pr (at the desk)')
+  })
+
+  it('approves only the try that was asked about, while its run is going', () => {
+    const s = { run: 'r1', node: 'spec', attempt: 1 }
+    expect(stillWaits([run('spec')], s)).toBe(true)
+    expect(stillWaits([run('spec')], { ...s, attempt: 2 })).toBe(false)
+    expect(stillWaits([run('spec', { status: 'paused' })], s)).toBe(false)
+    expect(stillWaits([], s)).toBe(false)
+  })
+
+  it('knows which cards start work without permission prompts', () => {
+    expect(runsUnattended(defaultBoardSettings('/x').work)).toBe(false)
+    expect(runsUnattended({ type: 'recipe', recipe: 'Feature', intent: '' })).toBe(true)
+    expect(runsUnattended({ type: 'mission', kind: 'lead', brief: '' })).toBe(true)
+  })
+
+  it('has that off until it is turned on, also for settings saved before it existed', () => {
+    expect(DEFAULT_PHONE.unattended).toBe(false)
+    expect(phoneSettings({ level: 'operate' }).unattended).toBe(false)
+  })
+
+  it('needs Operate for everything that starts or approves work', () => {
+    for (const a of ['start', 'new', 'recipe', 'draft-run', 'draft-spec', 'approve-card', 'start-card', 'approve-stage', 'launch', 'stop'] as const) expect(REQUEST_LEVEL[a]).toBe('operate')
+    expect(REQUEST_LEVEL.board).toBe('notify')
+  })
+
+  it("lists this project's cards, those to approve first", () => {
+    const cards = [card({ id: 'a', key: 1, column: 'ready' }), card({ id: 'b', key: 2 }), card({ id: 'c', key: 3, column: 'done' }), card({ id: 'd', key: 4, root: '/other' })]
+    expect(phoneCards(cards, '/x').map((c) => c.id)).toEqual(['b', 'a'])
+    expect(cardLine(cards[0])).toBe('#1 Add a page · Agent ready')
+    expect(cardText(card({ by: 'Claude Code', body: 'x'.repeat(5000) })).length).toBeLessThan(1700)
   })
 })
