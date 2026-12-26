@@ -1,7 +1,7 @@
 import { releaseReviewFocus, toggleFocusMode } from '../state/focus'
 import { appearance } from './theme'
 import { DEFAULT_SETTINGS } from '@shared/types'
-import { visibleTerminalIds, activeTerminalId, closeActive, openPanel, openTerminal, splitActive } from '../dock/dockApi'
+import { visibleTerminalIds, activeTerminalId, closeActive, focusPanel, openPanel, openTerminal, splitActive } from '../dock/dockApi'
 import { isRightView, pickRootFolder, preferredEditor, refreshBranch, setRootFolder, updateSettings, workspace, type ViewId } from '../state/workspace'
 import { showPicker, type PickItem } from '../state/picker'
 import { showNewSession } from './newSession'
@@ -10,6 +10,7 @@ import { showPrPicker } from '../state/pullRequests'
 import { openSetup } from '../state/setup'
 import { checkForUpdates, openSponsor, reportBug } from '../state/updates'
 import { openWhatsNew } from '../state/whatsNew'
+import { openDocs, showDocsPicker } from '../state/docs'
 import { openLogs } from '../components/LogsDialog'
 import { openInEditor } from './actions'
 import { applyTerminalFont, focusTerminal, shellKind, toggleBroadcast, writeToTerminal } from './terminals'
@@ -269,6 +270,10 @@ export function staticCommands(): Command[] {
     { id: 'preview.open', category: 'View', title: 'Open browser preview (localhost:3000)', run: () => openPanel('preview', `preview-${Date.now()}`, 'localhost:3000', { url: 'http://localhost:3000' }, 'right') },
     { id: 'settings.open', category: 'Preferences', title: 'Open settings', keys: { mac: 'Cmd+,', other: 'Ctrl+,' }, run: openSettings },
     { id: 'settings.container', category: 'Preferences', title: 'Run this project in a container…', run: openProjectSettings },
+    // programs in a terminal have their own F1 (htop, mc, vim)
+    { id: 'docs.open', category: 'Help', title: 'Open the docs', keys: { mac: 'F1', other: 'F1' }, when: () => !document.activeElement?.closest('.xterm'), run: () => void (focusPanel('docs') || openDocs()) },
+    { id: 'docs.search', category: 'Help', title: 'Docs: go to a guide or section…', run: showDocsPicker },
+    { id: 'docs.phone', category: 'Help', title: 'Docs: use sldev-io from Telegram', run: () => openDocs('phone') },
     { id: 'app.about', category: 'Help', title: 'About sldev-io', run: showAbout },
     { id: 'app.whatsNew', category: 'Help', title: "What's new", run: () => openWhatsNew() },
     { id: 'app.logs', category: 'Help', title: 'View logs (errors and freezes)', run: () => openLogs() },

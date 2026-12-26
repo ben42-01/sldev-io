@@ -123,6 +123,9 @@ src/renderer/src/
   dock/           dockview panels: Terminal, Diff, Note, MissionControl (missions board, factory runs, usage; opened from
                   the top of the left ActivityBar), Pipeline, Recipes (recipe library, step-by-step builder, import/export),
                   Dashboard, Agents, Board (the work board in its own tab), Diagram (code map, Files and schema, local parsing, opened from the Explorer header), Preview, Settings
+  components/DocsView.tsx  the Docs tab (dock/DocsPanel.tsx, state/docs.ts; F1): the website's guides (`@website/content/docs`) baked in and loaded on
+                  demand, with the same search as /docs (website/src/content/docsSearch.ts); `webOnly` sections (installing) are left out (lib/guides.ts). `docLink` keeps guide links in the tab; `DocsLink`
+                  opens the guide about a screen (test/docsTab.test.ts checks its targets). A class a guide uses needs a rule in app.css too
   components/     sidebar views and shared UI: the left ActivityBar → Sidebar (sessions, explorer, runtimes, factory, tasks,
                   notes, remote, git: status, fetch, pull, branches (GitBranches.tsx) and the worktrees list (GitWorktrees.tsx) in state/git.ts), the right RightPanel tabs (overview, agents, skills, context, workflows); showView() routes by ViewId
   styles/app.css  all styling; design tokens on :root

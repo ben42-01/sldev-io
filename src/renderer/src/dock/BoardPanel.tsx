@@ -1,4 +1,5 @@
 import { ChevronDown, CheckCheck, CircleDot, GitBranch, Plus, RefreshCw, Settings2, Sparkles, SquareKanban, Tag, Trash2 } from 'lucide-react'
+import { DocsLink } from '../components/DocsLink'
 import { BoardView, openBoardDialog } from '../components/BoardView'
 import { showContextMenu, type MenuItem } from '../components/ContextMenu'
 import { approve, refreshPrs, refreshTracker, setBoardSync, setBoardTracker, syncBoardFiles, useBoardItems, useBoardSettings, useStoryJobs } from '../state/board'
@@ -90,6 +91,7 @@ export function BoardPanel(): React.JSX.Element {
         </div>
         <span className="grow" />
         <div className="board-head-actions">
+          <DocsLink page="board" />
           <button className="btn sm" disabled={!root} onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             showContextMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault: () => e.preventDefault() }, menu())

@@ -50,6 +50,7 @@ import { useProfiles } from '../state/profiles'
 import { createStore, useStore } from '../state/store'
 import { workspace } from '../state/workspace'
 import { showNotice } from '../lib/removals'
+import { DocsLink } from '../components/DocsLink'
 import { openPanel } from './dockApi'
 
 /**
@@ -260,6 +261,7 @@ export function RecipesPanel({ params }: IDockviewPanelProps<{ select?: string; 
           <div className="muted small">Step-by-step plans the Software Factory runs: agents write, checks verify, you approve, a pull request comes out.</div>
         </div>
         <span className="grow" />
+        <DocsLink page="recipes" />
         <div className="recipes-head-actions">
           <button className="btn sm" onClick={() => openImport()}><Import size={13} /> Import</button>
           <button className="btn sm primary" onClick={() => void leave().then((ok) => ok && startNew())}><Plus size={13} /> New recipe</button>

@@ -3,6 +3,7 @@ import { PHONE_EVENTS, PHONE_LEVELS, phoneSettings, validTime, eventOn, type Pho
 import type { PhoneStatus } from '@shared/types'
 import { useStore } from '../state/store'
 import { updateSettings, workspace } from '../state/workspace'
+import { DocsLink } from './DocsLink'
 
 const CHANNELS: { id: PhoneChannel; name: string; field: string; placeholder: string; hint: string }[] = [
   {
@@ -54,6 +55,11 @@ export function PhoneSettingsSection(): React.JSX.Element {
         listens on a port. Alerts carry a mission's title, its agent and a few lines of its screen, with anything that looks like a key masked;
         never diffs or files.
       </p>
+      <div className="phone-row">
+        <DocsLink page="phone" section="telegram" label="How to set it up" />
+        <DocsLink page="phone" section="levels" label="Commands" />
+        <DocsLink page="phone" section="trouble" label="Nothing arrives?" />
+      </div>
       {CHANNELS.map((c) => (
         <Channel key={c.id} c={c} on={s[c.id]} status={status} onToggle={(on) => set({ [c.id]: on })} onStatus={setStatus} />
       ))}
