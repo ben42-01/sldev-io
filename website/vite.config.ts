@@ -1,8 +1,10 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import { GET as download } from './api/download'
+import { catalogSeo, headTags, pageSeo, sitemap } from './src/content/seo'
 
 /** Serves /download/<platform> in dev the way the vercel.json rewrite does in production. */
 function downloadRedirect(): Plugin {
@@ -47,10 +49,42 @@ function pageRoutes(): Plugin {
   }
 }
 
+/** Fills each page's <!--seo--> with its tags, and writes sitemap.xml and one HTML file per catalog entry. */
+function seo(): Plugin {
+  let outDir = ''
+  return {
+    name: 'seo',
+    configResolved: (config) => {
+      outDir = join(config.root, config.build.outDir)
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html, ctx) => {
+        const name = ctx.path.replace(/^\//, '').replace(/\/?index\.html$/, '')
+        const page = pageSeo[name]
+        if (!page) throw new Error(`No entry for /${name} in src/content/seo.ts`)
+        return html.replace('<!--seo-->', () => headTags(page))
+      }
+    },
+    writeBundle: () => {
+      writeFileSync(join(outDir, 'sitemap.xml'), sitemap())
+      const skills = readFileSync(join(outDir, 'skills/index.html'), 'utf8')
+      const tags = headTags(pageSeo.skills)
+      if (!skills.includes(tags)) throw new Error('The tags of /skills changed on the way to dist/, so its entries would get the wrong ones')
+      for (const entry of catalogSeo) {
+        // Vercel looks for a file before the rewrite that sends /skills/* to the catalog's page
+        const dir = join(outDir, entry.path)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'index.html'), skills.replace(tags, () => headTags(entry)))
+      }
+    }
+  }
+}
+
 const page = (path: string): string => fileURLToPath(new URL(path, import.meta.url))
 
 export default defineConfig({
-  plugins: [react(), downloadRedirect(), pageRoutes()],
+  plugins: [react(), downloadRedirect(), pageRoutes(), seo()],
   build: {
     rollupOptions: {
       input: {

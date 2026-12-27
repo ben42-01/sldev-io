@@ -40,9 +40,16 @@ apt) or the right .dmg (copied into /Applications, quarantine flag removed) thro
 `src/cli/cli.css`; after changing the CLI's help or version run `npm run cli-help` here and commit `src/cli/cliHelp.json`). Every other page has a `<name>/index.html` with
 `data-page="<name>"`, rendered by `src/pages.tsx` inside the shared `Layout` (nav, footer) with a
 `PageHeader`: `/features` (with the full FAQ), `/download`, `/changelog`, `/compare`, `/docs` and `/privacy`.
-To add one: add the HTML file, an entry in `pages.tsx`, the name in `pages` in `vite.config.ts`
+To add one: add the HTML file (with `<!--seo-->` in its head), an entry in `pages.tsx` and in `src/content/seo.ts`, the name in `pages` in `vite.config.ts`
 and a rewrite in `vercel.json`. Old one-page links (`/#download`, `/#features`, …) redirect to
 their page (`src/main.tsx`).
+
+## Search and link previews
+
+Preview bots (X, LinkedIn, Slack, …) don't run JavaScript, so each page's title, description, `og:` tags and canonical URL
+are written into its HTML at build time from [`src/content/seo.ts`](src/content/seo.ts), along with `sitemap.xml` and one
+HTML file per skill catalog entry. The card images are `public/og/*.png`; change them in `scripts/og.ts`, run
+`npm run og` (needs Chrome) and commit them. Platforms cache cards for days: LinkedIn's Post Inspector refreshes one.
 
 ## Privacy page
 
@@ -57,5 +64,5 @@ that way or update the privacy page.
 1. Import the GitHub repo in Vercel.
 2. Set **Root Directory** to `website`. The framework (Vite), build command and output directory
    come from `vercel.json`.
-3. Add the domain under Project → Domains and update `url` in `site.json` and the `og:` tags in
-   `index.html` if it is not `sldev.io`.
+3. Add the domain under Project → Domains and update `url` in `site.json` and the sitemap line in
+   `public/robots.txt`.

@@ -31,15 +31,6 @@ const entries = (data as CatalogData).entries
 const INSTALL_ALL = `npx skills add ${CATALOG_REPO}`
 
 /** The window title for the page at `pathname`. */
-export function catalogTitle(pathname: string): string {
-  const r = route(pathname)
-  if (r.page === 'entry') {
-    const e = find(entries, r.kind, r.id)
-    if (e) return `${e.title}: ${KIND_LABEL[e.kind].toLowerCase()} for coding agents`
-  }
-  return 'Skill catalog: skills, packs and MCP servers for coding agents'
-}
-
 /** /skills and everything under it: one HTML page, routed by path (vercel.json sends /skills/* here). */
 export function CatalogPages() {
   const r = route(location.pathname)

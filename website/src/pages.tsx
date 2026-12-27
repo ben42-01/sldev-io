@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { AppLanding } from './AppLanding'
-import { CatalogPages, catalogTitle } from './catalog/CatalogPages'
+import { CatalogPages } from './catalog/CatalogPages'
 import { CliHome } from './cli/CliHome'
 import { CommandsPage } from './cli/CommandsPage'
 import { ChangelogList } from './components/Changelog'
@@ -26,15 +26,14 @@ import './styles.css'
 import './cli/cli.css'
 import './catalog/catalog.css'
 
-/** Every page except the home page: <name>/index.html sets data-page="<name>". */
-const pages: Record<string, { title: string; render: () => React.JSX.Element }> = {
-  app: { title: `${site.name}, the desktop app`, render: () => <AppLanding /> },
-  cli: { title: 'sldev CLI: every coding agent, side by side in your terminal', render: () => <CliHome /> },
-  'cli-commands': { title: 'sldev CLI commands', render: () => <CommandsPage /> },
+/** Every page except the home page: <name>/index.html sets data-page="<name>". Titles and tags are in content/seo.ts. */
+const pages: Record<string, { render: () => React.JSX.Element }> = {
+  app: { render: () => <AppLanding /> },
+  cli: { render: () => <CliHome /> },
+  'cli-commands': { render: () => <CommandsPage /> },
   // /skills/* is one page, routed by path (vercel.json rewrites every path under /skills to it)
-  skills: { title: catalogTitle(location.pathname), render: () => <CatalogPages /> },
+  skills: { render: () => <CatalogPages /> },
   features: {
-    title: 'Features',
     render: () => (
       <Layout page="features">
         <PageHeader
@@ -65,7 +64,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     )
   },
   download: {
-    title: 'Download',
     render: () => (
       <Layout page="download">
         <PageHeader
@@ -82,7 +80,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     )
   },
   compare: {
-    title: 'sldev-io compared',
     render: () => (
       <Layout>
         <PageHeader
@@ -99,7 +96,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     )
   },
   changelog: {
-    title: 'Changelog',
     render: () => (
       <Layout>
         <PageHeader eyebrow="Changelog" title={<>What's <span className="brand-text">new</span></>} lead="Every release of sldev-io. The app shows the same notes after it updates." />
@@ -108,7 +104,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     )
   },
   docs: {
-    title: 'Docs',
     render: () => (
       <Layout page="docs">
         <PageHeader eyebrow="Docs" title={<>Guides for <span className="brand-text">sldev-io</span></>} lead="How to get more out of it, step by step." />
@@ -121,7 +116,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     docs.map((d) => [
       `docs-${d.id}`,
       {
-        title: d.title,
         render: () => (
           <Layout page="docs">
             <DocArticle page={d} />
@@ -134,7 +128,6 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
     Object.values(legalPages).map((l) => [
       l.id,
       {
-        title: l.title,
         render: () => (
           <Layout>
             <LegalPage id={l.id as LegalPageId} />
@@ -147,5 +140,4 @@ const pages: Record<string, { title: string; render: () => React.JSX.Element }> 
 
 const root = document.getElementById('root')!
 const page = pages[root.dataset.page!]
-document.title = `${page.title} · ${site.brand}`
 createRoot(root).render(page.render())
