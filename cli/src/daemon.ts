@@ -26,7 +26,7 @@ import { Loops, type PassStart } from './loops'
 import { desktopNotify } from './notify'
 import { readConfig } from './config'
 import { cliKinds, cliRoot } from './briefs'
-import { socketPath } from './paths'
+import { readySocketPath } from './paths'
 import { isLive, readSessions, restorePlan, sessionWriter } from './sessions'
 import { VERSION } from './version'
 
@@ -100,7 +100,7 @@ export interface Daemon {
 export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const dir = o.dataDir
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const socket = socketPath(dir)
+  const socket = readySocketPath(dir)
   await claimSocket(socket)
 
   const settings = readConfig(o.dataDir)
