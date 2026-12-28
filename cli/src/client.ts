@@ -3,7 +3,7 @@ import { mkdirSync, openSync } from 'fs'
 import { createConnection, type Socket } from 'net'
 import { join } from 'path'
 import { lineReader, paneOrigin, type Command, type DaemonEvent, type NewPaneArgs, type PaneInfo, type Requests, type Response } from './protocol'
-import { socketPath } from './paths'
+import { readySocketPath } from './paths'
 import { VERSION } from './version'
 
 /** A connection to the daemon: requests get their reply by id; events (attach) go to onEvent. */
@@ -153,7 +153,7 @@ export interface ConnectOptions {
  */
 export async function connect(o: ConnectOptions): Promise<Client> {
   const dir = o.dataDir
-  const socket = socketPath(dir)
+  const socket = readySocketPath(dir)
   const c = await tryConnect(socket)
   if (c) {
     // sldev stop must reach a daemon of any version
@@ -162,7 +162,7 @@ export async function connect(o: ConnectOptions): Promise<Client> {
     if ('ok' in v && v.ok) return c
     if ('was' in v) o.onRestart?.(v.was)
   } else if (o.legacyDir) {
-    const old = socketPath(o.legacyDir)
+    const old = readySocketPath(o.legacyDir)
     const lc = await tryConnect(old)
     if (lc) {
       if (o.check === false) return lc

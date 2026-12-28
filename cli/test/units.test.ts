@@ -44,7 +44,7 @@ describe('cli units', () => {
     expect(socketPath('/home/a/.config/sldev', 'linux')).toBe('/home/a/.config/sldev/daemon.sock')
     const long = socketPath(`/${'x'.repeat(120)}/cli`, 'linux')
     expect(long.length).toBeLessThan(100)
-    expect(long).toMatch(/sldev-[0-9a-f]{16}\.sock$/)
+    expect(long).toMatch(/sldev-[0-9a-f]{16}\/daemon\.sock$/)
     expect(socketPath('C:\\data\\cli', 'win32')).toMatch(/^\\\\\.\\pipe\\sldev-/)
   })
 
