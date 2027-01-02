@@ -345,6 +345,9 @@ typed in `StoreFiles` in `src/shared/types.ts`.
   so both come from `groupSessions`. New session (`lib/newSession.ts`) starts an agent without a brief: a Freeform mission with an empty prompt.
   CLI keys (`lib/prefix.ts`, Ctrl-b then a key) are off by default, since tmux and the CLI in a terminal need Ctrl-b. Terminals show commands
   through `withoutInternals` (`src/shared/agents.ts`), never the hooks file or MCP JSON.
+- **One copy of the app** (`onlyCopy` in `src/main/index.ts`): the installed app takes Electron's single-instance lock, since a second copy
+  rewrites `claude-hooks.json` and `mcp-endpoint.json` and breaks the first one's agents. `npm run dev` doesn't take it. `installUpdate`
+  releases it before `quitAndInstall`, because the updated AppImage starts before the old one has quit.
 - **Layout restore** must not re-run commands: restored runtime/task panels wait for Enter, and
   restored missions resume their session instead of re-sending the prompt.
 - **Agent spawning**: agents start from an **argv array** (`agentCommand` in `src/shared/agents.ts` returns one

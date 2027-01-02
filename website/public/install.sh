@@ -93,6 +93,8 @@ install_appimage() {
       [ -f "$icon" ] && cp -f "$icon" "$data/icons/hicolor/512x512/apps/sldev-io.png"
       break
     done
+    # GNOME looks for new icons only when the theme folder's own time changes; without this it shows a gear until the next login
+    touch "$data/icons/hicolor" 2>/dev/null || true
   fi
   # same file name as the .deb's entry, so the two don't show up twice when both are installed
   cat > "$data/applications/sldev-io.desktop" <<DESKTOP

@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.3.1",
+    "date": "2027-01-02",
+    "changes": [
+      "Starting the app while it is already running brings up the open window. A second copy used to overwrite the files running agents report through, and they then showed errors like \"PreToolUse hook failed … not found\" until the app was restarted.",
+      "Linux: install.sh makes GNOME notice the app's icon, so the app menu shows it right away instead of a gear.",
+      "Website: page views are counted with Vercel Web Analytics, without cookies. The privacy policy says what is counted. The app itself still has no telemetry or analytics."
+    ]
+  },
+  {
     "version": "1.3.0",
     "date": "2026-12-26",
     "changes": [

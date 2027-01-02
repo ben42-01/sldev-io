@@ -36,7 +36,7 @@ function Contact(): ReactNode {
 const privacy: LegalPage = {
   id: 'privacy',
   title: 'Privacy policy',
-  summary: 'No account, no telemetry, no analytics. Your code, terminals, notes and credentials stay on your machine.',
+  summary: 'The app has no account, no telemetry and no analytics. Your code, terminals, notes and credentials stay on your machine.',
   body: (
     <>
       <h2>Who is responsible</h2>
@@ -153,7 +153,9 @@ const privacy: LegalPage = {
 
       <h2>This website</h2>
       <p>
-        No cookies, no analytics and no tracking. Fonts are served from this site. Our hosting provider keeps standard request logs (IP
+        No cookies and no tracking across sites or days. We count page views with Vercel Web Analytics: the page, the site you came
+        from, your country, and your browser, operating system and kind of device. Visitors are told apart by a hash of the request
+        that is thrown away after 24 hours, so the counts can't be traced back to you. Fonts are served from this site. Our hosting provider keeps standard request logs (IP
         address, browser, page) for a short time for security. Download buttons send you to GitHub, which hosts the installers.
       </p>
 
@@ -167,11 +169,12 @@ const privacy: LegalPage = {
       <h2>Legal basis and retention</h2>
       <ul>
         <li>Request logs: our legitimate interest in running a secure website; they are kept for a short time.</li>
+        <li>Page view counts: our legitimate interest in knowing which pages are useful; they hold nothing that identifies you.</li>
       </ul>
 
       <h2>Service providers</h2>
       <ul>
-        <li>Vercel Inc. (website hosting)</li>
+        <li>Vercel Inc. (website hosting and page view counts)</li>
         <li>GitHub Inc. (source code, installer and update hosting, and GitHub Sponsors)</li>
       </ul>
       <p>Some of these providers process data in the United States, under safeguards such as the EU Standard Contractual Clauses.</p>

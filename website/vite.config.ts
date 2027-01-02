@@ -81,10 +81,25 @@ function seo(): Plugin {
   }
 }
 
+/**
+ * Vercel Web Analytics: page views without cookies, said in /privacy. Vercel serves the script itself once Web Analytics is
+ * on for the project (until then it's a 404 that does nothing). Production builds only.
+ */
+function pageViews(): Plugin {
+  return {
+    name: 'page-views',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'script', children: 'window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)}', injectTo: 'head' },
+      { tag: 'script', attrs: { defer: true, src: '/_vercel/insights/script.js' }, injectTo: 'head' }
+    ]
+  }
+}
+
 const page = (path: string): string => fileURLToPath(new URL(path, import.meta.url))
 
 export default defineConfig({
-  plugins: [react(), downloadRedirect(), pageRoutes(), seo()],
+  plugins: [react(), downloadRedirect(), pageRoutes(), seo(), pageViews()],
   build: {
     rollupOptions: {
       input: {

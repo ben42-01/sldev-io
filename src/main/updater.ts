@@ -84,7 +84,10 @@ export async function installUpdate(win: BrowserWindow | null): Promise<void> {
     detail: restartDetail(status.install, __SITE_URL__)
   }
   const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
-  if (response === 0) autoUpdater.quitAndInstall()
+  if (response !== 0) return
+  // the updated AppImage is started before this copy has quit, and would find the lock taken and close again
+  app.releaseSingleInstanceLock()
+  autoUpdater.quitAndInstall()
 }
 
 /**

@@ -61,7 +61,12 @@ function migrateLegacyUserData(): void {
     console.error('could not migrate legacy user data', err)
   }
 }
-migrateLegacyUserData()
+// One copy at a time: a second one overwrites the data folder's stores, Claude hook settings and MCP endpoint, and the
+// first one's agents then call a program and port that are gone (an AppImage is mounted somewhere new on every start).
+// Only the installed app, so `npm run dev` still starts next to it. Exits before anything here touches the folder.
+const onlyCopy = !app.isPackaged || app.requestSingleInstanceLock()
+if (!onlyCopy) app.exit(0)
+else migrateLegacyUserData()
 
 let win: BrowserWindow | null = null
 /** when the window last lost focus; 0 while it has it */
@@ -87,6 +92,13 @@ function windowSink(wc: WebContents): PtySink {
     sinks.set(wc, sink)
   }
   return sink
+}
+
+function focusWindow(): void {
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
 }
 
 function createWindow(): void {
@@ -250,12 +262,7 @@ function registerIpc(): void {
     if (process.platform === 'win32') win?.setOverlayIcon(overlay ? nativeImage.createFromDataURL(overlay) : null, count ? `${count} need you` : '')
     else app.setBadgeCount(count)
   })
-  ipcMain.handle('app:focus', () => {
-    if (!win) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-  })
+  ipcMain.handle('app:focus', () => focusWindow())
 
   // git
   ipcMain.handle('git:branch', (_e, cwd: string) => git.gitBranch(cwd))
@@ -539,6 +546,7 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
+  if (!onlyCopy) return
   watchMainLoop()
   watchMainErrors()
   void pruneLogs()
@@ -646,6 +654,8 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+  // started again while running: show the window that's already there
+  app.on('second-instance', () => (BrowserWindow.getAllWindows().length === 0 ? createWindow() : focusWindow()))
 })
 
 function registerHotkey(accel: string | null): void {
